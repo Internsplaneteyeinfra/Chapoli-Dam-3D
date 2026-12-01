@@ -31,5 +31,6 @@ export interface VegetationPayload {
     meanHeight_m: number;
   };
   typeCounts: Record<TreeArchetype, number>;
+  source?: string;
   trees: TreeData[];
 }

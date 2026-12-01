@@ -59,6 +59,10 @@ The app reads pre-generated JSON from `src/data/`. Regenerate it after replacing
 | `scripts/process_data.py` | DTM, tank boundary, contours | `src/data/chapoli_data.json` |
 | `scripts/process_silt_data.py` | `data_raw/silt_volume/*.kmz` | `src/data/silt_series.json` |
 | `scripts/process_water_depth.py` | `data_raw/permanent_water.kml`, `data_raw/depth.kml` | `src/data/water_depth.json` |
+| `scripts/fetch_pimpalgaon_osm_api.py` | OpenStreetMap API (box around Pimpalgaon Joga) | `data_raw/pimpalgaon/osm/osm_raw.json` |
+| `scripts/fetch_pimpalgaon_fabdem.py` | JalNetra API `POST /api/fabdem-dtm-raw` with the box KML | `data_raw/pimpalgaon/FABDEM_DTM_Pimpalgaon_box_raw.tif` |
+| `scripts/build_pimpalgaon.py` | `data_raw/pimpalgaon/*.kml`, FABDEM GeoTIFF, OSM download, AWS terrain tiles (SRTM) | `src/data/pimpalgaon_data.json`, `pimpalgaon_vegetation.json`, `pimpalgaon_osm.json`, `public/pimpalgaon-depth-bathymetry.html` |
+| `scripts/process_pimpalgaon_silt.py` | Sentinel-2 L2A (Earth Search STAC) | `src/data/pimpalgaon_silt_series.json` |
 
 Run them from the project root, for example:
 
@@ -67,6 +71,8 @@ python scripts/process_silt_data.py
 ```
 
 ## URL options
+
+Open a site directly: `?site=varthur` or `?site=pimpalgaon`.
 
 Preview a weather state while keeping the live temperature and wind:
 
@@ -80,8 +86,10 @@ Preview a weather state while keeping the live temperature and wind:
 - Water level: Goa WRD gauge readings
 - Water extent: Sentinel-1 SAR · Depth and silt: Sentinel-2
 - Weather: [Open-Meteo](https://open-meteo.com/) (free for non-commercial use)
+- Pimpalgaon Joga Dam: terrain from FABDEM V1-2 (30 m, raw) via the JalNetra API, with SRTM for the bank exposed in Feb 2000; shoreline, dam, bridges, buildings, roads, rivers and land use from [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL); silt from Sentinel-2 L2A
 
 ## Notes
 
 - Satellite depth and silt values are **relative estimates**, not survey-grade measurements.
+- Pimpalgaon Joga: FABDEM shows the reservoir surface (684.5 m) and SRTM a lower one (678 m); the bank between them is SRTM ground, the bed below 678 m, the full level and the storage figures are modelled, not WRD data. Bridge decks run on a straight grade between the OSM abutments and are raised above full level where they cross the reservoir. Tree positions are generated inside OSM vegetation areas; trees are drawn 3x and building heights 2x for visibility at basin scale.
 - Height and depth exaggeration are for display only. Readouts and calculations use real metres.

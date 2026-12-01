@@ -23,9 +23,42 @@ import { SurveyImportModal } from './components/Dashboard/SurveyImportModal';
 import { ExportReportModal } from './components/Dashboard/ExportReportModal';
 import { DamElevationProfileModal } from './components/Dashboard/DamElevationProfileModal';
 import chapoliLogo from './assets/chapoli-logo.png';
+import { VegetationPayload } from './types/vegetation';
+import { OsmFeaturesPayload } from './types/osm';
 
 const chapoliSiltData = (rawSiltData as unknown) as SiltSeriesPayload;
 const varthurSiltData = (rawVarthurSiltData as unknown) as SiltSeriesPayload;
+
+type SiteId = 'chapoli' | 'varthur' | 'pimpalgaon';
+
+const SITE_BATHYMETRY: Record<SiteId, { title: string; src: string }> = {
+  chapoli: { title: 'Chapoli Depth Bathymetry', src: '/depth-bathymetry.html' },
+  varthur: { title: 'Varthur Depth Bathymetry', src: '/varthur-depth-bathymetry.html' },
+  pimpalgaon: { title: 'Pimpalgaon Joga Depth Bathymetry', src: '/pimpalgaon-depth-bathymetry.html' }
+};
+
+/** Pimpalgaon Joga is a ~10 km basin (~35 MB of data), so it is loaded only when selected. */
+interface PimpalgaonBundle {
+  data: ChapoliData;
+  silt: SiltSeriesPayload;
+  vegetation: VegetationPayload;
+  osm: OsmFeaturesPayload;
+}
+
+const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
+  const [data, silt, vegetation, osm] = await Promise.all([
+    import('./data/pimpalgaon_data.json'),
+    import('./data/pimpalgaon_silt_series.json'),
+    import('./data/pimpalgaon_vegetation.json'),
+    import('./data/pimpalgaon_osm.json')
+  ]);
+  return {
+    data: (data.default as unknown) as ChapoliData,
+    silt: (silt.default as unknown) as SiltSeriesPayload,
+    vegetation: (vegetation.default as unknown) as VegetationPayload,
+    osm: (osm.default as unknown) as OsmFeaturesPayload
+  };
+};
 
 const getWeatherEmoji = (weather: LiveWeather | null): string => {
   if (!weather || !weather.ok) return '🌦️';
@@ -40,9 +73,15 @@ const getWeatherEmoji = (weather: LiveWeather | null): string => {
 };
 
 export const App: React.FC = () => {
-  const [siteId, setSiteId] = useState<'chapoli' | 'varthur'>('chapoli');
-  const data = ((siteId === 'varthur' ? rawVarthur : rawData) as unknown) as ChapoliData;
-  const siltData = siteId === 'varthur' ? varthurSiltData : chapoliSiltData;
+  const [siteId, setSiteId] = useState<SiteId>('chapoli');
+  const [pimpalgaon, setPimpalgaon] = useState<PimpalgaonBundle | null>(null);
+  const [siteLoading, setSiteLoading] = useState<boolean>(false);
+  const siteDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): ChapoliData =>
+    id === 'pimpalgaon' && bundle ? bundle.data : ((id === 'varthur' ? rawVarthur : rawData) as unknown) as ChapoliData;
+  const siltDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): SiltSeriesPayload =>
+    id === 'pimpalgaon' && bundle ? bundle.silt : id === 'varthur' ? varthurSiltData : chapoliSiltData;
+  const data = siteDataFor(siteId);
+  const siltData = siltDataFor(siteId);
   const waterDepthData = (rawWaterDepthData as unknown) as WaterDepthPayload;
   const engine = useMemo(() => new SedimentAnalysisEngine(data), [data]);
   const [liveWeather, setLiveWeather] = useState<LiveWeather | null>(null);
@@ -82,6 +121,7 @@ export const App: React.FC = () => {
   const [sedimentVisible, setSedimentVisible] = useState<boolean>(false); // Default to clean natural bed without Z-fighting
   const [sedimentOpacity, setSedimentOpacity] = useState<number>(0.85);
   const [treesVisible, setTreesVisible] = useState<boolean>(true); // 3D Trees and natural forest vegetation across catchment
+  const [osmVisible, setOsmVisible] = useState<boolean>(true); // OpenStreetMap buildings, roads, rivers and labels
   const [contoursVisible, setContoursVisible] = useState<boolean>(false); // Turn off contours by default so terrain is not a wireframe mesh
   const [wireframe, setWireframe] = useState<boolean>(false);
   const [hillshade, setHillshade] = useState<boolean>(true);
@@ -109,16 +149,30 @@ export const App: React.FC = () => {
   });
   const [activePresetName, setActivePresetName] = useState<string>('Longitudinal Thalweg (Inflow to Dam)');
 
-  const selectSite = (nextId: 'chapoli' | 'varthur') => {
-    if (nextId === siteId) return;
-    const next = ((nextId === 'varthur' ? rawVarthur : rawData) as unknown) as ChapoliData;
-    const nextSilt = nextId === 'varthur' ? varthurSiltData : chapoliSiltData;
+  const selectSite = async (nextId: SiteId) => {
+    if (nextId === siteId || siteLoading) return;
+    let bundle = pimpalgaon;
+    if (nextId === 'pimpalgaon' && !bundle) {
+      setSiteLoading(true);
+      try {
+        bundle = await loadPimpalgaon();
+        setPimpalgaon(bundle);
+      } catch (err) {
+        console.error('Could not load Pimpalgaon Joga data', err);
+        return;
+      } finally {
+        setSiteLoading(false);
+      }
+    }
+    const next = siteDataFor(nextId, bundle);
+    const nextSilt = siltDataFor(nextId, bundle);
     setSiteId(nextId);
     setWaterLevel(nextId === 'chapoli' ? 38.25 : next.baseline_specs.frl_m);
-    setWaterVisible(nextId === 'varthur');
+    setWaterVisible(nextId !== 'chapoli');
     setPermanentWaterVisible(nextId === 'chapoli');
-    setDamVisible(nextId === 'chapoli');
-    setTreesVisible(nextId === 'chapoli');
+    setDamVisible(nextId !== 'varthur');
+    setTreesVisible(nextId !== 'varthur');
+    setOsmVisible(true);
     setSiltVisible(false);
     setSiltMonth(nextSilt.activeDefaultMonth);
     setSiltVisualMode('classification');
@@ -130,6 +184,9 @@ export const App: React.FC = () => {
     if (nextId === 'chapoli') {
       setTransectPoints({ start: [0, -450], end: [0, 400] });
       setActivePresetName('Longitudinal Thalweg (Inflow to Dam)');
+    } else if (next.default_transect) {
+      setTransectPoints({ start: next.default_transect.start, end: next.default_transect.end });
+      setActivePresetName(next.default_transect.name);
     } else {
       const xs = next.tank.coords_local.map(p => p[0]);
       const zs = next.tank.coords_local.map(p => p[1]);
@@ -138,6 +195,13 @@ export const App: React.FC = () => {
       setActivePresetName('North to south across Varthur Lake');
     }
   };
+
+  // ?site=varthur | pimpalgaon opens that site directly
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('site');
+    if (requested === 'varthur' || requested === 'pimpalgaon') void selectSite(requested);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Modals
   const [isDamProfileOpen, setIsDamProfileOpen] = useState<boolean>(false);
@@ -258,8 +322,8 @@ export const App: React.FC = () => {
         >
           <style>{'@keyframes depthBathymetryEnter { from { opacity: 0; transform: translateY(8px) scale(0.995); } to { opacity: 1; transform: translateY(0) scale(1); } }'}</style>
           <iframe
-            title={siteId === 'varthur' ? 'Varthur Depth Bathymetry' : 'Chapoli Depth Bathymetry'}
-            src={siteId === 'varthur' ? '/varthur-depth-bathymetry.html' : '/depth-bathymetry.html'}
+            title={SITE_BATHYMETRY[siteId].title}
+            src={SITE_BATHYMETRY[siteId].src}
             style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
           />
         </div>
@@ -275,10 +339,10 @@ export const App: React.FC = () => {
             verticalExaggeration={verticalExaggeration}
             terrainVisible={terrainVisible}
             waterVisible={waterVisible}
-            waterOpacity={siltVisible && siteId === 'varthur' ? Math.min(waterOpacity, 0.35) : waterOpacity}
+            waterOpacity={siltVisible && siteId !== 'chapoli' ? Math.min(waterOpacity, 0.35) : waterOpacity}
             bedVisible={bedVisible}
             damVisible={!!data.dam_geometry && damVisible}
-            treesVisible={siteId === 'chapoli' && treesVisible}
+            treesVisible={siteId !== 'varthur' && treesVisible}
             sedimentVisible={sedimentVisible}
             sedimentOpacity={sedimentOpacity}
             contoursVisible={contoursVisible}
@@ -306,6 +370,10 @@ export const App: React.FC = () => {
             navigationRightOffset={activeRightTab ? 450 : 70}
             onWeatherLoaded={setLiveWeather}
             catchmentTrees={siteId === 'chapoli'}
+            vegetationData={siteId === 'pimpalgaon' ? pimpalgaon?.vegetation ?? null : null}
+            treeScale={siteId === 'pimpalgaon' ? 3 : 1}
+            osmData={siteId === 'pimpalgaon' ? pimpalgaon?.osm ?? null : null}
+            osmVisible={osmVisible}
           />
 
           <img
@@ -343,7 +411,8 @@ export const App: React.FC = () => {
             </label>
             <select
               value={siteId}
-              onChange={(event) => selectSite(event.target.value as 'chapoli' | 'varthur')}
+              disabled={siteLoading}
+              onChange={(event) => { void selectSite(event.target.value as SiteId); }}
               aria-label="Choose a lake"
               style={{
                 background: 'rgba(8, 14, 28, 0.92)',
@@ -360,9 +429,12 @@ export const App: React.FC = () => {
             >
               <option value="chapoli">Chapoli M.I. Tank</option>
               <option value="varthur">Varthur Lake</option>
+              <option value="pimpalgaon">Pimpalgaon Joga Dam</option>
             </select>
             <span style={{ fontSize: 11, color: '#e2e8f0', textShadow: '0 1px 4px rgba(0,0,0,0.8)' }}>
-              {data.tank.area_ha.toFixed(1)} ha · {data.dem.minElevation.toFixed(0)}–{data.dem.maxElevation.toFixed(0)} m
+              {siteLoading
+                ? 'Loading Pimpalgaon Joga terrain, trees and OSM…'
+                : `${data.tank.area_ha.toFixed(1)} ha · ${data.dem.minElevation.toFixed(0)}–${data.dem.maxElevation.toFixed(0)} m`}
             </span>
           </div>
 
@@ -723,7 +795,9 @@ export const App: React.FC = () => {
           setBedVisible={setBedVisible}
           damVisible={damVisible}
           setDamVisible={data.dam_geometry ? setDamVisible : undefined}
-          setTreesVisible={siteId === 'chapoli' ? setTreesVisible : undefined}
+          setTreesVisible={siteId !== 'varthur' ? setTreesVisible : undefined}
+          osmVisible={osmVisible}
+          setOsmVisible={siteId === 'pimpalgaon' ? setOsmVisible : undefined}
           showF30={siteId === 'chapoli'}
           siltAvailable
           sedimentVisible={sedimentVisible}

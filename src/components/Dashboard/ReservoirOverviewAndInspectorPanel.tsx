@@ -525,15 +525,19 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0' }}>Earthen Dam Crest:</span>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 20, fontWeight: 700, color: '#e2e8f0' }}>
-                        41.00
-                      </strong>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: '#94a3b8' }}>m (760m)</span>
+                  {specs.topOfDam_m !== undefined && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0' }}>Dam Crest:</span>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
+                        <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 20, fontWeight: 700, color: '#e2e8f0' }}>
+                          {specs.topOfDam_m.toFixed(2)}
+                        </strong>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: '#94a3b8' }}>
+                          m{specs.damLength_m ? ` (${Math.round(specs.damLength_m)}m)` : ''}
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
 
               </>

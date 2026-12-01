@@ -65,12 +65,19 @@ export class TerrainMesh {
     this.bathyTerrainColors = new Float32Array(vertices.length);
     this.bathyBedColors = new Float32Array(vertices.length);
 
+    // Per-cell land cover colours (e.g. from OpenStreetMap) replace the elevation ramp when present
+    const landcover = this.data.landcover_colors && this.data.landcover_colors.length === vertices.length
+      ? this.data.landcover_colors
+      : null;
+
     for (let i = 0; i < numVerts; i++) {
       const cell = this.data.cells[i];
       const elev = cell?.elevation ?? vertices[i * 3 + 1];
 
-      // Terrain color: Western Ghats ecological ramp
-      const tColor = this.getVegetationColor(elev);
+      // Terrain color: land cover when supplied, otherwise the Western Ghats ecological ramp
+      const tColor: [number, number, number] = landcover
+        ? [landcover[i * 3], landcover[i * 3 + 1], landcover[i * 3 + 2]]
+        : this.getVegetationColor(elev);
       this.bathyTerrainColors[i * 3] = tColor[0];
       this.bathyTerrainColors[i * 3 + 1] = tColor[1];
       this.bathyTerrainColors[i * 3 + 2] = tColor[2];
@@ -241,7 +248,11 @@ export class TerrainMesh {
   private getGeologicalBedColor(val: number): [number, number, number] {
     if (this.data.dem.minElevation > 400) {
       const depth = this.data.baseline_specs.frl_m - val;
-      if (depth >= 3) return [0.24, 0.26, 0.28];
+      if (depth >= 3) {
+        // Deep basins (e.g. dammed valleys): silt grey darkening toward the old river bed
+        const t = Math.min(1, (depth - 3) / 17);
+        return [0.30 - 0.10 * t, 0.29 - 0.08 * t, 0.27 - 0.04 * t];
+      }
       if (depth >= 1.2) {
         const t = (depth - 1.2) / 1.8;
         return [0.40 - 0.10 * t, 0.36 - 0.08 * t, 0.30 - 0.02 * t];

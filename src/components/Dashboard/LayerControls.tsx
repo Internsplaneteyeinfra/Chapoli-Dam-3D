@@ -44,6 +44,8 @@ interface LayerControlsProps {
   siltTimeline?: SiltTimelineItem[];
   treesVisible?: boolean;
   setTreesVisible?: (v: boolean) => void;
+  osmVisible?: boolean;
+  setOsmVisible?: (v: boolean) => void;
   showF30?: boolean;
 }
 
@@ -88,6 +90,8 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
   siltTimeline = [],
   treesVisible = true,
   setTreesVisible,
+  osmVisible = true,
+  setOsmVisible,
   showF30 = true
 }) => {
   return (
@@ -261,6 +265,23 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
               title="Show trees"
             >
               {treesVisible ? <Eye size={14} /> : <EyeOff size={14} />}
+            </button>
+          </div>
+        )}
+
+        {/* Layer: OpenStreetMap buildings, roads, rivers and place labels */}
+        {setOsmVisible && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ color: 'var(--text-secondary)' }}>Buildings, roads &amp; labels</span>
+            </div>
+            <button
+              className={`btn-icon ${osmVisible ? 'active' : ''}`}
+              onClick={() => setOsmVisible(!osmVisible)}
+              style={{ width: 28, height: 28 }}
+              title="Show OpenStreetMap buildings, roads, rivers and village names"
+            >
+              {osmVisible ? <Eye size={14} /> : <EyeOff size={14} />}
             </button>
           </div>
         )}

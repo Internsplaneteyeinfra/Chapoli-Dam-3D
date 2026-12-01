@@ -128,10 +128,16 @@ export class WaterSurface {
           // Keep water on the reservoir side of the dam axis when this site has one.
           const dam = this.data.dam_geometry;
           if (dam) {
+            // Signed distance from the dam axis; the reservoir side is the side of the
+            // local origin (the reservoir centroid), whichever way the dam faces.
             const [nx, nz] = dam.northAbutmentLocal;
             const [sx, sz] = dam.southAbutmentLocal;
-            const damXAtZ = nx + (quadZ - nz) * ((sx - nx) / (sz - nz));
-            if (quadX < damXAtZ - 2.0) continue;
+            const ax = sx - nx;
+            const az = sz - nz;
+            const len = Math.hypot(ax, az) || 1;
+            const side = (ax * (quadZ - nz) - az * (quadX - nx)) / len;
+            const originSide = ax * (0 - nz) - az * (0 - nx);
+            if (side * Math.sign(originSide) < -2.0) continue;
           }
 
           // Triangle 1: (c00, c01, c10)

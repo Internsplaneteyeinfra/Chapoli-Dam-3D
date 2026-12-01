@@ -91,6 +91,8 @@ interface RightVerticalToolbarProps {
   onOpenImport?: () => void;
   treesVisible?: boolean;
   setTreesVisible?: (v: boolean) => void;
+  osmVisible?: boolean;
+  setOsmVisible?: (v: boolean) => void;
   showF30?: boolean;
   siltAvailable?: boolean;
 }
@@ -154,6 +156,8 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
   onOpenImport,
   treesVisible = true,
   setTreesVisible,
+  osmVisible = true,
+  setOsmVisible,
   showF30 = true,
   siltAvailable = true
 }) => {
@@ -539,6 +543,8 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
               siltTimeline={siltSeriesData.timeline}
               treesVisible={treesVisible}
               setTreesVisible={setTreesVisible}
+              osmVisible={osmVisible}
+              setOsmVisible={setOsmVisible}
               showF30={showF30}
             />
           )}

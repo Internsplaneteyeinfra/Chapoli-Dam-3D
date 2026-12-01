@@ -5,6 +5,8 @@ export interface VegetationLayerOptions {
   visible?: boolean;
   verticalExaggeration: number;
   scaleMultiplier?: number;
+  /** Elevations are drawn relative to this datum (0 for Chapoli). */
+  verticalDatum?: number;
 }
 
 /**
@@ -167,12 +169,13 @@ export class VegetationLayer {
   public updateMatrices() {
     const ve = this.options.verticalExaggeration;
     const sm = this.options.scaleMultiplier ?? 1.0;
+    const datum = this.options.verticalDatum ?? 0;
 
     // 1. Trunks
     if (this.trunkMesh) {
       for (let i = 0; i < this.trunkTrees.length; i++) {
         const { tree, trunkH, trunkR } = this.trunkTrees[i];
-        const baseY = tree.elevation * ve;
+        const baseY = (tree.elevation - datum) * ve;
         this.dummy.position.set(tree.localX, baseY, tree.localZ);
         this.dummy.rotation.set(0, (tree.id * 1.618) % (Math.PI * 2), 0);
         this.dummy.scale.set(trunkR * sm, trunkH * sm, trunkR * sm);
@@ -188,7 +191,7 @@ export class VegetationLayer {
         const tree = this.largeTrees[i];
         const trunkH = tree.height * 0.40;
         const canopyH = tree.height * 0.60;
-        const baseY = tree.elevation * ve + trunkH * sm + (canopyH * 0.5 * sm);
+        const baseY = (tree.elevation - datum) * ve + trunkH * sm + (canopyH * 0.5 * sm);
         this.dummy.position.set(tree.localX, baseY, tree.localZ);
         this.dummy.rotation.set(0, (tree.id * 2.399) % (Math.PI * 2), 0);
         this.dummy.scale.set(tree.crownRadius * sm, (canopyH * 0.5) * sm, tree.crownRadius * sm);
@@ -206,7 +209,7 @@ export class VegetationLayer {
         const tree = this.mediumTrees[i];
         const trunkH = tree.height * 0.35;
         const canopyH = tree.height * 0.65;
-        const baseY = tree.elevation * ve + trunkH * sm + (canopyH * 0.5 * sm);
+        const baseY = (tree.elevation - datum) * ve + trunkH * sm + (canopyH * 0.5 * sm);
         this.dummy.position.set(tree.localX, baseY, tree.localZ);
         this.dummy.rotation.set(0, (tree.id * 1.732) % (Math.PI * 2), 0);
         this.dummy.scale.set(tree.crownRadius * sm, (canopyH * 0.5) * sm, tree.crownRadius * sm);
@@ -224,7 +227,7 @@ export class VegetationLayer {
         const tree = this.smallTrees[i];
         const trunkH = tree.height * 0.32;
         const canopyH = tree.height * 0.68;
-        const baseY = tree.elevation * ve + trunkH * sm;
+        const baseY = (tree.elevation - datum) * ve + trunkH * sm;
         this.dummy.position.set(tree.localX, baseY, tree.localZ);
         this.dummy.rotation.set(0, (tree.id * 3.141) % (Math.PI * 2), 0);
         this.dummy.scale.set(tree.crownRadius * sm, (canopyH * 0.5) * sm, tree.crownRadius * sm);
@@ -240,7 +243,7 @@ export class VegetationLayer {
     if (this.shrubMesh) {
       for (let i = 0; i < this.shrubTrees.length; i++) {
         const tree = this.shrubTrees[i];
-        const baseY = tree.elevation * ve;
+        const baseY = (tree.elevation - datum) * ve;
         this.dummy.position.set(tree.localX, baseY, tree.localZ);
         this.dummy.rotation.set(0, (tree.id * 0.785) % (Math.PI * 2), 0);
         this.dummy.scale.set(tree.crownRadius * sm, tree.height * 0.7 * sm, tree.crownRadius * sm);

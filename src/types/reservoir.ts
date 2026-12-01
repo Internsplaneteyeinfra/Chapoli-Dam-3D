@@ -186,6 +186,12 @@ export interface ChapoliData {
   storage_curve: StoragePoint[];
   baseline_specs: BaselineSpecs;
   live_telemetry?: LiveTelemetry;
+  /** Per-cell terrain RGB (0-1), same order as cells; overrides the elevation colour ramp. */
+  landcover_colors?: number[];
+  /** Supplied area-of-interest outline in local metres, when it differs from the tank shoreline. */
+  aoi_local?: [number, number][];
+  /** Site-specific default cross-section. */
+  default_transect?: { start: [number, number]; end: [number, number]; name: string };
 }
 
 export interface InspectionResult {

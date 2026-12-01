@@ -45,21 +45,34 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
   };
 
   // 1. Executive Engineering Report (Print / PDF)
+  // File-name prefix for the active site (keeps 'chapoli' for Chapoli)
+  const siteSlug = data.baseline_specs.reservoirName === 'Chapoli M.I. Tank'
+    ? 'chapoli'
+    : data.baseline_specs.reservoirName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+
   const handlePrintReport = () => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
 
     const activeMonthData = siltData?.months[siltMonth] || siltData?.months['sep'];
     const activeStorage = data.storage_curve.find(pt => pt.elevation >= waterLevel) || data.storage_curve[data.storage_curve.length - 1];
-    const deepestBed = data.baseline_specs.deepestBedLevel_m ?? 15.50;
+    const sp = data.baseline_specs;
+    const deepestBed = sp.deepestBedLevel_m ?? 15.50;
     const maxDepth = Math.max(0, waterLevel - deepestBed);
+    // Chapoli figures are the Goa WRD record; other sites are derived from open data
+    const official = sp.reservoirName === 'Chapoli M.I. Tank';
+    const prov = official
+      ? '<span class="status-tag tag-green">OBSERVED</span>'
+      : '<span class="status-tag tag-amber">DERIVED / MODELLED</span>';
+    const m2 = (v: number | undefined) => (v === undefined ? '—' : v.toFixed(2));
+    const specRow = (label: string, value: string) => `<tr><td>${label}</td><td class="val-bold">${value}</td><td>${prov}</td></tr>`;
 
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
           <meta charset="utf-8" />
-          <title>Chapoli M.I. Tank — Engineering Digital Twin & Sediment Report</title>
+          <title>${sp.reservoirName} — Engineering Digital Twin & Sediment Report</title>
           <style>
             @media print {
               body { margin: 0; padding: 20mm; font-size: 11pt; }
@@ -157,10 +170,10 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
         </head>
         <body>
           <div class="header">
-            <span class="badge-gov">Goa Water Resources Department (WRD) • Official Engineering Record</span>
-            <h1>Chapoli Minor Irrigation Tank — Digital Twin & Sediment Report</h1>
+            <span class="badge-gov">${official ? 'Goa Water Resources Department (WRD) • Official Engineering Record' : 'Open-data digital twin • Not an official record'}</span>
+            <h1>${official ? 'Chapoli Minor Irrigation Tank' : sp.reservoirName} — Digital Twin & Sediment Report</h1>
             <div class="meta">
-              <strong>Location:</strong> Canacona, South Goa, India &nbsp;|&nbsp;
+              <strong>Location:</strong> ${sp.location} &nbsp;|&nbsp;
               <strong>Report Generated:</strong> ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} &nbsp;|&nbsp;
               <strong>Spatial Datum:</strong> WGS84 / UTM Zone 43N (EPSG:32643)
             </div>
@@ -171,22 +184,23 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
             <thead>
               <tr>
                 <th style="width: 40%;">Parameter</th>
-                <th style="width: 35%;">Official Specification</th>
+                <th style="width: 35%;">${official ? 'Official Specification' : 'Value'}</th>
                 <th style="width: 25%;">Provenance</th>
               </tr>
             </thead>
             <tbody>
-              <tr><td>Reservoir Name</td><td class="val-bold">Chapoli M.I. Tank</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Catchment Area</td><td class="val-bold">${data.baseline_specs.catchmentArea_km2} km²</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Full Reservoir Level (FRL)</td><td class="val-bold">38.25 m MSL</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Minimum Draw Down Level (MDDL)</td><td class="val-bold">22.00 m MSL</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Deepest River Bed Level</td><td class="val-bold">15.50 m MSL</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Top of Dam (Crest Elevation)</td><td class="val-bold">41.00 m MSL</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Earthen Dam Crest Length</td><td class="val-bold">760.00 m</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Maximum Dam Height</td><td class="val-bold">25.50 m (above deepest bed)</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Gross Storage Capacity</td><td class="val-bold">9.9824 MCM (998.24 Hamts)</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Live Storage Capacity</td><td class="val-bold">8.7658 MCM (876.58 Hamts)</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
-              <tr><td>Dead Storage Capacity</td><td class="val-bold">0.4900 MCM (49.00 Hamts)</td><td><span class="status-tag tag-green">OBSERVED</span></td></tr>
+              ${specRow('Reservoir Name', sp.reservoirName)}
+              ${sp.catchmentArea_km2 ? specRow('Catchment Area', `${sp.catchmentArea_km2} km²`) : ''}
+              ${specRow('Full Reservoir Level (FRL)', `${m2(sp.frl_m)} m MSL`)}
+              ${specRow('Minimum Draw Down Level (MDDL)', `${m2(sp.mddl_m)} m MSL`)}
+              ${specRow('Deepest River Bed Level', `${m2(deepestBed)} m MSL`)}
+              ${sp.topOfDam_m !== undefined ? specRow('Top of Dam (Crest Elevation)', `${m2(sp.topOfDam_m)} m MSL`) : ''}
+              ${sp.damLength_m ? specRow('Dam Crest Length', `${m2(sp.damLength_m)} m`) : ''}
+              ${sp.damHeight_m ? specRow('Maximum Dam Height', `${m2(sp.damHeight_m)} m`) : ''}
+              ${specRow('Gross Storage Capacity', `${sp.grossStorage_MCM.toFixed(4)} MCM (${sp.grossStorage_Hamts.toFixed(2)} Hamts)`)}
+              ${specRow('Live Storage Capacity', `${sp.liveStorage_MCM.toFixed(4)} MCM (${sp.liveStorage_Hamts.toFixed(2)} Hamts)`)}
+              ${specRow('Dead Storage Capacity', `${sp.deadStorage_MCM.toFixed(4)} MCM (${sp.deadStorage_Hamts.toFixed(2)} Hamts)`)}
+              ${official ? '' : `<tr><td colspan="3" style="font-size:11px;color:#64748b">${sp.sourceAttribution}</td></tr>`}
             </tbody>
           </table>
 
@@ -200,15 +214,15 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               </tr>
             </thead>
             <tbody>
-              <tr><td>Operating Water Surface Level</td><td class="val-bold">${waterLevel.toFixed(2)} m MSL</td><td><span class="status-tag tag-blue">${waterLevel === 38.25 ? 'Full Reservoir Level (FRL)' : 'Simulated Level'}</span></td></tr>
-              <tr><td>Maximum Water Column Depth</td><td class="val-bold">${maxDepth.toFixed(2)} m</td><td>Above deepest bed El. 15.50m</td></tr>
+              <tr><td>Operating Water Surface Level</td><td class="val-bold">${waterLevel.toFixed(2)} m MSL</td><td><span class="status-tag tag-blue">${waterLevel === sp.frl_m ? 'Full Reservoir Level (FRL)' : 'Simulated Level'}</span></td></tr>
+              <tr><td>Maximum Water Column Depth</td><td class="val-bold">${maxDepth.toFixed(2)} m</td><td>Above deepest bed El. ${m2(deepestBed)}m</td></tr>
               <tr><td>Inundated Basin Surface Area</td><td class="val-bold">${activeStorage ? activeStorage.area_ha.toFixed(2) : '62.47'} ha</td><td>Interpolated 3D Bathymetry</td></tr>
               <tr><td>Active Water Storage Volume</td><td class="val-bold">${activeStorage ? activeStorage.volume_mcm.toFixed(4) : '3.9411'} MCM</td><td>Modeled Basin Capacity</td></tr>
             </tbody>
           </table>
 
           ${activeMonthData ? `
-          <h2>3. Sentinel-2 Satellite Sedimentation & Silt Analysis (${activeMonthData.name} 2026)</h2>
+          <h2>3. Sentinel-2 Satellite Sedimentation & Silt Analysis (${activeMonthData.dateLabel})</h2>
           <table>
             <thead>
               <tr>
@@ -231,7 +245,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
           ` : ''}
 
           <div class="footer">
-            <span>Chapoli M.I. Tank 3D Digital Twin • Engineering & Sediment Analysis Platform</span>
+            <span>${sp.reservoirName} 3D Digital Twin • Engineering & Sediment Analysis Platform</span>
             <span>Document Certified for Technical Evaluation</span>
           </div>
         </body>
@@ -250,7 +264,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
     for (const pt of data.storage_curve) {
       csv += `${pt.elevation.toFixed(2)},${pt.area_ha.toFixed(2)},${Math.round(pt.area_m2)},${Math.round(pt.volume_m3)},${pt.volume_mcm.toFixed(4)}\n`;
     }
-    downloadFile(csv, 'chapoli_elevation_storage_capacity_table.csv', 'text/csv;charset=utf-8;');
+    downloadFile(csv, `${siteSlug}_elevation_storage_capacity_table.csv`, 'text/csv;charset=utf-8;');
     notifySuccess('storage_csv');
   };
 
@@ -267,7 +281,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
       const vHighPct = m.classificationBreakdown.veryHigh.percent;
       csv += `"${m.name}",${m.year},${m.waterAreaHa.toFixed(2)},${m.meanSiltScore.toFixed(4)},${m.totalSiltVolumeM3.toFixed(1)},${m.totalSiltVolumeMCM.toFixed(4)},${lowPct}%,${modPct}%,${highPct}%,${vHighPct}%\n`;
     }
-    downloadFile(csv, 'chapoli_sentinel2_silt_monitoring_series_2026.csv', 'text/csv;charset=utf-8;');
+    downloadFile(csv, `${siteSlug}_sentinel2_silt_monitoring_series_2026.csv`, 'text/csv;charset=utf-8;');
     notifySuccess('silt_csv');
   };
 
@@ -275,7 +289,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
   const handleExportGeoJSON = () => {
     const geojson = {
       type: 'FeatureCollection',
-      name: 'Chapoli_MI_Tank_Reservoir_Boundary',
+      name: siteSlug === 'chapoli' ? 'Chapoli_MI_Tank_Reservoir_Boundary' : `${siteSlug}_reservoir_boundary`,
       crs: {
         type: 'name',
         properties: { name: 'urn:ogc:def:crs:OGC:1.3:CRS84' }
@@ -284,18 +298,18 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
         {
           type: 'Feature',
           properties: {
-            reservoirName: 'Chapoli M.I. Tank',
-            state: 'Goa',
+            reservoirName: data.baseline_specs.reservoirName,
+            location: data.baseline_specs.location,
             country: 'India',
-            authority: 'Goa Water Resources Department (WRD)',
-            fullReservoirLevel_m_MSL: 38.25,
-            minimumDrawDownLevel_m_MSL: 22.00,
-            grossStorageCapacity_MCM: 9.9824,
-            liveStorageCapacity_MCM: 8.7658,
-            deadStorageCapacity_MCM: 0.4900,
-            catchmentArea_km2: 6.83,
-            damCrestLength_m: 760.00,
-            damCrestElevation_m_MSL: 41.00,
+            source: data.baseline_specs.sourceAttribution,
+            fullReservoirLevel_m_MSL: data.baseline_specs.frl_m,
+            minimumDrawDownLevel_m_MSL: data.baseline_specs.mddl_m,
+            grossStorageCapacity_MCM: data.baseline_specs.grossStorage_MCM,
+            liveStorageCapacity_MCM: data.baseline_specs.liveStorage_MCM,
+            deadStorageCapacity_MCM: data.baseline_specs.deadStorage_MCM,
+            catchmentArea_km2: data.baseline_specs.catchmentArea_km2,
+            damCrestLength_m: data.baseline_specs.damLength_m ?? null,
+            damCrestElevation_m_MSL: data.baseline_specs.topOfDam_m ?? null,
             surfaceArea_ha: data.tank.area_ha,
             perimeter_m: data.tank.perimeter_m
           },
@@ -306,7 +320,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
         }
       ]
     };
-    downloadFile(JSON.stringify(geojson, null, 2), 'chapoli_reservoir_boundary.geojson', 'application/geo+json');
+    downloadFile(JSON.stringify(geojson, null, 2), `${siteSlug}_reservoir_boundary.geojson`, 'application/geo+json');
     notifySuccess('geojson');
   };
 

@@ -27,6 +27,8 @@ import { ScaleBar } from './ScaleBar';
 import rawVegetationData from '../../data/vegetation.json';
 import { VegetationLayer } from './VegetationLayer';
 import { VegetationPayload } from '../../types/vegetation';
+import { OsmFeaturesLayer } from './OsmFeaturesLayer';
+import { OsmFeaturesPayload } from '../../types/osm';
 
 export interface ReservoirCanvasProps {
   data: ChapoliData;
@@ -67,6 +69,13 @@ export interface ReservoirCanvasProps {
   onWeatherLoaded?: (weather: LiveWeather) => void;
   /** Western Ghats tree layer. Off for sites that do not have that catchment dataset. */
   catchmentTrees?: boolean;
+  /** Site-specific trees; replaces the Chapoli catchment trees when given. */
+  vegetationData?: VegetationPayload | null;
+  /** Display scale for trees (1 = true size). Larger basins use >1 so trees read from the home view. */
+  treeScale?: number;
+  /** OpenStreetMap buildings, roads, rivers and labels for the site. */
+  osmData?: OsmFeaturesPayload | null;
+  osmVisible?: boolean;
 }
 
 // Home view shown on load, by Perspective and by Reset: elevated from the west,
@@ -130,7 +139,11 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   viewPresetTrigger,
   navigationRightOffset = 70,
   onWeatherLoaded,
-  catchmentTrees = true
+  catchmentTrees = true,
+  vegetationData = null,
+  treeScale = 1,
+  osmData = null,
+  osmVisible = true
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -140,6 +153,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
   const terrainRef = useRef<TerrainMesh | null>(null);
   const vegetationRef = useRef<VegetationLayer | null>(null);
+  const osmRef = useRef<OsmFeaturesLayer | null>(null);
   const waterRef = useRef<WaterSurface | null>(null);
   const damRef = useRef<DamEmbankment | null>(null);
   const contoursRef = useRef<ContourLines | null>(null);
@@ -194,7 +208,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     // Light haze in the sky's horizon colour (updated by the live sky) so distant terrain stays bright
     scene.background = new THREE.Color(0xbfe0f4);
     const home = framedHome(data, verticalExaggeration);
-    scene.fog = new THREE.FogExp2(0xbfe0f4, home ? 0.00007 : 0.00011);
+    // Basin span in metres; large basins (several km) get thinner haze, a longer view and wider shadows
+    const span = Math.max(data.dem.bounds.right - data.dem.bounds.left, data.dem.bounds.top - data.dem.bounds.bottom);
+    const largeBasin = span > 5000;
+    scene.fog = new THREE.FogExp2(0xbfe0f4, home ? (largeBasin ? 0.33 / span : 0.00007) : 0.00011);
     sceneRef.current = scene;
 
     const sky = new LiveSky();
@@ -207,7 +224,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     let lastElapsed = 0;
 
     // 2. Camera: Elevated three-quarter perspective framing reservoir, surrounding hills and earthen dam
-    const camera = new THREE.PerspectiveCamera(40, width / height, 1, 18000);
+    const camera = new THREE.PerspectiveCamera(40, width / height, largeBasin ? 3 : 1, largeBasin ? span * 4 : 18000);
     camera.position.copy(home ? home.position : HOME_CAMERA_POSITION);
     camera.lookAt(home ? home.target : HOME_CAMERA_TARGET);
     cameraRef.current = camera;
@@ -247,7 +264,12 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     dirLight.shadow.mapSize.height = 2048;
     dirLight.shadow.camera.near = 100;
     dirLight.shadow.camera.far = 4000;
-    const d = 1200;
+    const d = largeBasin ? span * 0.6 : 1200;
+    if (largeBasin) {
+      dirLight.position.set(span * 0.5, span * 0.9, span * 0.45);
+      dirLight.shadow.camera.far = span * 3;
+      dirLight.shadow.mapSize.set(4096, 4096);
+    }
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
@@ -332,13 +354,34 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
     // 6H. Western Ghats Trees & Natural Forest Vegetation
     let vegetation: VegetationLayer | null = null;
-    if (catchmentTrees) {
-      vegetation = new VegetationLayer((rawVegetationData as unknown) as VegetationPayload, {
+    const treePayload = vegetationData ?? (catchmentTrees ? (rawVegetationData as unknown) as VegetationPayload : null);
+    if (treePayload) {
+      vegetation = new VegetationLayer(treePayload, {
         visible: treesVisible,
-        verticalExaggeration
+        verticalExaggeration,
+        scaleMultiplier: treeScale,
+        verticalDatum: verticalDatumOf(data.dem)
       });
       scene.add(vegetation.group);
       vegetationRef.current = vegetation;
+    }
+
+    // OpenStreetMap buildings, roads, rivers, secondary dams and place labels
+    let osm: OsmFeaturesLayer | null = null;
+    if (osmData) {
+      osm = new OsmFeaturesLayer(osmData, {
+        verticalExaggeration,
+        verticalDatum: verticalDatumOf(data.dem),
+        visible: osmVisible
+      });
+      const dg = data.dam_geometry;
+      if (dg) {
+        const mx = (dg.northAbutmentLocal[0] + dg.southAbutmentLocal[0]) / 2;
+        const mz = (dg.northAbutmentLocal[1] + dg.southAbutmentLocal[1]) / 2;
+        osm.addLabel(dg.name, mx, mz, dg.topOfDam_m, 'feature');
+      }
+      scene.add(osm.group);
+      osmRef.current = osm;
     }
 
     const marker = new InspectionMarker();
@@ -412,6 +455,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       siltRef.current?.dispose();
       permanentWaterRef.current?.dispose();
       vegetation?.dispose();
+      osm?.dispose();
+      vegetationRef.current = null;
+      osmRef.current = null;
       sectionCap.dispose();
       sky.dispose();
       weatherFx.dispose();
@@ -422,7 +468,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [data, siltData, waterDepthData]);
+  }, [data, siltData, waterDepthData, vegetationData, osmData]);
 
   // Handle Layer Updates
   useEffect(() => {
@@ -434,11 +480,16 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     siltRef.current?.updateExaggeration(verticalExaggeration);
     permanentWaterRef.current?.updateExaggeration(verticalExaggeration);
     vegetationRef.current?.setVerticalExaggeration(verticalExaggeration);
+    osmRef.current?.setVerticalExaggeration(verticalExaggeration);
   }, [verticalExaggeration]);
 
   useEffect(() => {
     vegetationRef.current?.setVisible(treesVisible);
   }, [treesVisible]);
+
+  useEffect(() => {
+    osmRef.current?.setVisible(osmVisible);
+  }, [osmVisible]);
 
   useEffect(() => {
     permanentWaterRef.current?.setVisible(permanentWaterVisible);

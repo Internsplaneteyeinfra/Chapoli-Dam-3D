@@ -67,6 +67,9 @@ export class DamEmbankment {
     } = this.damGeom;
 
     const vEx = this.options.verticalExaggeration;
+    // Elevations are drawn relative to the site's vertical datum (0 for Chapoli)
+    const datum = this.data.dem.verticalDatum_m ?? 0;
+    const sy = (elev: number) => (elev - datum) * vEx;
 
     // Vector along dam axis from North Abutment to South Abutment
     const pN = new THREE.Vector2(northAbutmentLocal[0], northAbutmentLocal[1]);
@@ -80,8 +83,11 @@ export class DamEmbankment {
     // axisDir points roughly South (+Z). A 90 deg CCW rotation gives (+X, 0) pointing East.
     // Upstream normal: (-axisDir.y, axisDir.x)
     let upNormal = new THREE.Vector2(-axisDir.y, axisDir.x);
-    if (upNormal.x < 0) {
-      upNormal.negate(); // Ensure pointing towards East (+X) into reservoir
+    // Point into the reservoir: the local origin is the reservoir centroid
+    // (east of the Chapoli dam, west of the Pimpalgaon Joge dam)
+    const midAxis = new THREE.Vector2().lerpVectors(pN, pS, 0.5);
+    if (upNormal.dot(midAxis.clone().negate()) < 0) {
+      upNormal.negate();
     }
     const downNormal = upNormal.clone().negate(); // Points West (-X) downstream
 
@@ -141,8 +147,8 @@ export class DamEmbankment {
       const toeDownZ = center2D.y + downNormal.y * downToeDist;
 
       // 1. Crest Roadway vertices (left: down edge, right: up edge)
-      crestVerts.push(crestDownX, crestElev * vEx, crestDownZ);
-      crestVerts.push(crestUpX, crestElev * vEx, crestUpZ);
+      crestVerts.push(crestDownX, sy(crestElev), crestDownZ);
+      crestVerts.push(crestUpX, sy(crestElev), crestUpZ);
 
       // Road coloring: dark asphalt with edge curb marking
       if (isSpillway) {
@@ -154,15 +160,15 @@ export class DamEmbankment {
       }
 
       // 2. Upstream Face: from crestUp to toeUp
-      upVerts.push(crestUpX, crestElev * vEx, crestUpZ);
-      upVerts.push(toeUpX, upGroundElev * vEx, toeUpZ);
+      upVerts.push(crestUpX, sy(crestElev), crestUpZ);
+      upVerts.push(toeUpX, sy(upGroundElev), toeUpZ);
       // Upstream coloring: Rip-rap stone armor (rocky slate/granite)
       upColors.push(0.32, 0.35, 0.38);
       upColors.push(0.25, 0.28, 0.30);
 
       // 3. Downstream Face: from crestDown to toeDown
-      downVerts.push(crestDownX, crestElev * vEx, crestDownZ);
-      downVerts.push(toeDownX, downGroundElev * vEx, toeDownZ);
+      downVerts.push(crestDownX, sy(crestElev), crestDownZ);
+      downVerts.push(toeDownX, sy(downGroundElev), toeDownZ);
       // Downstream coloring: Engineered turf embankment (compacted earth & grass)
       downColors.push(0.28, 0.38, 0.24);
       downColors.push(0.24, 0.32, 0.20);
@@ -249,7 +255,7 @@ export class DamEmbankment {
       const center2D = new THREE.Vector2().lerpVectors(pN, pS, t);
       const isSpillway = t >= spillwayStartT && t <= spillwayEndT;
       const elev = isSpillway ? spillwayCrest_m : topOfDam_m;
-      linePts.push(new THREE.Vector3(center2D.x, elev * vEx + 0.1, center2D.y));
+      linePts.push(new THREE.Vector3(center2D.x, sy(elev) + 0.1, center2D.y));
     }
     const lineGeo = new THREE.BufferGeometry().setFromPoints(linePts);
     const lineMat = new THREE.LineBasicMaterial({ color: 0xfacc15, linewidth: 2 });
@@ -271,8 +277,8 @@ export class DamEmbankment {
       const upX = center2D.x + upNormal.x * halfWidth;
       const upZ = center2D.y + upNormal.y * halfWidth;
 
-      curbLeftPts.push(new THREE.Vector3(downX, elev * vEx + 0.25, downZ));
-      curbRightPts.push(new THREE.Vector3(upX, elev * vEx + 0.25, upZ));
+      curbLeftPts.push(new THREE.Vector3(downX, sy(elev) + 0.25, downZ));
+      curbRightPts.push(new THREE.Vector3(upX, sy(elev) + 0.25, upZ));
     }
     const curbMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, linewidth: 1.5 });
     this.group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curbLeftPts), curbMat));
@@ -299,8 +305,9 @@ export class DamEmbankment {
 
     const topElev = this.damGeom.topOfDam_m; // 41.00 m
     const bedElev = this.damGeom.deepestBedLevel_m; // 15.50 m
-    const topY = topElev * vEx;
-    const bedY = bedElev * vEx;
+    const datum = this.data.dem.verticalDatum_m ?? 0;
+    const topY = (topElev - datum) * vEx;
+    const bedY = (bedElev - datum) * vEx;
 
     // Caliper vertical bar
     const calGeo = new THREE.BufferGeometry().setFromPoints([

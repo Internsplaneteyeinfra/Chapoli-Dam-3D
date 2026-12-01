@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, ListChecks, Compass, Ruler } from 'lucide-react';
 import { DamGeometry } from '../../types/reservoir';
 
@@ -29,6 +29,11 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
   // Selected Caliper endpoints
   const [selectedTopElev, setSelectedTopElev] = useState<number>(topOfDam);
   const [selectedBottomElev, setSelectedBottomElev] = useState<number>(deepestBed);
+  // Reset the caliper when the site (dam) changes
+  useEffect(() => {
+    setSelectedTopElev(topOfDam);
+    setSelectedBottomElev(deepestBed);
+  }, [topOfDam, deepestBed]);
 
   const measuredDiff = Math.abs(selectedTopElev - selectedBottomElev);
 
@@ -43,8 +48,10 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
   const chartW = svgWidth - padLeft - padRight;
   const chartH = svgHeight - padTop - padBottom;
 
-  const minElev = 12.0;
-  const maxElev = 45.0;
+  // Chart range follows the dam (12-45 m for Chapoli)
+  const minElev = deepestBed - 3.5;
+  const maxElev = topOfDam + 4.0;
+  const fmt = (v: number) => v.toFixed(2);
 
   const elevToY = (elev: number) => {
     return padTop + chartH * (1 - (elev - minElev) / (maxElev - minElev));
@@ -67,7 +74,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
   const downToeX = crestCenterX - crestHalfW - (topOfDam - deepestBed) * 2.0 * 3.6;
 
   // Mid-height downstream berm at El. 28.0m
-  const bermElev = 28.0;
+  const bermElev = deepestBed + (topOfDam - deepestBed) * 0.49;
   const bermY = elevToY(bermElev);
   const bermOuterX = crestCenterX - crestHalfW - (topOfDam - bermElev) * 2.0 * 3.6;
   const bermInnerX = bermOuterX - 14;
@@ -151,7 +158,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
             </defs>
 
             {/* Horizontal Grid Datum Lines */}
-            {[15.5, 22.0, 30.0, 38.25, 41.0].map((elev) => {
+            {[deepestBed, mddl, Math.round((mddl + frl) / 2), frl, topOfDam].map((elev) => {
               const y = elevToY(elev);
               return (
                 <g key={elev}>
@@ -204,7 +211,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
               fontFamily="var(--font-mono)"
               textAnchor="end"
             >
-              Deepest bed 15.50 m
+              Deepest bed {fmt(deepestBed)} m
             </text>
 
             {/* Earthen Dam Embankment Cross-Section */}
@@ -253,7 +260,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
               fontWeight="700"
               textAnchor="middle"
             >
-              Dam top 41.00 m
+              Dam top {fmt(topOfDam)} m
             </text>
 
             {/* Upstream Slope Label: 1:2.5 */}
@@ -323,7 +330,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
               fontFamily="var(--font-mono)"
               textAnchor="end"
             >
-              Full level 38.25 m
+              Full level {fmt(frl)} m
             </text>
 
             {/* MDDL (22.00m) Dead Storage Line */}
@@ -344,7 +351,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
               fontFamily="var(--font-mono)"
               textAnchor="end"
             >
-              Minimum level 22.00 m
+              Minimum level {fmt(mddl)} m
             </text>
 
             {/* Structural Caliper: Top of Dam (41.0m) to Deepest Bed (15.5m) = 25.50m */}
@@ -378,7 +385,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
                 fontWeight="700"
                 fontFamily="var(--font-mono)"
               >
-                Dam height 25.50 m
+                Dam height {fmt(topOfDam - deepestBed)} m
               </text>
             </g>
           </svg>
@@ -403,9 +410,9 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
                   onChange={(e) => setSelectedTopElev(parseFloat(e.target.value))}
                   style={{ background: 'rgba(15, 23, 42, 0.9)', color: '#ffffff', border: '1px solid var(--border-dim)', borderRadius: 6, padding: '4px 6px', fontSize: 11 }}
                 >
-                  <option value={41.00}>Dam top (41.00 m)</option>
-                  <option value={38.75}>Max flood (38.75 m)</option>
-                  <option value={38.25}>Full level (38.25 m)</option>
+                  <option value={topOfDam}>Dam top ({fmt(topOfDam)} m)</option>
+                  {mwl !== frl && <option value={mwl}>Max flood ({fmt(mwl)} m)</option>}
+                  <option value={frl}>Full level ({fmt(frl)} m)</option>
                   <option value={waterLevel}>Water now ({waterLevel.toFixed(2)} m)</option>
                 </select>
               </div>
@@ -417,9 +424,9 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
                   onChange={(e) => setSelectedBottomElev(parseFloat(e.target.value))}
                   style={{ background: 'rgba(15, 23, 42, 0.9)', color: '#ffffff', border: '1px solid var(--border-dim)', borderRadius: 6, padding: '4px 6px', fontSize: 11 }}
                 >
-                  <option value={15.50}>Deepest bed (15.50 m)</option>
-                  <option value={22.00}>Minimum level (22.00 m)</option>
-                  <option value={38.25}>Full level (38.25 m)</option>
+                  <option value={deepestBed}>Deepest bed ({fmt(deepestBed)} m)</option>
+                  <option value={mddl}>Minimum level ({fmt(mddl)} m)</option>
+                  <option value={frl}>Full level ({fmt(frl)} m)</option>
                 </select>
               </div>
             </div>
@@ -431,8 +438,8 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
               </strong>
             </div>
 
-            {selectedTopElev === 41.00 && selectedBottomElev === 15.50 && (
-              <div style={{ fontSize: 10, color: '#34d399' }}>= official dam height</div>
+            {selectedTopElev === topOfDam && selectedBottomElev === deepestBed && (
+              <div style={{ fontSize: 10, color: '#34d399' }}>= dam height (crest to deepest bed)</div>
             )}
           </div>
 
