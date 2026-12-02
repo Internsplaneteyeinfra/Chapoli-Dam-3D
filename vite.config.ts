@@ -10,5 +10,10 @@ export default defineConfig({
     watch: {
       ignored: ['**/data_raw/**', '**/dist/**', '**/*.tif', '**/*.tiff']
     }
+  },
+  preview: {
+    port: 10000,
+    host: '0.0.0.0',
+    allowedHosts: ['all']
   }
 });
