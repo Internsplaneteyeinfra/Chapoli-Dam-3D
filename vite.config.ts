@@ -14,6 +14,10 @@ export default defineConfig({
   preview: {
     port: 10000,
     host: '0.0.0.0',
-    allowedHosts: ['all']
+    strictPort: false,
+    allowedHosts: [
+      'chapoli-dam-3d-q1dk.onrender.com',
+      '.onrender.com'
+    ]
   }
 });
