@@ -1,6 +1,7 @@
 import React from 'react';
 import { Droplet, AlertTriangle } from 'lucide-react';
-import { BaselineSpecs } from '../../types/reservoir';
+import { BaselineSpecs, LiveTelemetry } from '../../types/reservoir';
+import { toFeet } from '../../utils/units';
 
 interface WaterLevelControlProps {
   waterLevel: number;
@@ -9,6 +10,7 @@ interface WaterLevelControlProps {
   submergedVolumeMCM: number;
   liveLevel?: number;
   specs?: BaselineSpecs;
+  liveTelemetry?: LiveTelemetry;
 }
 
 const DEEPEST_BED = 15.5;
@@ -22,11 +24,13 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
   submergedAreaHa,
   submergedVolumeMCM,
   liveLevel = 35.47,
-  specs
+  specs,
+  liveTelemetry
 }) => {
   const bed = specs?.deepestBedLevel_m ?? DEEPEST_BED;
   const fullLevel = specs?.frl_m ?? FULL_LEVEL;
-  const floodLevel = specs?.mwl_m ?? MAX_FLOOD;
+  // Sites without a published design flood level get no "Max flood" preset
+  const floodLevel = specs ? specs.mwl_m : MAX_FLOOD;
   const damTop = specs ? specs.topOfDam_m : DAM_TOP;
   const hasDam = damTop !== undefined;
   const sliderMin = bed;
@@ -35,10 +39,17 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
 
   const presets = hasDam
     ? [
-        { label: 'Minimum', level: drawdown, title: 'Lowest level water is drawn down to' },
-        { label: 'Today', level: liveLevel, title: 'Current level from the gauge' },
+        { label: 'Minimum', level: drawdown, title: 'Minimum drawdown level: below it is dead storage' },
+        {
+          label: 'Today', level: liveLevel,
+          title: liveTelemetry?.levelNote
+            ? `${liveTelemetry.source}, ${liveTelemetry.lastObservation}. ${liveTelemetry.levelNote}`
+            : 'Current level from the gauge'
+        },
         { label: 'Full', level: fullLevel, title: 'Full reservoir level (spillway starts overflowing)' },
-        { label: 'Max flood', level: floodLevel, title: 'Highest design flood level' },
+        ...(floodLevel !== undefined && floodLevel > fullLevel
+          ? [{ label: 'Max flood', level: floodLevel, title: 'Highest design flood level' }]
+          : []),
         { label: 'Dam top', level: damTop, isStructural: true, title: 'Top of the dam' }
       ]
     : [
@@ -48,6 +59,11 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
       ];
 
   const overSpillway = waterLevel > fullLevel;
+  const depthM = Math.max(0, waterLevel - bed);
+  // Live (usable) storage above the dead-storage level, for sites calibrated to official volumes
+  const showLive = liveTelemetry?.livePercent !== undefined && specs !== undefined && specs.liveStorage_MCM > 0;
+  const liveMCM = specs ? Math.max(0, submergedVolumeMCM - specs.deadStorage_MCM) : 0;
+  const livePct = specs && specs.liveStorage_MCM > 0 ? (100 * liveMCM) / specs.liveStorage_MCM : 0;
   const atDamTop = hasDam && waterLevel >= damTop - 0.5;
 
   return (
@@ -57,8 +73,13 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
           <Droplet size={16} color="var(--accent-water)" />
           <h3 style={{ fontSize: 13, fontWeight: 700 }}>Try a water level</h3>
         </div>
-        <span style={{ fontSize: 20, fontWeight: 800, fontFamily: 'var(--font-mono)', color: atDamTop ? '#f43f5e' : 'var(--accent-cyan)' }}>
-          {waterLevel.toFixed(2)} m
+        <span style={{ textAlign: 'right', lineHeight: 1.1 }}>
+          <span style={{ fontSize: 20, fontWeight: 800, fontFamily: 'var(--font-mono)', color: atDamTop ? '#f43f5e' : 'var(--accent-cyan)' }}>
+            {waterLevel.toFixed(2)} m
+          </span>
+          <span style={{ display: 'block', fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+            {toFeet(waterLevel).toFixed(1)} ft
+          </span>
         </span>
       </div>
       <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: -6 }}>
@@ -108,6 +129,7 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
             >
               <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.label}</div>
               <div style={{ fontSize: 9, fontFamily: 'var(--font-mono)', opacity: 0.85 }}>{p.level.toFixed(2)} m</div>
+              <div style={{ fontSize: 8, fontFamily: 'var(--font-mono)', opacity: 0.6 }}>{toFeet(p.level).toFixed(0)} ft</div>
             </button>
           );
         })}
@@ -130,16 +152,37 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
         <div>
           <span style={{ color: 'var(--text-muted)' }}>Water stored</span>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13, fontWeight: 700, color: 'var(--accent-cyan)', marginTop: 2 }}>
-            {submergedVolumeMCM.toFixed(2)} M m³
+            {submergedVolumeMCM.toFixed(2)} Mcum
           </div>
         </div>
         <div>
           <span style={{ color: 'var(--text-muted)' }}>Deepest point</span>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13, fontWeight: 700, color: '#ffffff', marginTop: 2 }}>
-            {Math.max(0, waterLevel - bed).toFixed(1)} m
+            {depthM.toFixed(1)} m
+          </div>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)' }}>
+            {toFeet(depthM).toFixed(1)} ft
           </div>
         </div>
       </div>
+
+      {showLive && specs && liveTelemetry && (
+        <div style={{ background: 'rgba(15, 23, 42, 0.6)', padding: '10px 12px', borderRadius: 8, fontSize: 11, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <span style={{ color: 'var(--text-muted)' }}>Usable (live) water</span>
+            <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#34d399' }}>
+              {liveMCM.toFixed(2)} Mcum · {livePct.toFixed(1)}%
+            </span>
+          </div>
+          <div style={{ height: 6, borderRadius: 3, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+            <div style={{ width: `${Math.min(100, livePct)}%`, height: '100%', background: '#34d399' }} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: 10 }}>
+            <span>Dead {specs.deadStorage_MCM.toFixed(2)} · Live cap. {specs.liveStorage_MCM.toFixed(2)} Mcum</span>
+            <span>WRD today {liveTelemetry.livePercent?.toFixed(2)}%</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

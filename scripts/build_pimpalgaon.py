@@ -59,6 +59,23 @@ TILE_ZOOM = 14
 GRID_STEP = 30.0           # metres; matches SRTM's 1 arc-second spacing
 MAIN_DAM_WAY = 1302226048  # OSM 'Pimpalgaon Joge Dam' (height 28.6 m)
 OSM_DAM_HEIGHT_M = 28.6
+M_TO_FT = 3.28084
+
+# Maharashtra WRD daily reservoir storage report, 02/12/2026 07:27 AM (Pimpalgaon Joge).
+# Volumes are official; the matching water levels are read off this model's storage curve.
+WRD = {
+    'date': '02/12/2026 07:27 AM',
+    'timestamp': '2026-12-02T07:27:00+05:30',
+    'gross_mcm': 235.34,         # designed gross storage
+    'live_mcm': 110.15,          # designed live storage
+    'dead_mcm': 125.19,          # designed dead storage
+    'today_gross_mcm': 205.52,
+    'today_live_mcm': 80.32,
+    'today_live_pct': 72.92,
+    'last_year_live_pct': 90.81,
+    'dam_height_m': 28.6,        # above lowest foundation
+    'dam_length_m': 1560.0,
+}
 RNG = np.random.default_rng(20261201)
 
 to_utm = Transformer.from_crs('EPSG:4326', 'EPSG:32643', always_xy=True)
@@ -285,8 +302,8 @@ def main():
     shore = densify(res_outer, 0.00015)
     shore_elev = dtm(shore[:, 0], shore[:, 1])
     above = shore_elev[shore_elev > w_fab + 0.5]
-    frl = round(float(np.median(above)) * 4) / 4 if above.size else w_fab + 3
-    print(f'Shoreline terrain median {np.median(shore_elev):.2f}, above-water median -> FRL {frl:.2f} m')
+    frl_shore = round(float(np.median(above)) * 4) / 4 if above.size else w_fab + 3
+    print(f'Shoreline terrain median {np.median(shore_elev):.2f}, above-water median -> {frl_shore:.2f} m')
 
     # Dam: crest from the terrain along the OSM way, river bed just downstream
     dam_ll = [(p['lon'], p['lat']) for p in dam_way['geometry']]
@@ -312,7 +329,7 @@ def main():
             down.append(float(dtm(lo, la)))
     river_below = float(np.percentile(down, 3))
     crest_srtm = float(np.percentile(crest_elev, 90))
-    top_of_dam = round(max(crest_srtm, river_below + OSM_DAM_HEIGHT_M, frl + 2.0) * 2) / 2
+    top_of_dam = round(max(crest_srtm, river_below + OSM_DAM_HEIGHT_M, frl_shore + 2.0) * 2) / 2
     deepest = round(min(river_below, w_srtm - 2.0), 2)
     print(f'Dam crest FABDEM p90 {crest_srtm:.2f}, river below dam {river_below:.2f}, '
           f'top of dam {top_of_dam:.2f}, crest length {crest_len:.0f} m')
@@ -371,6 +388,23 @@ def main():
     deepest_bed = float(bed[water].min())
     print(f'Side slope {side_slope:.3f}, valley length {dmax:.0f} m, modelled bed min {deepest_bed:.2f} m')
 
+    # ------------------------------------------------ reservoir footprint
+    # The OSM outline is the water at the FABDEM epoch (~684.5 m) and is cut straight where the
+    # OSM download stops. At higher levels the water spreads further, so the footprint is the
+    # outline plus all terrain inside the supplied AOI, upstream of the dam, that is connected to
+    # it at or below the dam top. Storage is summed over this footprint exactly as the app does.
+    aoi_mask = Path(aoi_local).contains_points(pts).reshape(nr, nc)
+    ax_len = float(np.linalg.norm(axis))
+    side = (axis[0] * (ZZ - north_ab[1]) - axis[1] * (XX - north_ab[0])) / ax_len
+    origin_side = np.sign(axis[0] * (0 - north_ab[1]) - axis[1] * (0 - north_ab[0]))
+    upstream = side * origin_side > -2.0
+    flood = (bed <= top_of_dam) & upstream & aoi_mask
+    lab, _ = ndimage.label(flood)
+    ids = np.unique(lab[in_res & flood])
+    res_mask = in_res | np.isin(lab, ids[ids > 0])
+    print(f'Reservoir footprint {res_mask.sum() * step * step / 1e4:.0f} ha '
+          f'(OSM outline {in_res.sum() * step * step / 1e4:.0f} ha, AOI {aoi_mask.sum() * step * step / 1e4:.0f} ha)')
+
     datum = math.floor(float(raw.min()) - 2.0)
 
     # ------------------------------------------------ land cover colours from OSM
@@ -396,7 +430,7 @@ def main():
                 'x': rnd(cx + xs[c]), 'y': rnd(cy - zs[r]),
                 'localX': lx, 'localZ': lz,
                 'elevation': e, 'rawFabdemElevation': re_,
-                'isValid': True, 'inTank': bool(in_res[r, c]),
+                'isValid': True, 'inTank': bool(res_mask[r, c]),
                 'provenance': 'MODELLED' if water[r, c] else ('DERIVED' if fab_water[r, c] else 'OBSERVED')
             })
             colors += [round(float(v), 3) for v in lc[r, c]]
@@ -404,21 +438,44 @@ def main():
         raw_grid.append(rrow)
 
     cell_area = step * step
-    storage = []
-    tank_bed = bed[in_res]
-    for h in np.arange(math.floor(deepest_bed * 2) / 2, frl + 2.01, 0.5):
-        h = round(float(h), 2)
+    tank_bed = bed[res_mask]
+
+    def volume_at(h):
         sub = tank_bed[tank_bed <= h]
-        vol = float((h - sub).sum() * cell_area)
+        return float((h - sub).sum() * cell_area), int(sub.size)
+
+    def level_for(target_mcm):
+        """Water level (m) at which the reservoir footprint holds target_mcm (bisection, same sum as the app)."""
+        lo, hi = float(tank_bed.min()), top_of_dam + 10.0
+        for _ in range(60):
+            mid_h = (lo + hi) / 2
+            if volume_at(mid_h)[0] / 1e6 < target_mcm:
+                lo = mid_h
+            else:
+                hi = mid_h
+        return round((lo + hi) / 2, 2)
+
+    # Official WRD volumes -> levels on this terrain
+    frl = level_for(WRD['gross_mcm'])
+    mddl = level_for(WRD['dead_mcm'])
+    today_level = level_for(WRD['today_gross_mcm'])
+    print(f'WRD calibration: FRL {frl:.2f} m (gross {WRD["gross_mcm"]}), MDDL {mddl:.2f} m (dead {WRD["dead_mcm"]}), '
+          f'today {today_level:.2f} m (gross {WRD["today_gross_mcm"]}); shoreline estimate was {frl_shore:.2f} m')
+
+    storage = []
+    levels = set(round(float(h), 2) for h in np.arange(math.floor(deepest_bed * 2) / 2, top_of_dam + 0.01, 0.25))
+    levels |= {frl, mddl, today_level}
+    for h in sorted(levels):
+        vol, n = volume_at(h)
         storage.append({
-            'elevation': h, 'submergedCells': int(sub.size),
-            'area_m2': round(sub.size * cell_area, 1), 'area_ha': round(sub.size * cell_area / 1e4, 2),
+            'elevation': h, 'submergedCells': n,
+            'area_m2': round(n * cell_area, 1), 'area_ha': round(n * cell_area / 1e4, 2),
             'volume_m3': round(vol, 1), 'volume_mcm': round(vol / 1e6, 4)
         })
-    at_frl = min(storage, key=lambda s: abs(s['elevation'] - frl))
-    at_srtm = min(storage, key=lambda s: abs(s['elevation'] - w_srtm))
-    dead_mcm = at_srtm['volume_mcm']
-    print(f'Storage at FRL {frl}: {at_frl["volume_mcm"]:.2f} MCM over {at_frl["area_ha"]:.0f} ha')
+    at_frl = next(s for s in storage if s['elevation'] == frl)
+    at_today = next(s for s in storage if s['elevation'] == today_level)
+    print(f'Storage at FRL {frl}: {at_frl["volume_mcm"]:.2f} MCM over {at_frl["area_ha"]:.0f} ha; '
+          f'max depth {frl - deepest_bed:.2f} m ({(frl - deepest_bed) * M_TO_FT:.1f} ft)')
 
     # default transect: from the far head of the reservoir down the valley to the dam
     far = int(np.argmax(np.where(reach, geo, -1)))
@@ -445,7 +502,8 @@ def main():
         'aoi_local': [[rnd(p[0]), rnd(p[1])] for p in aoi_local],
         'dam_geometry': {
             'name': 'Pimpalgaon Joge Dam',
-            'type': 'Dam (OSM: waterway=dam, material reinforced_concrete, height 28.6 m)',
+            'type': (f'Earthfill dam: {WRD["dam_height_m"]} m above lowest foundation, {WRD["dam_length_m"]:.0f} m long '
+                     '(official); axis drawn from the OSM dam way'),
             'topOfDam_m': top_of_dam,
             'crestLength_m': round(crest_len, 1),
             'calculatedCrestLength_m': round(float(np.linalg.norm(axis)), 1),
@@ -453,11 +511,11 @@ def main():
             'structuralHeight_m': OSM_DAM_HEIGHT_M,
             'deepestBedLevel_m': rnd(deepest_bed),
             'spillwayCrest_m': frl,
-            'spillwayType': 'Not mapped in OSM (crest drawn at the derived full level)',
+            'spillwayType': 'Not mapped in OSM (crest drawn at full reservoir level)',
             'maxHeadOverSpillway_m': 0.0,
             'maxWaterLevel_m': frl,
             'fullReservoirLevel_m': frl,
-            'minDrawdownLevel_m': w_srtm,
+            'minDrawdownLevel_m': mddl,
             'northAbutmentLocal': [rnd(north_ab[0]), rnd(north_ab[1])],
             'southAbutmentLocal': [rnd(south_ab[0]), rnd(south_ab[1])],
             'upstreamSlope': 2.5,
@@ -492,26 +550,47 @@ def main():
             'location': 'Junnar, Pune district, Maharashtra',
             'river': 'Pushpavati',
             'catchmentArea_km2': 0,
-            'grossStorage_MCM': at_frl['volume_mcm'],
-            'grossStorage_Hamts': round(at_frl['volume_mcm'] * 100, 2),
-            'liveStorage_MCM': round(at_frl['volume_mcm'] - dead_mcm, 4),
-            'liveStorage_Hamts': round((at_frl['volume_mcm'] - dead_mcm) * 100, 2),
-            'deadStorage_MCM': dead_mcm,
-            'deadStorage_Hamts': round(dead_mcm * 100, 2),
+            'grossStorage_MCM': WRD['gross_mcm'],
+            'grossStorage_Hamts': round(WRD['gross_mcm'] * 100, 2),
+            'liveStorage_MCM': WRD['live_mcm'],
+            'liveStorage_Hamts': round(WRD['live_mcm'] * 100, 2),
+            'deadStorage_MCM': WRD['dead_mcm'],
+            'deadStorage_Hamts': round(WRD['dead_mcm'] * 100, 2),
             'frl_m': frl,
-            'mddl_m': w_srtm,
+            'mddl_m': mddl,
             'topOfDam_m': top_of_dam,
-            'damLength_m': round(crest_len, 1),
-            'damHeight_m': OSM_DAM_HEIGHT_M,
+            'damLength_m': WRD['dam_length_m'],
+            'damHeight_m': WRD['dam_height_m'],
+            'foundationLevel_m': round(top_of_dam - WRD['dam_height_m'], 2),
             'deepestBedLevel_m': rnd(deepest_bed),
-            'submergenceArea_ha': round(res_area / 1e4, 2),
+            'submergenceArea_ha': at_frl['area_ha'],
             'sourceAttribution': (
+                f'Storage volumes from the Maharashtra WRD daily reservoir report ({WRD["date"]}): gross '
+                f'{WRD["gross_mcm"]} Mcum, live {WRD["live_mcm"]} Mcum, dead {WRD["dead_mcm"]} Mcum; dam height '
+                f'{WRD["dam_height_m"]} m and length {WRD["dam_length_m"]:.0f} m. FRL, MDDL and today\'s level are '
+                'the levels at which this model holds those volumes (WRD reports volume, not level). '
                 'Reservoir shoreline, dam, bridges, buildings, roads and vegetation from OpenStreetMap '
                 '(© OpenStreetMap contributors, ODbL). Terrain from FABDEM V1-2 (via the JalNetra API) '
-                'with SRTM for the bank exposed in Feb 2000. '
-                f'Full level {frl:.2f} m is the median FABDEM height along the OSM shoreline; storage, '
-                f'dead storage (below the {w_srtm:.1f} m SRTM water surface) and the bed under it are '
-                'modelled, not WRD figures or a hydrographic survey.')
+                f'with SRTM for the bank exposed in Feb 2000; the bed below the {w_srtm:.1f} m SRTM water '
+                'surface is modelled, not a hydrographic survey.')
+        },
+        'live_telemetry': {
+            'damId': 'pimpalgaon',
+            'reportedLevel_m': today_level,
+            'reportedStorage_Hamts': round(WRD['today_gross_mcm'] * 100, 2),
+            'reportedStorage_MCM': WRD['today_gross_mcm'],
+            'liveStorage_MCM': WRD['today_live_mcm'],
+            'livePercent': WRD['today_live_pct'],
+            'lastYearLivePercent': WRD['last_year_live_pct'],
+            'deadLevel_m': mddl,
+            'fullLevel_m': frl,
+            'maxStorage_Hamts': round(WRD['gross_mcm'] * 100, 2),
+            'discharge_cumecs': 0.0,
+            'lastObservation': WRD['date'],
+            'source': 'Maharashtra WRD daily reservoir storage report',
+            'status': 'WRD_DAILY_REPORT',
+            'levelNote': 'Level read off the model storage curve at the reported gross storage',
+            'fetchTimestamp': WRD['timestamp']
         }
     }
     with open(OUT_DATA, 'w') as f:
@@ -551,7 +630,7 @@ def main():
     build_osm_features(osm, to_local, elev_at, inside_reservoir, data['origin'], frl)
     build_vegetation(osm, to_local, elev_at, inside_reservoir, lc_class_fn(osm, to_local), data['origin'],
                      slope, xs, zs, min_x, min_z, step, raw, w_fab, frl)
-    build_bathymetry_page(bed, in_res, frl, xs, zs, cx, cy, step, min_x, min_z, nr, nc)
+    build_bathymetry_page(bed, res_mask, frl, xs, zs, cx, cy, step, min_x, min_z, nr, nc)
 
 
 # ---------------------------------------------------------------- land cover
@@ -954,10 +1033,11 @@ def build_bathymetry_page(bed, in_res, frl, xs, zs, cx, cy, step, min_x, min_z, 
         (r'<div id="rv">.*?</div>', f'<div id="rv">{dmin} – {dmax} m</div>'),
         (r'<input id="rmin"[^>]*>', f'<input id="rmin" type="range" min="{dmin}" max="{dmax}" step="0.1" value="{dmin}">'),
         (r'<input id="rmax"[^>]*>', f'<input id="rmax" type="range" min="{dmin}" max="{dmax}" step="0.1" value="{dmax}">'),
-        (r'<div><b>Image date:</b>.*?</div>', f'<div><b>Full level:</b> {frl:.2f} m</div>'),
-        (r'<div><b>Analysis date:</b>.*?</div>', '<div><b>Shoreline:</b> OpenStreetMap</div>'),
+        (r'<div><b>Image date:</b>.*?</div>', f'<div><b>Full level:</b> {frl:.2f} m ({frl * M_TO_FT:.1f} ft)</div>'),
+        (r'<div><b>Analysis date:</b>.*?</div>', '<div><b>Shoreline:</b> OSM outline + terrain flooded to FRL</div>'),
         (r'<div><b>Water area:</b>.*?</div>', f'<div><b>Water area:</b> {area_ha:.0f} ha</div>'),
-        (r'<div><b>Depth range:</b>.*?</div>', f'<div><b>Depth range:</b> {dmin}–{dmax} m</div>'),
+        (r'<div><b>Depth range:</b>.*?</div>',
+         f'<div><b>Depth range:</b> {dmin}–{dmax} m</div><div><b>In feet:</b> {dmin * M_TO_FT:.1f}–{dmax * M_TO_FT:.1f} ft</div>'),
         (r'Relative band-ratio estimate — not survey-grade bathymetry\.',
          'SRTM terrain above the Feb 2000 water surface; the bed below it is modelled — not survey-grade bathymetry.'),
         (r'<span>0\.1 shallow</span>', f'<span>{dmin} shallow</span>'),
@@ -973,6 +1053,12 @@ def build_bathymetry_page(bed, in_res, frl, xs, zs, cx, cy, step, min_x, min_z, 
         (r"\$\('p1'\)\.onclick=.*?\$\('pall'\)",
          f"$('p1').onclick=()=>setR({dmin},{q[0]}); $('p2').onclick=()=>setR({q[0]},{q[1]}); "
          f"$('p3').onclick=()=>setR({q[1]},{q[2]}); $('p4').onclick=()=>setR({q[2]},{dmax}); $('pall')"),
+        (r"\$\('rv'\)\.textContent=fmt\(lo\)\+' – '\+fmt\(hi\)\+' m';",
+         "$('rv').innerHTML=fmt(lo)+' – '+fmt(hi)+' m<br><span style=\"font-size:13px;opacity:.75\">'+(lo*3.28084).toFixed(1)+' – '+(hi*3.28084).toFixed(1)+' ft</span>';"),
+        (r"\? fmt\(depth\[k\]\)\+' m' :",
+         "? fmt(depth[k])+' m · '+(depth[k]*3.28084).toFixed(1)+' ft' :"),
+        (r"'Depth: '\+fmt\(depth\[k\]\)\+' m'",
+         "'Depth: '+fmt(depth[k])+' m ('+(depth[k]*3.28084).toFixed(1)+' ft)'"),
     ]
     for pat, new in rep:
         html, n = re.subn(pat, lambda _m, s=new: s, html, count=1, flags=re.S)

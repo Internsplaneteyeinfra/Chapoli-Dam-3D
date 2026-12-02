@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, ListChecks, Compass, Ruler } from 'lucide-react';
 import { DamGeometry } from '../../types/reservoir';
+import { mAndFt, toFeet } from '../../utils/units';
 
 interface DamElevationProfileModalProps {
   isOpen: boolean;
@@ -434,7 +435,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
             <div style={{ background: 'rgba(15, 23, 42, 0.8)', padding: '10px 14px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Difference</span>
               <strong style={{ fontSize: 18, fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
-                {measuredDiff.toFixed(2)} m
+                {measuredDiff.toFixed(2)} m <span style={{ fontSize: 12, opacity: 0.7 }}>({toFeet(measuredDiff).toFixed(1)} ft)</span>
               </strong>
             </div>
 
@@ -451,12 +452,13 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
             </div>
 
             {[
-              ['Dam top', `${topOfDam.toFixed(2)} m`],
-              ['Full level', `${frl.toFixed(2)} m`],
-              ['Minimum level', `${mddl.toFixed(2)} m`],
-              ['Deepest bed', `${deepestBed.toFixed(2)} m`],
-              ['Dam height', `${structuralHeight.toFixed(2)} m`],
-              ['Dam length', `${crestLength.toFixed(0)} m`]
+              ['Dam top', mAndFt(topOfDam)],
+              ['Full level', mAndFt(frl)],
+              ['Minimum level', mAndFt(mddl)],
+              ['Deepest bed', mAndFt(deepestBed)],
+              ['Max depth at full', mAndFt(frl - deepestBed)],
+              ['Dam height', mAndFt(structuralHeight)],
+              ['Dam length (drawn axis)', mAndFt(crestLength, 0, 0)]
             ].map(([label, value]) => (
               <div key={label} style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>{label}</span>

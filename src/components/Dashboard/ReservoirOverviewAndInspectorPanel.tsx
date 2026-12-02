@@ -1,6 +1,7 @@
 ﻿import React, { useState } from 'react';
 import { MapPin, X, ChevronDown, ChevronUp, Layers, Database, Radio } from 'lucide-react';
 import { InspectionResult, BaselineSpecs, LiveTelemetry } from '../../types/reservoir';
+import { toFeet } from '../../utils/units';
 import { SiltMonthRecord, SiltSeriesPayload, SiltVisualMode } from '../../types/silt';
 import { GeoTransform } from '../../utils/coordinates';
 
@@ -372,6 +373,11 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                       </span>
                     </div>
                   </div>
+                  {currentWaterDepth > 0 && (
+                    <div style={{ textAlign: 'right', fontSize: 11, fontFamily: 'var(--font-mono)', color: '#7dd3fc', marginTop: -8 }}>
+                      {toFeet(currentWaterDepth).toFixed(1)} ft
+                    </div>
+                  )}
                 </div>}
 
                 {/* Sentinel-2 Silt Metrics (Glassy card, shown ONLY when Silt layer is ON) */}
@@ -475,16 +481,19 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                         {waterLevel.toFixed(2)}
                       </strong>
                       <span style={{ fontSize: 12, fontWeight: 600, color: '#7dd3fc' }}>
-                        m MSL {waterLevel === specs.frl_m ? '(FRL)' : ''}
+                        m MSL {Math.abs(waterLevel - specs.frl_m) < 0.005 ? '(FRL)' : ''}
                       </span>
                     </div>
                   </div>
+                    <div style={{ textAlign: 'right', fontSize: 11, fontFamily: 'var(--font-mono)', color: '#7dd3fc', marginTop: -8 }}>
+                      {toFeet(waterLevel).toFixed(1)} ft
+                    </div>
 
                   {liveTelemetry && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                       <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: 5 }}>
                         <Radio size={12} color="#34d399" />
-                        Live SCADA Level:
+                        {liveTelemetry.levelNote ? `Today (WRD ${liveTelemetry.lastObservation.slice(0, 10)}):` : 'Live SCADA Level:'}
                       </span>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
                         <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: '#34d399' }}>
@@ -492,6 +501,12 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                         </strong>
                         <span style={{ fontSize: 12, fontWeight: 600, color: '#a7f3d0' }}>m MSL</span>
                       </div>
+                    </div>
+                  )}
+                  {liveTelemetry && (
+                    <div style={{ textAlign: 'right', fontSize: 11, fontFamily: 'var(--font-mono)', color: '#a7f3d0', marginTop: -8 }}>
+                      {toFeet(liveTelemetry.reportedLevel_m).toFixed(1)} ft
+                      {liveTelemetry.livePercent !== undefined && ` · live ${liveTelemetry.livePercent.toFixed(2)}% full`}
                     </div>
                   )}
 
@@ -504,6 +519,9 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                       <span style={{ fontSize: 13, fontWeight: 700, color: '#93c5fd' }}>m</span>
                     </div>
                   </div>
+                    <div style={{ textAlign: 'right', fontSize: 11, fontFamily: 'var(--font-mono)', color: '#93c5fd', marginTop: -8 }}>
+                      {toFeet(maxWaterDepth).toFixed(1)} ft
+                    </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 6 }}>
                     <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0' }}>Inundated Basin Area:</span>
@@ -521,7 +539,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                       <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: '#38bdf8' }}>
                         {submergedVolumeMCM.toFixed(4)}
                       </strong>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: '#7dd3fc' }}>MCM</span>
+                      <span style={{ fontSize: 12, fontWeight: 600, color: '#7dd3fc' }}>Mcum</span>
                     </div>
                   </div>
 
@@ -533,7 +551,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                           {specs.topOfDam_m.toFixed(2)}
                         </strong>
                         <span style={{ fontSize: 12, fontWeight: 600, color: '#94a3b8' }}>
-                          m{specs.damLength_m ? ` (${Math.round(specs.damLength_m)}m)` : ''}
+                          m · {toFeet(specs.topOfDam_m).toFixed(0)} ft{specs.damLength_m ? ` (${Math.round(specs.damLength_m)} m long)` : ''}
                         </span>
                       </div>
                     </div>

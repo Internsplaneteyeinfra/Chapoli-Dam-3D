@@ -497,6 +497,7 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
               submergedVolumeMCM={submergedVolumeMCM}
               liveLevel={liveTelemetry?.reportedLevel_m ?? specs.frl_m}
               specs={specs}
+              liveTelemetry={liveTelemetry}
             />
           )}
 

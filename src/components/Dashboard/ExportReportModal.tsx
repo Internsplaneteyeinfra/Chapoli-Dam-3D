@@ -64,8 +64,13 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
     const prov = official
       ? '<span class="status-tag tag-green">OBSERVED</span>'
       : '<span class="status-tag tag-amber">DERIVED / MODELLED</span>';
+    // Sites calibrated to a WRD report: volumes and dam size are official, levels are read off the model
+    const wrd = data.live_telemetry?.status === 'WRD_DAILY_REPORT';
+    const wrdTag = '<span class="status-tag tag-green">OFFICIAL (WRD)</span>';
     const m2 = (v: number | undefined) => (v === undefined ? '—' : v.toFixed(2));
-    const specRow = (label: string, value: string) => `<tr><td>${label}</td><td class="val-bold">${value}</td><td>${prov}</td></tr>`;
+    const ft = (v: number | undefined) => (v === undefined ? '' : ` (${(v * 3.28084).toFixed(1)} ft)`);
+    const specRow = (label: string, value: string, isWrd = false) =>
+      `<tr><td>${label}</td><td class="val-bold">${value}</td><td>${isWrd && wrd ? wrdTag : prov}</td></tr>`;
 
     printWindow.document.write(`
       <!DOCTYPE html>
@@ -191,15 +196,19 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
             <tbody>
               ${specRow('Reservoir Name', sp.reservoirName)}
               ${sp.catchmentArea_km2 ? specRow('Catchment Area', `${sp.catchmentArea_km2} km²`) : ''}
-              ${specRow('Full Reservoir Level (FRL)', `${m2(sp.frl_m)} m MSL`)}
-              ${specRow('Minimum Draw Down Level (MDDL)', `${m2(sp.mddl_m)} m MSL`)}
-              ${specRow('Deepest River Bed Level', `${m2(deepestBed)} m MSL`)}
-              ${sp.topOfDam_m !== undefined ? specRow('Top of Dam (Crest Elevation)', `${m2(sp.topOfDam_m)} m MSL`) : ''}
-              ${sp.damLength_m ? specRow('Dam Crest Length', `${m2(sp.damLength_m)} m`) : ''}
-              ${sp.damHeight_m ? specRow('Maximum Dam Height', `${m2(sp.damHeight_m)} m`) : ''}
-              ${specRow('Gross Storage Capacity', `${sp.grossStorage_MCM.toFixed(4)} MCM (${sp.grossStorage_Hamts.toFixed(2)} Hamts)`)}
-              ${specRow('Live Storage Capacity', `${sp.liveStorage_MCM.toFixed(4)} MCM (${sp.liveStorage_Hamts.toFixed(2)} Hamts)`)}
-              ${specRow('Dead Storage Capacity', `${sp.deadStorage_MCM.toFixed(4)} MCM (${sp.deadStorage_Hamts.toFixed(2)} Hamts)`)}
+              ${specRow('Full Reservoir Level (FRL)', `${m2(sp.frl_m)} m MSL${ft(sp.frl_m)}`)}
+              ${specRow('Minimum Draw Down Level (MDDL)', `${m2(sp.mddl_m)} m MSL${ft(sp.mddl_m)}`)}
+              ${specRow('Deepest River Bed Level', `${m2(deepestBed)} m MSL${ft(deepestBed)}`)}
+              ${sp.topOfDam_m !== undefined ? specRow('Top of Dam (Crest Elevation)', `${m2(sp.topOfDam_m)} m MSL${ft(sp.topOfDam_m)}`) : ''}
+              ${sp.foundationLevel_m !== undefined ? specRow('Lowest Foundation Level', `${m2(sp.foundationLevel_m)} m MSL${ft(sp.foundationLevel_m)}`) : ''}
+              ${sp.damLength_m ? specRow('Dam Length', `${m2(sp.damLength_m)} m${ft(sp.damLength_m)}`, true) : ''}
+              ${sp.damHeight_m ? specRow('Maximum Dam Height', `${m2(sp.damHeight_m)} m${ft(sp.damHeight_m)}`, true) : ''}
+              ${specRow('Maximum Depth at FRL', `${m2(sp.frl_m - deepestBed)} m${ft(sp.frl_m - deepestBed)}`)}
+              ${specRow('Gross Storage Capacity', `${sp.grossStorage_MCM.toFixed(2)} Mcum (${sp.grossStorage_Hamts.toFixed(2)} Hamts)`, true)}
+              ${specRow('Live Storage Capacity', `${sp.liveStorage_MCM.toFixed(2)} Mcum (${sp.liveStorage_Hamts.toFixed(2)} Hamts)`, true)}
+              ${specRow('Dead Storage Capacity', `${sp.deadStorage_MCM.toFixed(2)} Mcum (${sp.deadStorage_Hamts.toFixed(2)} Hamts)`, true)}
+              ${wrd && data.live_telemetry ? specRow(`Today's Storage (${data.live_telemetry.lastObservation})`, `Gross ${data.live_telemetry.reportedStorage_MCM.toFixed(2)} Mcum · Live ${data.live_telemetry.liveStorage_MCM?.toFixed(2)} Mcum (${data.live_telemetry.livePercent?.toFixed(2)}%) · last year ${data.live_telemetry.lastYearLivePercent?.toFixed(2)}%`, true) : ''}
+              ${wrd && data.live_telemetry ? specRow("Today's Level (from storage curve)", `${m2(data.live_telemetry.reportedLevel_m)} m MSL${ft(data.live_telemetry.reportedLevel_m)}`) : ''}
               ${official ? '' : `<tr><td colspan="3" style="font-size:11px;color:#64748b">${sp.sourceAttribution}</td></tr>`}
             </tbody>
           </table>
@@ -214,8 +223,8 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               </tr>
             </thead>
             <tbody>
-              <tr><td>Operating Water Surface Level</td><td class="val-bold">${waterLevel.toFixed(2)} m MSL</td><td><span class="status-tag tag-blue">${waterLevel === sp.frl_m ? 'Full Reservoir Level (FRL)' : 'Simulated Level'}</span></td></tr>
-              <tr><td>Maximum Water Column Depth</td><td class="val-bold">${maxDepth.toFixed(2)} m</td><td>Above deepest bed El. ${m2(deepestBed)}m</td></tr>
+              <tr><td>Operating Water Surface Level</td><td class="val-bold">${waterLevel.toFixed(2)} m MSL${ft(waterLevel)}</td><td><span class="status-tag tag-blue">${waterLevel === sp.frl_m ? 'Full Reservoir Level (FRL)' : 'Simulated Level'}</span></td></tr>
+              <tr><td>Maximum Water Column Depth</td><td class="val-bold">${maxDepth.toFixed(2)} m${ft(maxDepth)}</td><td>Above deepest bed El. ${m2(deepestBed)}m</td></tr>
               <tr><td>Inundated Basin Surface Area</td><td class="val-bold">${activeStorage ? activeStorage.area_ha.toFixed(2) : '62.47'} ha</td><td>Interpolated 3D Bathymetry</td></tr>
               <tr><td>Active Water Storage Volume</td><td class="val-bold">${activeStorage ? activeStorage.volume_mcm.toFixed(4) : '3.9411'} MCM</td><td>Modeled Basin Capacity</td></tr>
             </tbody>

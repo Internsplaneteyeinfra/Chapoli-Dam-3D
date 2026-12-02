@@ -167,7 +167,7 @@ export const App: React.FC = () => {
     const next = siteDataFor(nextId, bundle);
     const nextSilt = siltDataFor(nextId, bundle);
     setSiteId(nextId);
-    setWaterLevel(nextId === 'chapoli' ? 38.25 : next.baseline_specs.frl_m);
+    setWaterLevel(nextId === 'chapoli' ? 38.25 : (next.live_telemetry?.reportedLevel_m ?? next.baseline_specs.frl_m));
     setWaterVisible(nextId !== 'chapoli');
     setPermanentWaterVisible(nextId === 'chapoli');
     setDamVisible(nextId !== 'varthur');

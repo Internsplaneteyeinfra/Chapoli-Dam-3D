@@ -60,6 +60,14 @@ export interface LiveTelemetry {
   source: string;
   status: string;
   fetchTimestamp: string;
+  /** Live (usable) storage reported today, Mcum */
+  liveStorage_MCM?: number;
+  /** Live storage as % of designed live capacity */
+  livePercent?: number;
+  /** Live storage % on the same date last year */
+  lastYearLivePercent?: number;
+  /** How reportedLevel_m was obtained when the source reports volume only */
+  levelNote?: string;
 }
 
 export interface DEMCell {
@@ -158,6 +166,8 @@ export interface BaselineSpecs {
   topOfDam_m?: number;
   damLength_m?: number;
   damHeight_m?: number;
+  /** Lowest foundation level (top of dam minus structural height) */
+  foundationLevel_m?: number;
   deepestBedLevel_m?: number;
   spillwayType?: string;
   spillwayCrest_m?: number;
