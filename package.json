@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node node_modules/typescript/bin/tsc && node node_modules/vite/bin/vite.js build",
+    "build": "NODE_OPTIONS='--max-old-space-size=4096' npx tsc && npx vite build",
     "preview": "vite preview",
-    "start": "node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port ${PORT:-10000}"
+    "start": "vite preview --host 0.0.0.0 --port ${PORT:-10000}"
   },
   "dependencies": {
     "geotiff": "^2.1.3",
