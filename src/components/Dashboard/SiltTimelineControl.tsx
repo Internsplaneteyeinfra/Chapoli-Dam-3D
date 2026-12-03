@@ -117,7 +117,7 @@ export const SiltTimelineControl: React.FC<SiltTimelineControlProps> = ({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
-                Sentinel-2 Silt Monitoring: {currentRecord.dateLabel}
+                {siltData.provider ? `${siltData.provider} ` : ''}Sentinel-2 Silt Monitoring: {currentRecord.dateLabel}
               </span>
               {isPeakMonth && (
                 <span className="badge badge-simulated" style={{ background: 'rgba(239, 68, 68, 0.2)', border: '1px solid #ef4444', color: '#f87171', fontSize: 10 }}>

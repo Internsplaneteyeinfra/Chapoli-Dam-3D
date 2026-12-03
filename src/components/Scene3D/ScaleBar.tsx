@@ -12,6 +12,7 @@ export const ScaleBar: React.FC<ScaleBarProps> = ({ cameraDistance }) => {
 
   return (
     <div
+      className="scene-scale-bar"
       style={{
         position: 'absolute',
         bottom: 24,

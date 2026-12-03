@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, ListChecks, Compass, Ruler } from 'lucide-react';
 import { DamGeometry } from '../../types/reservoir';
 import { mAndFt, toFeet } from '../../utils/units';
+import { DamHeightCheck } from './DamHeightCheck';
 
 interface DamElevationProfileModalProps {
   isOpen: boolean;
@@ -467,6 +468,11 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
             ))}
             <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>Heights in metres above sea level.</div>
           </div>
+          {damGeom?.heightSections?.length ? (
+            <div className="glass-panel-subtle" style={{ padding: 14 }}>
+              <DamHeightCheck dam={damGeom} />
+            </div>
+          ) : null}
         </div>
 
         {/* Footer */}

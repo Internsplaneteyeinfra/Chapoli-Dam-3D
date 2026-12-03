@@ -1,0 +1,11 @@
+{
+  "trees": [
+    { "id": "palm", "url": "/assets/trees/palm.glb", "nativeW": 6.08, "nativeD": 6.13, "nativeH": 10 },
+    { "id": "broadleaf", "url": "/assets/trees/broadleaf.glb", "nativeW": 8.14, "nativeD": 8.1, "nativeH": 9.5 },
+    { "id": "conifer", "url": "/assets/trees/conifer.glb", "nativeW": 10.88, "nativeD": 10.42, "nativeH": 11 },
+    { "id": "birch", "url": "/assets/trees/birch.glb", "nativeW": 4.6, "nativeD": 4.6, "nativeH": 8.5 },
+    { "id": "grass", "url": "/assets/trees/grass.glb", "nativeW": 0.93, "nativeD": 1.21, "nativeH": 1.4 },
+    { "id": "alantree", "url": "/assets/trees/alantree.glb", "nativeW": 8, "nativeD": 8, "nativeH": 12, "note": "high-poly hero; not bulk-instanced" },
+    { "id": "tree", "url": "/assets/trees/tree.glb", "nativeW": 10, "nativeD": 10, "nativeH": 14, "note": "high-poly hero; not bulk-instanced" }
+  ]
+}

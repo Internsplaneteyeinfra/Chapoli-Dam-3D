@@ -61,6 +61,33 @@ export interface OsmPlace {
   elevation: number;
 }
 
+/** DEM-derived drainage line (MERIT Hydro via JalNetra /api/drainage), draped on the terrain / bed. */
+export interface Tributary {
+  id: string;
+  kind: 'main_stream' | 'sub_stream';
+  name: string;
+  lengthM: number;
+  points: OsmLinePoint[];
+}
+
+/** Water-release structure located from OSM, with its downstream channel on the terrain grid. */
+export interface ReleaseOutlet {
+  id: string;
+  name: string;
+  kind: 'river_outlet' | 'canal_head';
+  evidence: string;
+  provenance: 'DERIVED';
+  x: number;
+  z: number;
+  ground: number;
+  channelLengthOnGridM: number;
+  /** Not published: always null for now */
+  sillLevel_m: number | null;
+  designDischarge_cumecs: number | null;
+  /** [x, z, groundElevation] from the release point downstream */
+  channel: [number, number, number][];
+}
+
 export interface OsmFeaturesPayload {
   source: string;
   origin: { x: number; y: number; lon: number; lat: number; crs: string };
@@ -70,4 +97,7 @@ export interface OsmFeaturesPayload {
   dams: OsmDamLine[];
   bridges?: OsmBridge[];
   places: OsmPlace[];
+  tributaries?: Tributary[];
+  outlets?: ReleaseOutlet[];
+  drainageSource?: string | null;
 }

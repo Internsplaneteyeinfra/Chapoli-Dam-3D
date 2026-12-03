@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { OsmFeaturesPayload, OsmLinePoint, OsmBridge } from '../../types/osm';
+import { OsmFeaturesPayload, OsmLinePoint, OsmBridge, OsmBuilding } from '../../types/osm';
+import { elevationToSceneY } from '../../utils/coordinates';
+import {
+  GlbPrototype,
+  pickBuildingAsset,
+  preloadBuildingAssets,
+  ROAD_ASPHALT,
+  ROAD_WIDTH
+} from '../../utils/sceneAssets';
 
 export interface OsmFeaturesLayerOptions {
   verticalExaggeration: number;
@@ -9,6 +17,11 @@ export interface OsmFeaturesLayerOptions {
   buildingHeightScale?: number;
   /** Road / river ribbon widths are multiplied by this so they read at basin scale. */
   lineWidthScale?: number;
+  waterRefLevel?: number | null;
+  /** Must match terrain basin stretch or roads/labels float above the bed. */
+  basinExaggeration?: number | null;
+  /** OSM stream/river ribbons (off for clean Pimpalgaon basin view). */
+  waterwaysVisible?: boolean;
 }
 
 const WALL_COLOR = new THREE.Color('#e7dcc6');
@@ -20,24 +33,54 @@ const PIER_COLOR = new THREE.Color('#8f8a80');
 const DECK_THICKNESS_M = 1.8;
 const PIER_SPACING_M = 24;
 
+interface BuildingInstance {
+  assetId: string;
+  x: number;
+  z: number;
+  base: number;
+  yaw: number;
+  footprintW: number;
+  footprintD: number;
+  heightM: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+}
+
 /**
  * Buildings, roads, rivers, secondary dams and place labels from OpenStreetMap.
- * Every vertex keeps its ground elevation and a height above ground, so a change in
- * vertical exaggeration re-places the features on the terrain without rebuilding them.
+ * Buildings use the professional GLB kit; roads are asphalt ribbons draped on the DEM.
  */
 export class OsmFeaturesLayer {
   public group: THREE.Group;
   private options: Required<OsmFeaturesLayerOptions>;
   private meshes: { mesh: THREE.Mesh; ground: Float32Array; lift: Float32Array; liftIsScaled: boolean }[] = [];
   private labels: { sprite: THREE.Sprite; elevation: number; lift: number }[] = [];
+  private buildingGroup = new THREE.Group();
+  private buildingInstances: BuildingInstance[] = [];
+  private buildingMeshes = new Map<string, THREE.InstancedMesh>();
+  private buildingPrototypes = new Map<string, GlbPrototype>();
+  private dummy = new THREE.Object3D();
+  private disposed = false;
+  private ready: Promise<void>;
 
   constructor(payload: OsmFeaturesPayload, options: OsmFeaturesLayerOptions) {
-    this.options = { visible: true, buildingHeightScale: 2, lineWidthScale: 2.5, ...options };
+    this.options = {
+      visible: true,
+      buildingHeightScale: 2,
+      lineWidthScale: 2.5,
+      waterRefLevel: null,
+      basinExaggeration: null,
+      waterwaysVisible: true,
+      ...options
+    };
     this.group = new THREE.Group();
     this.group.name = 'OsmFeaturesGroup';
     this.group.visible = this.options.visible;
+    this.buildingGroup.name = 'OsmGlbBuildings';
+    this.group.add(this.buildingGroup);
 
-    this.buildBuildings(payload);
+    this.ready = this.buildGlbBuildings(payload);
     this.buildRibbons(payload);
     this.buildBridges(payload.bridges ?? []);
     for (const p of payload.places) {
@@ -46,11 +89,82 @@ export class OsmFeaturesLayer {
     this.applyHeights();
   }
 
-  private sceneY(elevation: number): number {
-    return (elevation - this.options.verticalDatum) * this.options.verticalExaggeration;
+  public whenReady(): Promise<void> {
+    return this.ready;
   }
 
-  private buildBuildings(payload: OsmFeaturesPayload) {
+  private sceneY(elevation: number): number {
+    return elevationToSceneY(
+      elevation,
+      this.options.verticalExaggeration,
+      this.options.verticalDatum,
+      this.options.waterRefLevel ?? null,
+      this.options.basinExaggeration ?? null
+    );
+  }
+
+  private async buildGlbBuildings(payload: OsmFeaturesPayload) {
+    const hs = this.options.buildingHeightScale;
+    const byAsset = new Map<string, BuildingInstance[]>();
+
+    for (const b of payload.buildings) {
+      const metrics = footprintMetrics(b);
+      if (!metrics) continue;
+      const heightM = Math.max(3.5, b.height * hs);
+      const assetId = pickBuildingAsset(b.kind, metrics.areaM2, heightM, b.id | 0);
+      const inst: BuildingInstance = {
+        assetId,
+        x: metrics.cx,
+        z: metrics.cz,
+        base: b.base - 0.4,
+        yaw: metrics.yaw,
+        footprintW: metrics.width,
+        footprintD: metrics.depth,
+        heightM,
+        scaleX: 1,
+        scaleY: 1,
+        scaleZ: 1
+      };
+      if (!byAsset.has(assetId)) byAsset.set(assetId, []);
+      byAsset.get(assetId)!.push(inst);
+      this.buildingInstances.push(inst);
+    }
+
+    if (!this.buildingInstances.length) return;
+
+    const prototypes = await preloadBuildingAssets([...byAsset.keys()]);
+    if (this.disposed) return;
+    this.buildingPrototypes = prototypes;
+
+    if (!prototypes.size) {
+      console.warn('[osm] Building GLBs missing — extruded fallback');
+      this.buildExtrudedBuildings(payload);
+      return;
+    }
+
+    for (const [assetId, list] of byAsset) {
+      const proto = prototypes.get(assetId);
+      if (!proto || !list.length) continue;
+      for (const inst of list) {
+        inst.scaleX = Math.max(0.3, inst.footprintW / Math.max(0.5, proto.nativeW));
+        inst.scaleZ = Math.max(0.3, inst.footprintD / Math.max(0.5, proto.nativeD));
+        inst.scaleY = Math.max(0.35, inst.heightM / Math.max(0.5, proto.nativeH));
+      }
+      const mat = (proto.material as THREE.Material).clone();
+      const mesh = new THREE.InstancedMesh(proto.geometry, mat, list.length);
+      mesh.name = `OsmBuilding:${assetId}`;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = true;
+      mesh.userData = { isBuilding: true, assetId };
+      this.buildingGroup.add(mesh);
+      this.buildingMeshes.set(assetId, mesh);
+    }
+    this.updateBuildingMatrices();
+  }
+
+  /** Extruded box fallback when GLBs cannot load. */
+  private buildExtrudedBuildings(payload: OsmFeaturesPayload) {
     const pos: number[] = [];
     const col: number[] = [];
     const ground: number[] = [];
@@ -62,11 +176,10 @@ export class OsmFeaturesLayer {
       let fp = b.footprint.map(([x, z]) => new THREE.Vector2(x, z));
       if (fp.length < 3) continue;
       if (THREE.ShapeUtils.isClockWise(fp)) fp = fp.reverse();
-      const base = b.base - 1.0; // sink slightly so walls meet sloping ground
+      const base = b.base - 1.0;
       const top = b.height * hs + 1.0;
       const roof = new THREE.Color(b.roof);
 
-      // walls: one quad per footprint edge
       for (let i = 0; i < fp.length; i++) {
         const a = fp[i];
         const c = fp[(i + 1) % fp.length];
@@ -80,7 +193,6 @@ export class OsmFeaturesLayer {
         }
         idx.push(v, v + 2, v + 1, v, v + 3, v + 2);
       }
-      // roof
       const tris = THREE.ShapeUtils.triangulateShape(fp, []);
       const r0 = pos.length / 3;
       for (const p of fp) {
@@ -96,49 +208,88 @@ export class OsmFeaturesLayer {
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
     geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
     geo.setIndex(idx);
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.02, side: THREE.DoubleSide });
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.85, metalness: 0.02, side: THREE.FrontSide
+    });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.name = 'OsmBuildings';
+    mesh.name = 'OsmBuildingsExtruded';
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.userData = { isBuilding: true };
     this.group.add(mesh);
     this.meshes.push({ mesh, ground: new Float32Array(ground), lift: new Float32Array(lift), liftIsScaled: false });
+    this.applyHeights();
+  }
+
+  private updateBuildingMatrices() {
+    const byAsset = new Map<string, BuildingInstance[]>();
+    for (const inst of this.buildingInstances) {
+      if (!byAsset.has(inst.assetId)) byAsset.set(inst.assetId, []);
+      byAsset.get(inst.assetId)!.push(inst);
+    }
+    for (const [assetId, list] of byAsset) {
+      const mesh = this.buildingMeshes.get(assetId);
+      if (!mesh) continue;
+      for (let i = 0; i < list.length; i++) {
+        const inst = list[i];
+        this.dummy.position.set(inst.x, this.sceneY(inst.base), inst.z);
+        this.dummy.rotation.set(0, inst.yaw, 0);
+        this.dummy.scale.set(inst.scaleX, inst.scaleY, inst.scaleZ);
+        this.dummy.updateMatrix();
+        mesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
   }
 
   private buildRibbons(payload: OsmFeaturesPayload) {
     const ws = this.options.lineWidthScale;
     const roads = new RibbonBuilder();
     for (const r of payload.roads) {
-      const c = new THREE.Color(r.color);
-      roads.addLine(r.points, r.width * ws, c, r.onDam ? 2.5 : 1.2);
+      const asphalt = ROAD_ASPHALT[r.kind] || ROAD_ASPHALT.residential;
+      const widthM = Math.max(r.width, ROAD_WIDTH[r.kind] || r.width);
+      const c = new THREE.Color(asphalt);
+      roads.addLine(r.points, widthM * ws, c, r.onDam ? 2.5 : 0.35);
+    }
+    // Centerline dashes on major carriageways
+    const center = new RibbonBuilder();
+    for (const r of payload.roads) {
+      if (!/^(motorway|trunk|primary|secondary)$/.test(r.kind)) continue;
+      const widthM = Math.max(r.width, ROAD_WIDTH[r.kind] || r.width);
+      center.addLine(r.points, Math.max(0.35, widthM * 0.06) * ws, new THREE.Color('#f5f0d8'), r.onDam ? 3.0 : 0.55);
     }
     const rivers = new RibbonBuilder();
-    for (const w of payload.waterways) rivers.addLine(w.points, w.width * ws, WATERWAY_COLOR, 0.6);
+    if (this.options.waterwaysVisible) {
+      for (const w of payload.waterways) rivers.addLine(w.points, w.width * ws, WATERWAY_COLOR, 0.6);
+    }
     const dams = new RibbonBuilder();
     for (const d of payload.dams) {
       dams.addLine(d.points.map(([x, z, e]) => [x, z, e, true] as OsmLinePoint), (d.kind === 'dam' ? 16 : 8) * ws, DAM_COLOR, 3.0);
       const mid = d.points[Math.floor(d.points.length / 2)];
       if (d.kind === 'dam') this.addLabel(d.name, mid[0], mid[1], mid[2], 'feature');
     }
-    for (const [builder, name, offset, opacity] of [
-      [rivers, 'OsmWaterways', -3, 0.9],
-      [roads, 'OsmRoads', -4, 1],
-      [dams, 'OsmSecondaryDams', -5, 1]
-    ] as [RibbonBuilder, string, number, number][]) {
+    const ribbonLayers: [RibbonBuilder, string, number, number, number][] = [
+      [roads, 'OsmRoads', -4, 1, 0.92],
+      [center, 'OsmRoadCenterlines', -6, 0.95, 0.65],
+      [dams, 'OsmSecondaryDams', -5, 1, 0.88]
+    ];
+    if (this.options.waterwaysVisible) {
+      ribbonLayers.unshift([rivers, 'OsmWaterways', -3, 0.9, 0.35]);
+    }
+    for (const [builder, name, offset, opacity, roughness] of ribbonLayers) {
       const built = builder.build();
       if (!built) continue;
       const mat = new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: name === 'OsmWaterways' ? 0.35 : 0.9, metalness: 0.02,
+        vertexColors: true, roughness, metalness: name === 'OsmRoads' ? 0.08 : 0.02,
         side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset,
         transparent: opacity < 1, opacity
       });
       const mesh = new THREE.Mesh(built.geometry, mat);
       mesh.name = name;
       mesh.receiveShadow = true;
-      mesh.renderOrder = 1;
+      mesh.renderOrder = name === 'OsmRoadCenterlines' ? 2 : 1;
       this.group.add(mesh);
-      // ribbon lift is in metres above ground, scaled with the terrain so it clears exaggerated slopes
       this.meshes.push({ mesh, ground: built.ground, lift: built.lift, liftIsScaled: true });
     }
   }
@@ -308,6 +459,15 @@ export class OsmFeaturesLayer {
     if (ve === this.options.verticalExaggeration) return;
     this.options.verticalExaggeration = ve;
     this.applyHeights();
+    this.updateBuildingMatrices();
+  }
+
+  public setBasinExaggeration(bx: number | null) {
+    const next = bx != null && bx > 1 ? bx : null;
+    if (this.options.basinExaggeration === next) return;
+    this.options.basinExaggeration = next;
+    this.applyHeights();
+    this.updateBuildingMatrices();
   }
 
   public setVisible(visible: boolean) {
@@ -316,10 +476,16 @@ export class OsmFeaturesLayer {
   }
 
   public dispose() {
+    this.disposed = true;
     for (const { mesh } of this.meshes) {
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
     }
+    for (const mesh of this.buildingMeshes.values()) {
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.buildingMeshes.clear();
+    while (this.buildingGroup.children.length) this.buildingGroup.remove(this.buildingGroup.children[0]);
     for (const { sprite } of this.labels) {
       sprite.material.map?.dispose();
       sprite.material.dispose();
@@ -327,8 +493,48 @@ export class OsmFeaturesLayer {
   }
 }
 
+function footprintMetrics(b: OsmBuilding): {
+  cx: number; cz: number; width: number; depth: number; areaM2: number; yaw: number;
+} | null {
+  const fp = b.footprint;
+  if (!fp || fp.length < 3) return null;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  let cx = 0, cz = 0;
+  for (const [x, z] of fp) {
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    cx += x; cz += z;
+  }
+  cx /= fp.length;
+  cz /= fp.length;
+  const width = Math.max(2, maxX - minX);
+  const depth = Math.max(2, maxZ - minZ);
+  // Yaw from the longest footprint edge so the house faces along the street
+  let bestLen = 0;
+  let yaw = 0;
+  for (let i = 0; i < fp.length; i++) {
+    const a = fp[i];
+    const c = fp[(i + 1) % fp.length];
+    const dx = c[0] - a[0];
+    const dz = c[1] - a[1];
+    const len = Math.hypot(dx, dz);
+    if (len > bestLen) {
+      bestLen = len;
+      yaw = Math.atan2(dx, dz);
+    }
+  }
+  // Shoelace area
+  let area = 0;
+  for (let i = 0; i < fp.length; i++) {
+    const [x0, z0] = fp[i];
+    const [x1, z1] = fp[(i + 1) % fp.length];
+    area += x0 * z1 - x1 * z0;
+  }
+  return { cx, cz, width, depth, areaM2: Math.abs(area) * 0.5, yaw };
+}
+
 /** Flat ribbons along polylines, split wherever a point is flagged as not drawn. */
-class RibbonBuilder {
+export class RibbonBuilder {
   private pos: number[] = [];
   private col: number[] = [];
   private ground: number[] = [];

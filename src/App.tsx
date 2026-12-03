@@ -5,12 +5,13 @@ import rawSiltData from './data/silt_series.json';
 import rawVarthurSiltData from './data/varthur_silt_series.json';
 import rawWaterDepthData from './data/water_depth.json';
 import { WaterDepthPayload } from './types/waterDepth';
+// Lazy-loaded with the Pimpalgaon bundle (Sentinel-2 depth 0.5–24.07 m at 83% full)
 import { WaterToggleControl } from './components/Dashboard/WaterToggleControl';
 import { ChapoliData, InspectionResult, ImportedSurvey, DtmSurfaceMode } from './types/reservoir';
 import { SiltSeriesPayload, SiltVisualMode } from './types/silt';
 import { SedimentAnalysisEngine } from './utils/sedimentAnalysis';
 import { ReservoirCanvas } from './components/Scene3D/ReservoirCanvas';
-import { FileDown, Waves, Thermometer, Wind, Droplets, CloudSun, CloudMoon } from 'lucide-react';
+import { FileDown, Waves, Thermometer, Wind, Droplets, CloudSun, CloudMoon, Map as MapIcon } from 'lucide-react';
 import {
   LiveWeather, describeWeather, describeForecastSky, rainIntensityFor, compassLabel, fetchLiveWeather
 } from './utils/liveWeather';
@@ -22,9 +23,11 @@ import { SedimentVolumeModal } from './components/Dashboard/SedimentVolumeCard';
 import { SurveyImportModal } from './components/Dashboard/SurveyImportModal';
 import { ExportReportModal } from './components/Dashboard/ExportReportModal';
 import { DamElevationProfileModal } from './components/Dashboard/DamElevationProfileModal';
+import { DepthChartModal } from './components/Dashboard/DepthChartModal';
 import chapoliLogo from './assets/chapoli-logo.png';
 import { VegetationPayload } from './types/vegetation';
 import { OsmFeaturesPayload } from './types/osm';
+import { HydroControls } from './components/Dashboard/OutletDischargeControl';
 
 const chapoliSiltData = (rawSiltData as unknown) as SiltSeriesPayload;
 const varthurSiltData = (rawVarthurSiltData as unknown) as SiltSeriesPayload;
@@ -43,20 +46,23 @@ interface PimpalgaonBundle {
   silt: SiltSeriesPayload;
   vegetation: VegetationPayload;
   osm: OsmFeaturesPayload;
+  waterDepth: WaterDepthPayload;
 }
 
 const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
-  const [data, silt, vegetation, osm] = await Promise.all([
+  const [data, silt, vegetation, osm, waterDepth] = await Promise.all([
     import('./data/pimpalgaon_data.json'),
     import('./data/pimpalgaon_silt_series.json'),
     import('./data/pimpalgaon_vegetation.json'),
-    import('./data/pimpalgaon_osm.json')
+    import('./data/pimpalgaon_osm.json'),
+    import('./data/pimpalgaon_water_depth.json')
   ]);
   return {
     data: (data.default as unknown) as ChapoliData,
     silt: (silt.default as unknown) as SiltSeriesPayload,
     vegetation: (vegetation.default as unknown) as VegetationPayload,
-    osm: (osm.default as unknown) as OsmFeaturesPayload
+    osm: (osm.default as unknown) as OsmFeaturesPayload,
+    waterDepth: (waterDepth.default as unknown) as WaterDepthPayload
   };
 };
 
@@ -82,7 +88,9 @@ export const App: React.FC = () => {
     id === 'pimpalgaon' && bundle ? bundle.silt : id === 'varthur' ? varthurSiltData : chapoliSiltData;
   const data = siteDataFor(siteId);
   const siltData = siltDataFor(siteId);
-  const waterDepthData = (rawWaterDepthData as unknown) as WaterDepthPayload;
+  const chapoliWaterDepthData = (rawWaterDepthData as unknown) as WaterDepthPayload;
+  const waterDepthData: WaterDepthPayload | undefined =
+    siteId === 'pimpalgaon' ? pimpalgaon?.waterDepth : siteId === 'chapoli' ? chapoliWaterDepthData : undefined;
   const engine = useMemo(() => new SedimentAnalysisEngine(data), [data]);
   const [liveWeather, setLiveWeather] = useState<LiveWeather | null>(null);
   const [isMobileWeatherOpen, setIsMobileWeatherOpen] = useState<boolean>(false);
@@ -113,6 +121,14 @@ export const App: React.FC = () => {
   const [permanentWaterVisible, setPermanentWaterVisible] = useState<boolean>(true);
   // Satellite water body / basin depth exaggeration (x5 so the 6.5-20 m column reads in 3D)
   const [permanentWaterDepthScale, setPermanentWaterDepthScale] = useState<number>(5);
+  // Pimpalgaon: unlocked dual scales (user defaults)
+  // 83% full ≈ 195.3 MCM on the storage curve → ~685.25 m MSL (Sentinel depth max 24.07 m)
+  const PIMPALGAON_OPERATING_LEVEL_M = 685.25;
+  const PIMPALGAON_HILLS_EXAGGERATION = 2.2;
+  const PIMPALGAON_BASIN_EXAGGERATION_DEFAULT = 38;
+  const [pimpalgaonBasinExaggeration, setPimpalgaonBasinExaggeration] = useState<number>(
+    PIMPALGAON_BASIN_EXAGGERATION_DEFAULT
+  );
   // Satellite water surface sits at the observed SCADA level (falls back to FRL)
   const observedWaterLevel = data.live_telemetry?.reportedLevel_m ?? 38.25;
   const [waterOpacity, setWaterOpacity] = useState<number>(0.90);
@@ -122,6 +138,10 @@ export const App: React.FC = () => {
   const [sedimentOpacity, setSedimentOpacity] = useState<number>(0.85);
   const [treesVisible, setTreesVisible] = useState<boolean>(true); // 3D Trees and natural forest vegetation across catchment
   const [osmVisible, setOsmVisible] = useState<boolean>(true); // OpenStreetMap buildings, roads, rivers and labels
+  const [tributariesVisible, setTributariesVisible] = useState<boolean>(true); // MERIT Hydro drainage
+  const [outletsVisible, setOutletsVisible] = useState<boolean>(true); // release outlets and channels
+  // Release scenario per outlet (m³/s). No measured discharge exists, so every outlet starts closed.
+  const [outletDischarge, setOutletDischarge] = useState<Record<string, number>>({});
   const [contoursVisible, setContoursVisible] = useState<boolean>(false); // Turn off contours by default so terrain is not a wireframe mesh
   const [wireframe, setWireframe] = useState<boolean>(false);
   const [hillshade, setHillshade] = useState<boolean>(true);
@@ -167,12 +187,24 @@ export const App: React.FC = () => {
     const next = siteDataFor(nextId, bundle);
     const nextSilt = siltDataFor(nextId, bundle);
     setSiteId(nextId);
-    setWaterLevel(nextId === 'chapoli' ? 38.25 : (next.live_telemetry?.reportedLevel_m ?? next.baseline_specs.frl_m));
-    setWaterVisible(nextId !== 'chapoli');
-    setPermanentWaterVisible(nextId === 'chapoli');
+    setWaterLevel(
+      nextId === 'chapoli' ? 38.25
+        : nextId === 'pimpalgaon' ? PIMPALGAON_OPERATING_LEVEL_M
+        : (next.live_telemetry?.reportedLevel_m ?? next.baseline_specs.frl_m)
+    );
+    setVerticalExaggeration(nextId === 'pimpalgaon' ? PIMPALGAON_HILLS_EXAGGERATION : 4.0);
+    setPimpalgaonBasinExaggeration(PIMPALGAON_BASIN_EXAGGERATION_DEFAULT);
+    setWaterVisible(nextId === 'varthur');
+    setWaterOpacity(nextId === 'pimpalgaon' ? 0.28 : 0.90);
+    // Chapoli + Pimpalgaon use satellite permanent-water / depth overlays
+    setPermanentWaterVisible(nextId === 'chapoli' || nextId === 'pimpalgaon');
     setDamVisible(nextId !== 'varthur');
     setTreesVisible(nextId !== 'varthur');
     setOsmVisible(true);
+    // MERIT drainage / OSM stream ribbons are overlays — hide on Pimpalgaon for a clean basin
+    setTributariesVisible(nextId !== 'pimpalgaon');
+    setOutletsVisible(true);
+    setOutletDischarge({});
     setSiltVisible(false);
     setSiltMonth(nextSilt.activeDefaultMonth);
     setSiltVisualMode('classification');
@@ -210,6 +242,7 @@ export const App: React.FC = () => {
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isDepthBathymetryOpen, setIsDepthBathymetryOpen] = useState<boolean>(false);
+  const [isDepthChartOpen, setIsDepthChartOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const handleBathymetryMessage = (event: MessageEvent) => {
@@ -236,6 +269,21 @@ export const App: React.FC = () => {
 
   // Compute live water storage & sediment statistics
   const waterStorage = useMemo(() => engine.calculateWaterStorage(waterLevel), [engine, waterLevel]);
+
+  const siteOsm = siteId === 'pimpalgaon' ? pimpalgaon?.osm ?? null : null;
+  const hydroControls = useMemo<HydroControls | undefined>(() => {
+    if (!siteOsm || (!siteOsm.tributaries?.length && !siteOsm.outlets?.length)) return undefined;
+    return {
+      tributariesVisible,
+      setTributariesVisible,
+      outletsVisible,
+      setOutletsVisible,
+      outlets: siteOsm.outlets ?? [],
+      discharge: outletDischarge,
+      setDischarge: (id: string, q: number) => setOutletDischarge((prev) => ({ ...prev, [id]: q })),
+      drainageSource: siteOsm.drainageSource
+    };
+  }, [siteOsm, tributariesVisible, outletsVisible, outletDischarge]);
   const sedimentStats = useMemo(() => engine.computeSedimentStats(sampleMode), [engine, sampleMode]);
 
   // Handle custom interactive transect drawn on 3D canvas
@@ -301,15 +349,22 @@ export const App: React.FC = () => {
       siltThicknessM: thicknessM,
       siltMonthName: monthRecord.name,
       sedimentThickness: siltVisible ? thicknessM ?? null : null,
-      provenance: 'OBSERVED',
-      qualityNote: classInfo
-        ? `Observed silt classification: ${classInfo.name}`
-        : `No silt classification at this point for ${monthRecord.name}`
+      // Only the silt layer speaks for the point's provenance; otherwise keep the bed's own source
+      ...(siltVisible ? {
+        provenance: siltData.provenance ?? 'OBSERVED',
+        qualityNote: classInfo
+          ? `${siltData.provider ? `${siltData.provider} ` : 'Observed '}silt classification: ${classInfo.name}${siltData.provenance === 'MODELLED' ? ' (thickness is a relative index, 1 m assumed layer)' : ''}`
+          : `No silt classification at this point for ${monthRecord.name}`
+      } : {})
     }) : null);
   }, [siltMonth, siltData, siltVisible, inspectedPoint?.x, inspectedPoint?.z, inspectedPoint?.siltTextureU, inspectedPoint?.siltTextureV]);
 
   return (
-    <div className="app-shell" style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div
+      className={`app-shell site-${siteId}`}
+      data-site={siteId}
+      style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+    >
       {isDepthBathymetryOpen && (
         <div
           style={{
@@ -361,11 +416,13 @@ export const App: React.FC = () => {
             siltVisualMode={siltVisualMode}
             siltOpacity={siltOpacity}
             siltThicknessMultiplier={siltThicknessMultiplier}
-            waterDepthData={siteId === 'chapoli' ? waterDepthData : undefined}
+            waterDepthData={waterDepthData}
             permanentWaterVisible={permanentWaterVisible}
             permanentWaterOpacity={siltVisible ? 0.3 : 0.88} // mostly clear over silt so its colours read from above
             permanentWaterLevel={waterLevel} // live simulated water level, rises and falls with the slider
-            permanentWaterDepthScale={permanentWaterDepthScale}
+            permanentWaterDepthScale={siteId === 'pimpalgaon' ? 1 : permanentWaterDepthScale}
+            basinDepthVisualScale={1}
+            basinExaggeration={siteId === 'pimpalgaon' ? pimpalgaonBasinExaggeration : null}
             viewPresetTrigger={viewPresetTrigger}
             navigationRightOffset={activeRightTab ? 450 : 70}
             onWeatherLoaded={setLiveWeather}
@@ -374,6 +431,19 @@ export const App: React.FC = () => {
             treeScale={siteId === 'pimpalgaon' ? 3 : 1}
             osmData={siteId === 'pimpalgaon' ? pimpalgaon?.osm ?? null : null}
             osmVisible={osmVisible}
+            tributariesVisible={tributariesVisible}
+            outletsVisible={outletsVisible}
+            outletDischarge={outletDischarge}
+            onDamFocus={
+              siteId === 'pimpalgaon'
+                ? () => {
+                    setOutletsVisible(true);
+                    // Demo release so Dam mode shows water leaving the structure (SIMULATED)
+                    setOutletDischarge({ river_outlet: 28, canal_head: 7 });
+                  }
+                : undefined
+            }
+            hudLayout={siteId === 'pimpalgaon' ? 'pimpalgaon' : 'default'}
           />
 
           <img
@@ -457,17 +527,25 @@ export const App: React.FC = () => {
           >
             <div style={{ pointerEvents: 'auto' }}>
               <WaterToggleControl
-                waterDepthData={siteId === 'chapoli' ? waterDepthData : undefined}
-                visible={siteId === 'chapoli' ? permanentWaterVisible : waterVisible}
-                onToggle={siteId === 'chapoli' ? setPermanentWaterVisible : setWaterVisible}
+                waterDepthData={waterDepthData}
+                visible={waterDepthData ? permanentWaterVisible : waterVisible}
+                onToggle={waterDepthData ? setPermanentWaterVisible : setWaterVisible}
                 siltVisible={siltVisible}
                 onToggleSilt={setSiltVisible}
                 sectionOn={sectionCutX !== null}
                 onToggleSection={handleToggleSection}
                 surfaceLevel={waterLevel}
-                depthScale={permanentWaterDepthScale}
-                onDepthScale={siteId === 'chapoli' ? setPermanentWaterDepthScale : undefined}
-                areaHa={data.tank.area_ha}
+                depthScale={siteId === 'pimpalgaon' ? pimpalgaonBasinExaggeration : permanentWaterDepthScale}
+                onDepthScale={
+                  siteId === 'chapoli'
+                    ? setPermanentWaterDepthScale
+                    : siteId === 'pimpalgaon'
+                      ? setPimpalgaonBasinExaggeration
+                      : undefined
+                }
+                depthScalePresets={siteId === 'pimpalgaon' ? [1, 5, 15, 38, 80] : [1, 2, 3, 5]}
+                depthScaleLabel={siteId === 'pimpalgaon' ? 'Bed ↓' : 'Depth'}
+                areaHa={siteId === 'pimpalgaon' && waterDepthData ? waterDepthData.water.waterAreaHa : data.tank.area_ha}
                 docked
               />
             </div>
@@ -504,6 +582,8 @@ export const App: React.FC = () => {
             siltRecord={siltData.months[siltMonth] || siltData.months[siltData.activeDefaultMonth]}
             siltVolumeLegend={siltData.volumeLegend}
             siltVisualMode={siltVisualMode}
+            verticalExaggeration={verticalExaggeration}
+            compact={siteId === 'pimpalgaon'}
           />
 
           {/* Tool Active Instruction Banner */}
@@ -589,6 +669,22 @@ export const App: React.FC = () => {
               <span style={{ transform: 'translateY(-0.5px)' }}>{getWeatherEmoji(liveWeather)}</span>
             </button>
 
+            {siteId !== 'chapoli' && (
+              <button
+                onClick={() => setIsDepthChartOpen(true)}
+                title="Depth chart: depth classes, transect profile and key figures at the current water level"
+                style={{
+                  height: 38, padding: '0 13px', fontSize: 12, fontWeight: 600, borderRadius: 8,
+                  border: '1px solid rgba(56, 189, 248, 0.4)', background: 'rgba(8, 14, 28, 0.88)', color: '#e0f2fe',
+                  display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', backdropFilter: 'blur(12px)',
+                  boxShadow: '0 4px 18px rgba(0, 0, 0, 0.45)', whiteSpace: 'nowrap'
+                }}
+                className="depth-chart-action hover:brightness-110 active:scale-95"
+              >
+                <MapIcon size={15} />
+                <span>Depth Chart</span>
+              </button>
+            )}
             <button
               onClick={() => setIsDepthBathymetryOpen(true)}
               title="Open the depth bathymetry viewer"
@@ -774,7 +870,7 @@ export const App: React.FC = () => {
           setSampleMode={setSampleMode}
           sedimentStats={sedimentStats}
           siltSeriesData={siltData}
-          waterDepthData={siteId === 'chapoli' ? waterDepthData : undefined}
+          waterDepthData={waterDepthData}
           siltMonth={siltMonth}
           setSiltMonth={setSiltMonth}
           siltVisualMode={siltVisualMode}
@@ -798,6 +894,7 @@ export const App: React.FC = () => {
           setTreesVisible={siteId !== 'varthur' ? setTreesVisible : undefined}
           osmVisible={osmVisible}
           setOsmVisible={siteId === 'pimpalgaon' ? setOsmVisible : undefined}
+          hydroControls={hydroControls}
           showF30={siteId === 'chapoli'}
           siltAvailable
           sedimentVisible={sedimentVisible}
@@ -812,6 +909,9 @@ export const App: React.FC = () => {
           setHillshade={setHillshade}
           verticalExaggeration={verticalExaggeration}
           setVerticalExaggeration={setVerticalExaggeration}
+          lockVerticalExaggeration={false}
+          basinExaggeration={siteId === 'pimpalgaon' ? pimpalgaonBasinExaggeration : null}
+          setBasinExaggeration={siteId === 'pimpalgaon' ? setPimpalgaonBasinExaggeration : undefined}
           sectionCutX={sectionCutX}
           setSectionCutX={setSectionCutX}
           dtmMode={dtmMode}
@@ -825,6 +925,13 @@ export const App: React.FC = () => {
           treesVisible={treesVisible}
         />
       </div>
+
+      <DepthChartModal
+        isOpen={isDepthChartOpen}
+        onClose={() => setIsDepthChartOpen(false)}
+        data={data}
+        waterLevel={waterLevel}
+      />
 
       {/* Dam Elevation Profile & Caliper Modal */}
       <DamElevationProfileModal
@@ -844,6 +951,7 @@ export const App: React.FC = () => {
         transectPoints={transectPoints}
         onSelectPreset={handleSelectPreset}
         activePresetName={activePresetName}
+        verticalExaggeration={verticalExaggeration}
       />
 
       {/* Sediment Volume Modal */}

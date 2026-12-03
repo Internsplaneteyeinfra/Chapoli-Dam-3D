@@ -28,6 +28,7 @@ import { SiltSeriesPayload, SiltVisualMode } from '../../types/silt';
 import { SpecsPanel } from './SpecsPanel';
 import { WaterDepthPayload } from '../../types/waterDepth';
 import { WaterLevelControl } from './WaterLevelControl';
+import { OutletDischargeControl, HydroControls } from './OutletDischargeControl';
 import { LayerControls } from './LayerControls';
 
 export type RightToolbarTab = 'specs' | 'views' | 'sediment' | 'simulation' | 'layers' | 'settings' | null;
@@ -79,6 +80,9 @@ interface RightVerticalToolbarProps {
   setHillshade: (v: boolean) => void;
   verticalExaggeration: number;
   setVerticalExaggeration: (v: number) => void;
+  lockVerticalExaggeration?: boolean;
+  basinExaggeration?: number | null;
+  setBasinExaggeration?: (v: number) => void;
   sectionCutX: number | null;
   setSectionCutX: (v: number | null) => void;
   dtmMode?: DtmSurfaceMode;
@@ -95,6 +99,7 @@ interface RightVerticalToolbarProps {
   setOsmVisible?: (v: boolean) => void;
   showF30?: boolean;
   siltAvailable?: boolean;
+  hydroControls?: HydroControls;
 }
 
 export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
@@ -144,6 +149,9 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
   setHillshade,
   verticalExaggeration,
   setVerticalExaggeration,
+  lockVerticalExaggeration = false,
+  basinExaggeration = null,
+  setBasinExaggeration,
   sectionCutX,
   setSectionCutX,
   dtmMode = 'bathymetric',
@@ -159,7 +167,8 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
   osmVisible = true,
   setOsmVisible,
   showF30 = true,
-  siltAvailable = true
+  siltAvailable = true,
+  hydroControls
 }) => {
   const toggleTab = (tab: RightToolbarTab) => {
     setActiveTab(activeTab === tab ? null : tab);
@@ -262,6 +271,7 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
               specs={specs}
               liveTelemetry={liveTelemetry}
               waterDepthData={waterDepthData}
+              verticalExaggeration={verticalExaggeration}
             />
           )}
 
@@ -350,7 +360,9 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Silt amount</span>
+                  <span style={{ color: 'var(--text-secondary)' }} title={siltSeriesData.provenance === 'MODELLED' ? 'Silt score x pixel area x 1.0 m assumed layer: a relative index, not a surveyed volume' : undefined}>
+                    Silt amount{siltSeriesData.provenance === 'MODELLED' ? ' (relative)' : ''}
+                  </span>
                   <strong style={{ fontFamily: 'var(--font-mono)', color: '#fbbf24' }}>
                     {Math.round(currentSiltRecord.totalSiltVolumeM3).toLocaleString()} m³
                   </strong>
@@ -500,6 +512,11 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
               liveTelemetry={liveTelemetry}
             />
           )}
+          {activeTab === 'simulation' && hydroControls && (
+            <div style={{ marginTop: 12 }}>
+              <OutletDischargeControl hydro={hydroControls} />
+            </div>
+          )}
 
           {/* Tab 5: 3D Layers */}
           {activeTab === 'layers' && (
@@ -526,6 +543,9 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
               setHillshade={setHillshade}
               verticalExaggeration={verticalExaggeration}
               setVerticalExaggeration={setVerticalExaggeration}
+              lockVerticalExaggeration={false}
+              basinExaggeration={basinExaggeration}
+              setBasinExaggeration={setBasinExaggeration}
               sectionCutX={sectionCutX}
               setSectionCutX={setSectionCutX}
               sampleMode={sampleMode}
@@ -547,6 +567,7 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
               osmVisible={osmVisible}
               setOsmVisible={setOsmVisible}
               showF30={showF30}
+              hydroControls={hydroControls}
             />
           )}
 
@@ -557,10 +578,10 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
                 Control 3D spatial scaling, coordinate reference system parameters, and east-west clipping section cut:
               </div>
 
-              {/* Vertical Scale */}
+              {/* Hills height scale — unlocked */}
               <div style={{ background: 'rgba(15, 23, 42, 0.7)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: '#f8fafc' }}>Vertical Exaggeration:</span>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: '#f8fafc' }}>Hills height scale:</span>
                   <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--accent-cyan)' }}>
                     {verticalExaggeration.toFixed(1)}x
                   </span>
@@ -568,16 +589,39 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
                 <input
                   type="range"
                   min="1.0"
-                  max="4.0"
-                  step="0.5"
+                  max="5.0"
+                  step="0.1"
                   value={verticalExaggeration}
                   onChange={(e) => setVerticalExaggeration(parseFloat(e.target.value))}
                   style={{ width: '100%', accentColor: 'var(--accent-cyan)' }}
                 />
                 <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>
-                  Default is 1.0x true real-world physical vertical scale. Elevations and water depths always remain mathematically true.
+                  Surrounding land only. Engineering MSL stays real.
                 </span>
               </div>
+
+              {setBasinExaggeration && basinExaggeration != null && (
+                <div style={{ background: 'rgba(15, 23, 42, 0.7)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, fontWeight: 600, color: '#f8fafc' }}>Underwater bed stretch:</span>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#38bdf8' }}>
+                      {basinExaggeration.toFixed(0)}x ↓
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="1"
+                    max="80"
+                    step="1"
+                    value={basinExaggeration}
+                    onChange={(e) => setBasinExaggeration(parseFloat(e.target.value))}
+                    style={{ width: '100%', accentColor: '#38bdf8' }}
+                  />
+                  <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>
+                    1× = real bed. Drag right for a deeper bowl (up to 80×). Change anytime.
+                  </span>
+                </div>
+              )}
 
               {/* East-West Clipping Section Cut */}
               <div style={{ background: 'rgba(15, 23, 42, 0.7)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>

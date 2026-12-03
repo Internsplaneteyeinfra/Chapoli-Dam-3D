@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WaterDepthPayload } from '../../types/waterDepth';
+import { elevationToSceneY } from '../../utils/coordinates';
 
 export interface PermanentWaterLayerOptions {
   visible: boolean;
@@ -9,6 +10,10 @@ export interface PermanentWaterLayerOptions {
   opacity: number;
   /** Extra exaggeration applied only to the water body's depth (bottom goes depth x scale below the surface) */
   depthScale: number;
+  /** Plateau sites (Pimpalgaon): DEM vertical datum and hybrid hills/bed scene transform */
+  verticalDatum?: number;
+  waterRefLevel?: number | null;
+  basinExaggeration?: number | null;
 }
 
 // Body colours: light blue at the surface edge fading to deep navy at the bottom
@@ -93,43 +98,46 @@ export class PermanentWaterLayer {
 
     this.rippleMap = createRippleNormalMap();
 
+    // Chapoli-matched water look: soft specular, readable depth blues (not glittery cyan)
     this.surfaceMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.18,
-      metalness: 0.15,
+      roughness: 0.32,
+      metalness: 0.08,
       normalMap: this.rippleMap,
-      normalScale: new THREE.Vector2(0.6, 0.6),
+      normalScale: new THREE.Vector2(0.35, 0.35),
       emissive: 0xffffff,
-      emissiveIntensity: 0.35, // keeps the depth blues readable under scene lighting
+      emissiveIntensity: 0.28,
       transparent: true,
       opacity: options.opacity,
-      alphaTest: 0.35,
-      depthWrite: false,
+      // Wet-cell mesh only — no full-plane alpha punch-through of dry hills
+      alphaTest: 0.02,
+      depthWrite: true,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
-      side: THREE.DoubleSide
+      side: THREE.FrontSide
     });
 
     this.bodyMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.3,
-      metalness: 0.1,
+      roughness: 0.38,
+      metalness: 0.06,
       emissive: 0x0c4a6e,
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.28,
       transparent: true,
       opacity: Math.min(0.8, options.opacity),
       depthWrite: false,
-      side: THREE.DoubleSide
+      side: THREE.FrontSide
     });
 
     const b = wd.bbox.local;
-    const geo = new THREE.PlaneGeometry(b.width, b.depth);
-    // Plane lies in XZ; UV v=1 (image top) must sit at minZ (north)
-    geo.rotateX(-Math.PI / 2);
-    geo.translate(b.minX + b.width / 2, 0, b.minZ + b.depth / 2);
+    // Keep ripple wavelength similar to Chapoli (~800 m span → RIPPLE_REPEAT tiles)
+    const span = Math.max(b.width, b.depth);
+    const rippleTiles = Math.max(RIPPLE_REPEAT, Math.round(RIPPLE_REPEAT * (span / 800)));
+    this.rippleMap.repeat.set(rippleTiles, rippleTiles);
 
-    this.surface = new THREE.Mesh(geo, this.surfaceMaterial);
+    // Surface is built from wet cells only (not a full bbox plane that floods hills).
+    this.surface = new THREE.Mesh(new THREE.BufferGeometry(), this.surfaceMaterial);
     this.surface.renderOrder = 5;
     this.surface.userData = { isPermanentWater: true };
     this.group.add(this.surface);
@@ -149,6 +157,51 @@ export class PermanentWaterLayer {
 
     this.rebuild();
     this.group.visible = options.visible;
+  }
+
+  /** Build a water surface mesh only over wet satellite cells — prevents a flat plane flooding dry hills. */
+  private rebuildWetSurface(topY: number) {
+    const { width: W, height: H } = this.wd.gridDimensions;
+    const grid = this.wd.waterGrid;
+    const b = this.wd.bbox.local;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const cx = (c: number) => b.minX + (c / W) * b.width;
+    const cz = (r: number) => b.minZ + (r / H) * b.depth;
+
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        if (!grid[r][c]) continue;
+        const base = positions.length / 3;
+        const x0 = cx(c);
+        const x1 = cx(c + 1);
+        const z0 = cz(r);
+        const z1 = cz(r + 1);
+        // UV: image top = north = minZ → v decreases as z increases
+        const u0 = c / W;
+        const u1 = (c + 1) / W;
+        const v0 = 1 - r / H;
+        const v1 = 1 - (r + 1) / H;
+        positions.push(x0, topY, z0, x1, topY, z0, x0, topY, z1, x1, topY, z1);
+        uvs.push(u0, v0, u1, v0, u0, v1, u1, v1);
+        indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      }
+    }
+
+    this.surface.geometry.dispose();
+    if (positions.length === 0) {
+      this.surface.geometry = new THREE.BufferGeometry();
+      this.surface.position.y = 0;
+      return;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    this.surface.geometry = geo;
+    this.surface.position.y = 0; // Y baked into vertices
   }
 
   /** Corner (vertex) depth = mean depth of the wet cells touching that corner. */
@@ -173,9 +226,20 @@ export class PermanentWaterLayer {
     return out;
   }
 
+  private sceneY(elevM: number): number {
+    return elevationToSceneY(
+      elevM,
+      this.options.verticalExaggeration,
+      this.options.verticalDatum ?? 0,
+      this.options.waterRefLevel ?? null,
+      this.options.basinExaggeration ?? null
+    );
+  }
+
   /** Rebuild the extruded water walls for the current level, depth scale and exaggeration. */
   private rebuild() {
-    this.surface.position.y = this.options.waterLevel * this.options.verticalExaggeration;
+    const topY = this.sceneY(this.options.waterLevel);
+    this.rebuildWetSurface(topY);
 
     if (this.body) {
       this.group.remove(this.body);
@@ -186,8 +250,6 @@ export class PermanentWaterLayer {
     const { width: W, height: H } = this.wd.gridDimensions;
     const grid = this.wd.waterGrid;
     const b = this.wd.bbox.local;
-    const ex = this.options.verticalExaggeration;
-    const topY = this.options.waterLevel * ex;
     const maxDepth = this.wd.depth.maxDepthM || 20;
     const corners = this.cornerDepths();
 
@@ -196,9 +258,16 @@ export class PermanentWaterLayer {
     const cx = (c: number) => b.minX + (c / W) * b.width;
     const cz = (r: number) => b.minZ + (r / H) * b.depth;
     const depthAt = (r: number, c: number) => corners[r * (W + 1) + c];
-    const baseline = this.options.baselineLevel ?? 38.25;
-    const bottomY = (r: number, c: number) => Math.min(topY, (baseline - depthAt(r, c) * this.options.depthScale) * ex);
-    const colorFor = (d: number) => BODY_TOP.clone().lerp(BODY_DEEP, Math.min(1, d / maxDepth));
+    const baseline = this.options.baselineLevel ?? this.options.waterLevel;
+    const bottomY = (r: number, c: number) => {
+      const bedElev = baseline - depthAt(r, c) * this.options.depthScale;
+      return Math.min(topY, this.sceneY(bedElev));
+    };
+    // Same Chapoli ramp bias: avoid pale fringe on walls
+    const colorFor = (d: number) => {
+      const t = 0.22 + 0.78 * Math.min(1, Math.max(0, d / maxDepth));
+      return BODY_TOP.clone().lerp(BODY_DEEP, t);
+    };
 
     const pushVert = (x: number, y: number, z: number, col: THREE.Color) => {
       positions.push(x, y, z);
@@ -264,6 +333,17 @@ export class PermanentWaterLayer {
   public updateExaggeration(exaggeration: number) {
     if (this.options.verticalExaggeration === exaggeration) return;
     this.options.verticalExaggeration = exaggeration;
+    this.rebuild();
+  }
+
+  public setSceneTransform(opts: {
+    verticalExaggeration?: number;
+    waterRefLevel?: number | null;
+    basinExaggeration?: number | null;
+  }) {
+    if (opts.verticalExaggeration != null) this.options.verticalExaggeration = opts.verticalExaggeration;
+    if (opts.waterRefLevel !== undefined) this.options.waterRefLevel = opts.waterRefLevel;
+    if (opts.basinExaggeration !== undefined) this.options.basinExaggeration = opts.basinExaggeration;
     this.rebuild();
   }
 

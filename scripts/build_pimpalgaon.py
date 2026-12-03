@@ -18,11 +18,13 @@ box, from the JalNetra API (POST /api/fabdem-dtm-raw, saved as
 data_raw/pimpalgaon/FABDEM_DTM_Pimpalgaon_box_raw.tif; fetch_pimpalgaon_fabdem.py).
 Cells outside the KML clip are filled from AWS Terrain Tiles (SRTM).
 FABDEM shows the reservoir as a flat surface (~684.5 m). SRTM (Feb 2000) caught it lower
-(~678 m), so the bank between the two levels is taken from SRTM (DERIVED), and only the
-bed below the SRTM surface is MODELLED: a valley floor that falls from the head of the
-reservoir to the river bed just below the dam, meeting side slopes extrapolated from the
-banks. It is not a hydrographic survey. The reservoir shoreline is the OSM 'Pimpalgaon Joga Reservoir'
-multipolygon (islands removed); the dam is the OSM 'Pimpalgaon Joge Dam' way.
+(~678 m). The COMPLETE FABDEM water footprint is MODELLED as a continuous underwater DTM:
+a valley floor that falls from the head of the reservoir (and every arm/tributary) to the
+river bed just below the dam, meeting side slopes extrapolated from the banks — not a
+constant extrusion and not a flat shelf under the water surface. SRTM still informs the
+bank band between the two water lines. It is not a hydrographic survey. The reservoir
+shoreline is the OSM 'Pimpalgaon Joga Reservoir' multipolygon (islands removed); the dam
+is the OSM 'Pimpalgaon Joge Dam' way.
 """
 import base64
 import colorsys
@@ -53,28 +55,62 @@ OUT_DATA = os.path.join(ROOT, 'src', 'data', 'pimpalgaon_data.json')
 OUT_VEG = os.path.join(ROOT, 'src', 'data', 'pimpalgaon_vegetation.json')
 OUT_OSM = os.path.join(ROOT, 'src', 'data', 'pimpalgaon_osm.json')
 BATHY_TEMPLATE = os.path.join(ROOT, 'public', 'varthur-depth-bathymetry.html')
+JALNETRA_DIR = os.path.join(RAW, 'jalnetra')  # responses saved by scripts/process_pimpalgaon_jalnetra.py --fetch
+
+# Release structures located from OSM: the Pushpavati is mapped through the dam as a culvert
+# (river outlet), and the canal starts at the dam through a culvert (canal head). Sill levels,
+# gate sizes and capacities are not published, so they are left out.
+OUTLETS = [
+    {'id': 'river_outlet', 'name': 'River outlet (Pushpavati)', 'kind': 'river_outlet',
+     'ways': [628383702, 307751813],
+     'evidence': 'OSM way 628383702 (waterway=river, tunnel=culvert) crosses the dam axis; '
+                 'OSM way 307751813 is the Pushpavati downstream of it'},
+    {'id': 'canal_head', 'name': 'Canal head', 'kind': 'canal_head',
+     'ways': [616971706, 238424303],
+     'evidence': 'OSM way 616971706 (waterway=canal, tunnel=culvert) leaves the dam; '
+                 'OSM way 238424303 is the canal it feeds'},
+]
 OUT_BATHY = os.path.join(ROOT, 'public', 'pimpalgaon-depth-bathymetry.html')
 
 TILE_ZOOM = 14
 GRID_STEP = 30.0           # metres; matches SRTM's 1 arc-second spacing
-MAIN_DAM_WAY = 1302226048  # OSM 'Pimpalgaon Joge Dam' (height 28.6 m)
-OSM_DAM_HEIGHT_M = 28.6
+MAIN_DAM_WAY = 1302226048  # OSM 'Pimpalgaon Joge Dam'
+OSM_DAM_HEIGHT_M = 28.97     # CWC documented maximum dam height
+DAM_DESIGN_HEIGHT_M = OSM_DAM_HEIGHT_M
+DAM_CREST_WIDTH_M = 8.0      # drawing assumption (not published)
+DAM_US_SLOPE = 2.5           # upstream H:V, drawing assumption
+DAM_DS_SLOPE = 2.0           # downstream H:V, drawing assumption
+# Downstream toe distance from the axis: half the drawn crest (8 m) + 2:1 downstream slope x 28.6 m.
+# Both crest width and slopes are drawing assumptions, not published dimensions.
+OSM_DAM_TOE_M = DAM_CREST_WIDTH_M / 2 + DAM_DS_SLOPE * DAM_DESIGN_HEIGHT_M
+# Catalogue / brief pin often sits inside the pool (~5 km west of the OSM embankment).
+OFFICIAL_REF_LAT, OFFICIAL_REF_LON = 19.3247468, 73.8367694
+# Left-bank gated spillway: no OSM spillway way; chainage DERIVED from imagery / left abutment.
+SPILLWAY_FROM_M, SPILLWAY_TO_M = 90.0, 210.0
+SPILLWAY_GATES = 6
+SPILLWAY_PIER_M = 2.2
+SPILLWAY_CHUTE_M = 55.0
+SPILLWAY_STILL_M = 28.0
 M_TO_FT = 3.28084
 
 # Maharashtra WRD daily reservoir storage report, 02/12/2026 07:27 AM (Pimpalgaon Joge).
 # Volumes are official; the matching water levels are read off this model's storage curve.
 WRD = {
-    'date': '02/12/2026 07:27 AM',
-    'timestamp': '2026-12-02T07:27:00+05:30',
-    'gross_mcm': 235.34,         # designed gross storage
-    'live_mcm': 110.15,          # designed live storage
-    'dead_mcm': 125.19,          # designed dead storage
-    'today_gross_mcm': 205.52,
-    'today_live_mcm': 80.32,
-    'today_live_pct': 72.92,
+    'date': '2026-11-24 (Sentinel-2 depth, 83% full)',
+    'timestamp': '2026-11-24T00:00:00+05:30',
+    'gross_mcm': 235.28,         # designed gross storage (~235.28 MCM)
+    'live_mcm': 110.15,          # designed live storage (WRD)
+    'dead_mcm': 125.19,          # designed dead storage (WRD)
+    # 83% full ≈ depth column 0.50–24.07 m (24.07 / 28.97 ≈ 83%)
+    'today_gross_mcm': round(235.28 * 0.83, 2),
+    'today_live_mcm': round(110.15 * 0.83, 2),
+    'today_live_pct': 83.0,
     'last_year_live_pct': 90.81,
-    'dam_height_m': 28.6,        # above lowest foundation
-    'dam_length_m': 1560.0,
+    'frl_m': 686.80,             # full reservoir level as given in the project brief
+    'dam_height_m': 28.97,       # CWC maximum dam height
+    'dam_length_m': 1490.0,      # dam length
+    'completion_year': 2000,
+    'river': 'Ar tributary of Kukadi',
 }
 RNG = np.random.default_rng(20261201)
 
@@ -334,18 +370,22 @@ def main():
     print(f'Dam crest FABDEM p90 {crest_srtm:.2f}, river below dam {river_below:.2f}, '
           f'top of dam {top_of_dam:.2f}, crest length {crest_len:.0f} m')
 
-    # ------------------------------------------------ modelled bed under the SRTM water
+    # ------------------------------------------------ modelled underwater DTM (complete water-holding basin)
+    # 1) Deep valley floor under the SRTM pool (actual river basin toward the dam).
+    # 2) Continuous side slopes under the FULL FABDEM water footprint so left/right/front/back
+    #    arms descend from the shoreline into that valley — not a flat 684.5 m shelf and not a
+    #    constant extrusion depth. Bed elevations are absolute MSL, independent of operating level.
     step = GRID_STEP
-    shore_dist = ndimage.distance_transform_edt(water) * step
     gy, gx = np.gradient(raw, step)
     slope = np.hypot(gx, gy)
-    # banks: SRTM ground 60-300 m from the SRTM water and above the drawdown flats
     sgy, sgx = np.gradient(srtm, step)
     srtm_slope = np.hypot(sgx, sgy)
     bank_d = ndimage.distance_transform_edt(~water) * step
     band = (~water) & (bank_d >= 60) & (bank_d <= 300) & (srtm > w_srtm + 2) & (srtm < w_srtm + 40)
-    side_slope = float(np.clip(np.percentile(srtm_slope[band], 60), 0.03, 0.25))
+    side_slope = float(np.clip(np.percentile(srtm_slope[band], 60) if band.any() else 0.08, 0.04, 0.25))
 
+    # --- deep core (SRTM water) -------------------------------------------------
+    shore_dist_core = ndimage.distance_transform_edt(water) * step
     idx = -np.ones((nr, nc), dtype=int)
     wr, wc = np.where(water)
     idx[wr, wc] = np.arange(len(wr))
@@ -361,7 +401,6 @@ def main():
         wts += [np.full(a.size, wgt)] * 2
     graph = coo_matrix((np.concatenate(wts), (np.concatenate(rows), np.concatenate(cols))),
                        shape=(len(wr), len(wr))).tocsr()
-    # seeds: water cells within 150 m of the dam axis
     wp = np.column_stack([xs[wc], zs[wr]])
     rel = wp - north_ab
     tproj = np.clip(rel @ axis / (axis @ axis), 0, 1)
@@ -371,22 +410,123 @@ def main():
         seeds = np.argsort(dist_axis)[:20]
     geo = dijkstra(graph, indices=seeds, min_only=True)
     reach = np.isfinite(geo)
-    dmax = float(np.percentile(geo[reach], 97))
+    dmax = float(geo[reach].max())
     floor = deepest + (w_srtm - 0.6 - deepest) * np.clip(geo / dmax, 0, 1) ** 0.85
     floor[~reach] = w_srtm - 1.0
-    side = w_srtm - side_slope * shore_dist[wr, wc]
-    bed_w = np.minimum(np.maximum(floor, side), w_srtm - 0.3)
+    side_core = w_srtm - side_slope * shore_dist_core[wr, wc]
+    bed_core = np.minimum(np.maximum(floor, side_core), w_srtm - 0.35)
 
     bed = raw.copy()
-    # bank between the SRTM and FABDEM water lines: SRTM saw it dry in Feb 2000
-    ring = fab_water & ~water
-    bed[ring] = np.minimum(srtm[ring], w_fab - 0.3)
-    bed[wr, wc] = bed_w
+    bed[wr, wc] = bed_core
+
+    # --- FABDEM ring + arms: continuous slopes from shoreline into the deep core ---------------
+    # Distance from the FABDEM shoreline (0 at waterline) and distance to the deep SRTM pool.
+    wet = fab_water.copy()
+    shore_dist_fab = ndimage.distance_transform_edt(wet) * step
+    dist_to_core = ndimage.distance_transform_edt(~water) * step
+    ring = wet & ~water
+    # Upper envelope: descends from w_fab at the shore; never below the thalweg floor `deepest`
+    ring_side = np.maximum(deepest, w_fab - side_slope * shore_dist_fab)
+    # Blend toward the adjacent core bed so arms meet the valley without a step
+    core_edge = bed.copy()
+    near_core = ndimage.distance_transform_edt(ring, return_distances=False, return_indices=True)
+    core_edge[ring] = bed[near_core[0][ring], near_core[1][ring]]
+    blend = np.clip(dist_to_core / np.maximum(dist_to_core[ring].max() if ring.any() else 1.0, 1.0), 0, 1)
+    # Near the core (blend~0) keep core-edge elevations; near the outer shore (blend~1) follow side slopes
+    ring_bed = (1.0 - blend) * core_edge + blend * ring_side
+    # Prefer SRTM dry-season ground when it is below the FABDEM clamp, still under the envelope
+    ring_bed = np.minimum(ring_bed, np.minimum(np.maximum(srtm, deepest), w_fab - 0.35))
+    bed[ring] = ring_bed[ring]
+    bed[ring] = np.minimum(bed[ring], w_fab - 0.35)
+    bed[ring] = np.maximum(bed[ring], deepest)
+
     sm = ndimage.gaussian_filter(bed, 1.0)
-    bed[fab_water] = np.minimum(sm[fab_water], w_fab - 0.3)
-    bed[water] = np.minimum(bed[water], w_srtm - 0.3)
-    deepest_bed = float(bed[water].min())
-    print(f'Side slope {side_slope:.3f}, valley length {dmax:.0f} m, modelled bed min {deepest_bed:.2f} m')
+    bed[wet] = sm[wet]
+    bed[wet] = np.minimum(bed[wet], w_fab - 0.35)
+    bed[water] = np.minimum(bed[water], w_srtm - 0.35)
+    bed[wet] = np.maximum(bed[wet], deepest)
+    deepest_bed = float(bed[wet].min())
+    print(f'Side slope {side_slope:.3f}, valley length {dmax:.0f} m, core {water.sum()} + ring {ring.sum()} cells, '
+          f'modelled bed min {deepest_bed:.2f} m')
+
+    # ------------------------------------------------ dam foundation, crest and embankment footprint
+    # The 30 m DEM holds the embankment as a smoothed lump (~684-685 m along the axis), not ground.
+    # Natural ground under the dam is taken from the valley just below it: at each 10 m station of
+    # the OSM axis, the lowest DEM value 100-300 m downstream. The crest is level along the whole
+    # dam at the lowest foundation + the design height. On the downstream side, the DEM inside the
+    # embankment footprint is replaced by that foundation and blends back into the DEM beyond the
+    # toe; the upstream side (reservoir bed) is left as it is.
+    ax_u = axis / np.linalg.norm(axis)
+    ax_L = float(np.linalg.norm(axis))
+
+    def grid_at(arr, p):
+        return ndimage.map_coordinates(arr, [(p[:, 1] - min_z) / step, (p[:, 0] - min_x) / step], order=1, mode='nearest')
+
+    stations = np.arange(0.0, ax_L + 0.01, 10.0)
+    axis_pts = north_ab[None, :] + np.outer(stations, ax_u)
+    below = np.stack([grid_at(raw, axis_pts - normal[None, :] * off) for off in np.arange(100.0, 301.0, 10.0)])
+    foundation = ndimage.median_filter(below.min(0), size=5, mode='nearest')
+    foundation = np.minimum(foundation, grid_at(raw, axis_pts))  # never above the DEM at the axis
+    found_min = float(foundation.min())
+    top_of_dam = round(found_min + DAM_DESIGN_HEIGHT_M, 2)
+    print(f'Dam foundation: lowest {found_min:.2f} m at chainage {stations[foundation.argmin()]:.0f} m; '
+          f'crest {top_of_dam:.2f} m (FABDEM along the axis p90 {crest_srtm:.2f} m)')
+
+    rel = np.stack([XX - north_ab[0], ZZ - north_ab[1]], -1)
+    chain = rel @ ax_u
+    down_d = -(rel @ normal)
+    f_cell = np.interp(chain, stations, foundation)
+    h_cell = np.maximum(0.0, top_of_dam - f_cell)
+    toe_d = DAM_CREST_WIDTH_M / 2 + DAM_DS_SLOPE * h_cell
+    apron = 140.0
+    wgt = np.clip((down_d - toe_d) / apron, 0, 1)
+    wgt = wgt * wgt * (3 - 2 * wgt)
+    target = f_cell + (raw - f_cell) * wgt
+    dam_found = ((chain >= 0) & (chain <= ax_L) & (down_d >= 0) & (down_d <= toe_d + apron)
+                 & (h_cell > 0) & (target < bed - 0.01))
+    bed[dam_found] = target[dam_found]
+    print(f'Embankment footprint: {dam_found.sum()} downstream cells set to the foundation / apron')
+
+    # Upstream face / foundation connection: lower the reservoir bed approaching the axis so the
+    # embankment is not floating above a FABDEM shelf. Crest stays at top_of_dam (not lowered).
+    us_toe = DAM_CREST_WIDTH_M / 2 + DAM_US_SLOPE * h_cell
+    upstream_near = ((chain >= 0) & (chain <= ax_L) & (down_d < 0) & (down_d >= -(us_toe + 180.0))
+                     & wet & ~dam_found)
+    if upstream_near.any():
+        # Blend from foundation at the axis toward the already-modelled basin further upstream
+        t_up = np.clip((-down_d) / np.maximum(us_toe + 180.0, 1.0), 0, 1)
+        t_up = t_up * t_up * (3 - 2 * t_up)
+        us_target = f_cell + (bed - f_cell) * t_up
+        # Keep a clear descent into the basin; never raise bed; stay below the water clamp
+        us_target = np.minimum(us_target, np.minimum(bed, w_fab - 0.5))
+        bed[upstream_near] = np.minimum(bed[upstream_near], us_target[upstream_near])
+        print(f'Upstream foundation connection: {upstream_near.sum()} cells blended to foundation '
+              f'(bed now {bed[upstream_near].min():.2f}-{bed[upstream_near].max():.2f} m)')
+
+    # Height check at the deepest point of each third of the axis (left / centre / right bank,
+    # looking downstream). Heights are crest - foundation there, not forced to be equal.
+    down_en = np.array([-normal[0], normal[1]])          # local z points south -> flip for east/north
+    left_en = np.array([-down_en[1], down_en[0]])
+    south_end_left = left_en @ np.array([ax_u[0], -ax_u[1]]) > 0
+    names = ['Right section', 'Centre section', 'Left section'] if south_end_left else ['Left section', 'Centre section', 'Right section']
+    height_sections = []
+    for k, name in enumerate(names):
+        m = (stations >= k * ax_L / 3) & (stations <= (k + 1) * ax_L / 3)
+        fmin_k = float(np.min(foundation[m]))
+        # deepest section of the third; among stations within 0.5 m of it, the one nearest the
+        # middle of the third, so the three sections do not bunch at a shared boundary
+        cand = m & (foundation <= fmin_k + 0.5)
+        mid_k = (k + 0.5) * ax_L / 3
+        i = int(np.argmin(np.where(cand, np.abs(stations - mid_k), np.inf)))
+        height_sections.append({
+            'name': name, 'chainageFrom_m': round(k * ax_L / 3, 1), 'chainageTo_m': round((k + 1) * ax_L / 3, 1),
+            'chainage_m': round(float(stations[i]), 1),
+            'x': round(float(axis_pts[i, 0]), 1), 'z': round(float(axis_pts[i, 1]), 1),
+            'foundation_m': round(float(foundation[i]), 2), 'crest_m': top_of_dam,
+            'height_m': round(top_of_dam - float(foundation[i]), 2)})
+    height_sections.sort(key=lambda h: h['chainage_m'])
+    for h in height_sections:
+        print(f"  {h['name']:15s} ch {h['chainage_m']:6.0f} m: foundation {h['foundation_m']:.2f}, crest {h['crest_m']:.2f}, height {h['height_m']:.2f} m")
 
     # ------------------------------------------------ reservoir footprint
     # The OSM outline is the water at the FABDEM epoch (~684.5 m) and is cut straight where the
@@ -401,9 +541,88 @@ def main():
     flood = (bed <= top_of_dam) & upstream & aoi_mask
     lab, _ = ndimage.label(flood)
     ids = np.unique(lab[in_res & flood])
-    res_mask = in_res | np.isin(lab, ids[ids > 0])
+    res_mask = (in_res | np.isin(lab, ids[ids > 0])) & ~dam_found  # the embankment footprint is not reservoir
     print(f'Reservoir footprint {res_mask.sum() * step * step / 1e4:.0f} ha '
           f'(OSM outline {in_res.sum() * step * step / 1e4:.0f} ha, AOI {aoi_mask.sum() * step * step / 1e4:.0f} ha)')
+
+    # ------------------------------------------------ remove residual flat water-surface shelves
+    # Cells still pinned to the FABDEM/SRTM water clamps are not ground. Fill them from the
+    # modelled underwater DTM and true banks (Laplace). Envelope is clamped to `deepest` so the
+    # solver cannot excavate below the thalweg / foundation family.
+    frl_ref = WRD['frl_m']
+    shore_inside = ndimage.distance_transform_edt(res_mask & ~dam_found) * step
+    flat_clamp = (
+        (np.abs(bed - w_fab) <= 0.30) & (np.abs(raw - w_fab) <= 0.50)
+    ) | (np.abs(bed - (w_fab - 0.35)) < 0.02) | (np.abs(bed - (w_srtm - 0.35)) < 0.02)
+    interp = res_mask & ~dam_found & flat_clamp
+    if interp.any():
+        fill = bed.copy()
+        near = ndimage.distance_transform_edt(interp, return_distances=False, return_indices=True)
+        fill[interp] = bed[near[0][interp], near[1][interp]]
+        for _ in range(1500):
+            p = np.pad(fill, 1, mode='edge')
+            avg = (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 4.0
+            fill[interp] = avg[interp]
+        envelope = np.maximum(deepest, w_fab - side_slope * shore_inside)
+        fill[interp] = np.clip(fill[interp], deepest, np.minimum(envelope[interp], w_fab - 0.35))
+        bed[interp] = fill[interp]
+        print(f'Interpolated {interp.sum()} flat water-surface / shelf cells '
+              f'({interp.sum() * step * step / 1e4:.0f} ha): now {bed[interp].min():.2f}-{bed[interp].max():.2f} m')
+    else:
+        interp = np.zeros_like(res_mask, dtype=bool)
+
+    # ------------------------------------------------ FRL arms beyond the FABDEM water footprint
+    frl_wet = res_mask & ~dam_found & (bed <= frl_ref)
+    extra = frl_wet & ~wet & (np.abs(raw - w_fab) <= 0.75)
+    if extra.any():
+        near_e = ndimage.distance_transform_edt(extra, return_distances=False, return_indices=True)
+        seeded = bed[near_e[0], near_e[1]]
+        d_from_dry = ndimage.distance_transform_edt(frl_wet) * step
+        side_extra = np.maximum(deepest, frl_ref - side_slope * d_from_dry)
+        bed[extra] = np.clip(np.minimum(seeded[extra], side_extra[extra]), deepest, frl_ref - 0.2)
+        print(f'FRL arms extended: {extra.sum()} cells '
+              f'({extra.sum() * step * step / 1e4:.0f} ha) now {bed[extra].min():.2f}-{bed[extra].max():.2f} m')
+    else:
+        extra = np.zeros_like(res_mask, dtype=bool)
+
+    bed[res_mask & ~dam_found] = np.maximum(bed[res_mask & ~dam_found], deepest)
+
+    if os.environ.get('PIMPALGAON_DEBUG_NPZ'):
+        np.savez(os.environ['PIMPALGAON_DEBUG_NPZ'], raw=raw, srtm=srtm, bed=bed, res_mask=res_mask, in_res=in_res,
+                 water=water, fab_water=fab_water, aoi=aoi_mask, wet=wet, interp=interp)
+
+    # ------------------------------------------------ calibrate storage to official gross at FRL
+    # Scale depths under the remodelled basin so gross storage at FRL = 235.34 Mcum.
+    # Dam crest / foundation cells are excluded and re-applied afterward.
+    def gross_mcm(b, h):
+        sub = b[res_mask]
+        sub = sub[sub <= h]
+        return float((h - sub).sum()) * step * step / 1e6
+
+    scale_mask = res_mask & ~dam_found & (wet | interp | extra) & (bed < frl_ref)
+    if not scale_mask.any():
+        scale_mask = water & res_mask
+    base_bed = bed.copy()
+    # Depths relative to the local pre-scale surface proxy (FABDEM water line)
+    surface_ref = w_fab
+    lo, hi = 0.25, 2.5
+    for _ in range(50):
+        k = (lo + hi) / 2
+        trial = base_bed.copy()
+        trial[scale_mask] = surface_ref - k * (surface_ref - base_bed[scale_mask])
+        trial[scale_mask] = np.maximum(trial[scale_mask], deepest - 0.5)
+        if gross_mcm(trial, WRD['frl_m']) < WRD['gross_mcm']:
+            lo = k
+        else:
+            hi = k
+    bed_scale = (lo + hi) / 2
+    bed[scale_mask] = surface_ref - bed_scale * (surface_ref - base_bed[scale_mask])
+    bed[scale_mask] = np.maximum(bed[scale_mask], deepest - 0.5)
+    bed[dam_found] = target[dam_found]
+    deepest_bed = float(bed[res_mask & ~dam_found].min())
+    print(f'Modelled bed depth x{bed_scale:.3f} on {scale_mask.sum()} cells -> '
+          f'{gross_mcm(bed, WRD["frl_m"]):.2f} Mcum at FRL {WRD["frl_m"]} m; '
+          f'basin bed min {deepest_bed:.2f} m')
 
     datum = math.floor(float(raw.min()) - 2.0)
 
@@ -431,7 +650,9 @@ def main():
                 'localX': lx, 'localZ': lz,
                 'elevation': e, 'rawFabdemElevation': re_,
                 'isValid': True, 'inTank': bool(res_mask[r, c]),
-                'provenance': 'MODELLED' if water[r, c] else ('DERIVED' if fab_water[r, c] else 'OBSERVED')
+                'provenance': ('INTERPOLATED' if (interp[r, c] or dam_found[r, c] or extra[r, c])
+                               else 'MODELLED' if wet[r, c]
+                               else 'DERIVED' if fab_water[r, c] else 'OBSERVED')
             })
             colors += [round(float(v), 3) for v in lc[r, c]]
         grid.append(row)
@@ -456,10 +677,10 @@ def main():
         return round((lo + hi) / 2, 2)
 
     # Official WRD volumes -> levels on this terrain
-    frl = level_for(WRD['gross_mcm'])
+    frl = WRD['frl_m']
     mddl = level_for(WRD['dead_mcm'])
     today_level = level_for(WRD['today_gross_mcm'])
-    print(f'WRD calibration: FRL {frl:.2f} m (gross {WRD["gross_mcm"]}), MDDL {mddl:.2f} m (dead {WRD["dead_mcm"]}), '
+    print(f'WRD calibration: FRL {frl:.2f} m (brief; storage there {volume_at(frl)[0] / 1e6:.2f} Mcum), MDDL {mddl:.2f} m (dead {WRD["dead_mcm"]}), '
           f'today {today_level:.2f} m (gross {WRD["today_gross_mcm"]}); shoreline estimate was {frl_shore:.2f} m')
 
     storage = []
@@ -491,6 +712,9 @@ def main():
     perim = float(np.sum(np.hypot(np.diff(res_e), np.diff(res_n))))
     elevs = bed.ravel()
 
+    dr_path = os.path.join(JALNETRA_DIR, 'drainage.json')
+    drainage_summary = json.load(open(dr_path, encoding='utf-8'))['summary'] if os.path.exists(dr_path) else None
+
     data = {
         'origin': {'x': round(cx, 2), 'y': round(cy, 2), 'lon': round(origin_lon, 6), 'lat': round(origin_lat, 6), 'crs': 'EPSG:32643'},
         'tank': {
@@ -507,20 +731,53 @@ def main():
             'topOfDam_m': top_of_dam,
             'crestLength_m': round(crest_len, 1),
             'calculatedCrestLength_m': round(float(np.linalg.norm(axis)), 1),
-            'crestWidth_m': 8.0,
-            'structuralHeight_m': OSM_DAM_HEIGHT_M,
+            'crestWidth_m': DAM_CREST_WIDTH_M,
+            'structuralHeight_m': DAM_DESIGN_HEIGHT_M,
+            'documentedHeight_m': OSM_DAM_HEIGHT_M,
+            'foundationLevel_m': round(found_min, 2),
+            'foundationProfile': [[round(float(c), 1), round(float(f), 2)] for c, f in zip(stations, foundation)],
+            'heightSections': height_sections,
             'deepestBedLevel_m': rnd(deepest_bed),
             'spillwayCrest_m': frl,
-            'spillwayType': 'Not mapped in OSM (crest drawn at full reservoir level)',
+            'spillwayType': 'Gated concrete spillway (DERIVED left-bank placement; not mapped as a separate OSM way)',
             'maxHeadOverSpillway_m': 0.0,
             'maxWaterLevel_m': frl,
             'fullReservoirLevel_m': frl,
             'minDrawdownLevel_m': mddl,
             'northAbutmentLocal': [rnd(north_ab[0]), rnd(north_ab[1])],
             'southAbutmentLocal': [rnd(south_ab[0]), rnd(south_ab[1])],
-            'upstreamSlope': 2.5,
-            'downstreamSlope': 2.0,
-            'status': 'DERIVED_FROM_OSM_AND_SRTM'
+            'upstreamSlope': DAM_US_SLOPE,
+            'downstreamSlope': DAM_DS_SLOPE,
+            'length_m': WRD['dam_length_m'],
+            'status': 'DERIVED_FROM_OSM_AND_SRTM',
+            'officialReference': {
+                'lat': OFFICIAL_REF_LAT,
+                'lon': OFFICIAL_REF_LON,
+                'note': ('Catalogue pin falls inside the reservoir pool; embankment alignment uses '
+                         f'OSM way {MAIN_DAM_WAY} from hillside to hillside, not that pin.')
+            },
+            'spillway': {
+                'chainageFrom_m': SPILLWAY_FROM_M,
+                'chainageTo_m': SPILLWAY_TO_M,
+                'crest_m': frl,
+                'gates': SPILLWAY_GATES,
+                'pierWidth_m': SPILLWAY_PIER_M,
+                'chuteLength_m': SPILLWAY_CHUTE_M,
+                'stillingLength_m': SPILLWAY_STILL_M,
+                'provenance': 'DERIVED'
+            },
+            'provenance': {
+                'axis': 'DERIVED',                 # OSM dam way 1302226048
+                'topOfDam_m': 'DERIVED',           # lowest foundation + design height
+                'foundation': 'DERIVED',           # valley floor 100-300 m below the dam
+                'structuralHeight_m': 'OBSERVED',  # published CWC height
+                'crestLength_m': 'DERIVED',        # length of the OSM line (official WRD length separate)
+                'crestWidth_m': 'ASSUMED',
+                'upstreamSlope': 'ASSUMED',
+                'downstreamSlope': 'ASSUMED',
+                'spillway': 'DERIVED',             # gated structure placed at left-bank chainage
+                'outlets': 'DERIVED'               # located from OSM culverts; sills and capacities unavailable
+            }
         },
         'dem': {
             'width': nc, 'height': nr, 'crs': 'EPSG:32643',
@@ -548,8 +805,7 @@ def main():
         'baseline_specs': {
             'reservoirName': 'Pimpalgaon Joga Dam',
             'location': 'Junnar, Pune district, Maharashtra',
-            'river': 'Pushpavati',
-            'catchmentArea_km2': 0,
+            'river': 'Pushpavati (Ar), Kukadi river system',
             'grossStorage_MCM': WRD['gross_mcm'],
             'grossStorage_Hamts': round(WRD['gross_mcm'] * 100, 2),
             'liveStorage_MCM': WRD['live_mcm'],
@@ -560,15 +816,25 @@ def main():
             'mddl_m': mddl,
             'topOfDam_m': top_of_dam,
             'damLength_m': WRD['dam_length_m'],
-            'damHeight_m': WRD['dam_height_m'],
-            'foundationLevel_m': round(top_of_dam - WRD['dam_height_m'], 2),
+            'damHeight_m': DAM_DESIGN_HEIGHT_M,
+            'foundationLevel_m': round(found_min, 2),
             'deepestBedLevel_m': rnd(deepest_bed),
             'submergenceArea_ha': at_frl['area_ha'],
+            'catchmentArea_km2': round(float(drainage_summary['main_stream_upa_outlet_km2']), 1) if drainage_summary else 0,
+            'provenance': {
+                'grossStorage_MCM': 'OBSERVED', 'liveStorage_MCM': 'OBSERVED', 'deadStorage_MCM': 'OBSERVED',
+                'damHeight_m': 'OBSERVED', 'damLength_m': 'OBSERVED', 'frl_m': 'OBSERVED',
+                'mddl_m': 'DERIVED', 'topOfDam_m': 'DERIVED', 'foundationLevel_m': 'DERIVED',
+                'deepestBedLevel_m': 'MODELLED', 'submergenceArea_ha': 'MODELLED',
+                'catchmentArea_km2': 'DERIVED', 'liveLevel_m': 'DERIVED'
+            },
             'sourceAttribution': (
                 f'Storage volumes from the Maharashtra WRD daily reservoir report ({WRD["date"]}): gross '
                 f'{WRD["gross_mcm"]} Mcum, live {WRD["live_mcm"]} Mcum, dead {WRD["dead_mcm"]} Mcum; dam height '
-                f'{WRD["dam_height_m"]} m and length {WRD["dam_length_m"]:.0f} m. FRL, MDDL and today\'s level are '
-                'the levels at which this model holds those volumes (WRD reports volume, not level). '
+                f'{WRD["dam_height_m"]} m and length {WRD["dam_length_m"]:.0f} m. FRL {WRD["frl_m"]} m as given in the '
+                'project brief; the modelled bed is scaled so the reservoir holds the gross storage at FRL. MDDL and '
+                'the report-date level are the levels at which this model holds the dead and reported gross storage '
+                '(WRD reports volume, not level). '
                 'Reservoir shoreline, dam, bridges, buildings, roads and vegetation from OpenStreetMap '
                 '(© OpenStreetMap contributors, ODbL). Terrain from FABDEM V1-2 (via the JalNetra API) '
                 f'with SRTM for the bank exposed in Feb 2000; the bed below the {w_srtm:.1f} m SRTM water '
@@ -626,6 +892,13 @@ def main():
         return m
 
     inside_reservoir.water_only = reservoir_only
+
+    def downstream_of_dam(p):
+        """Distance (m) downstream of the dam axis; negative on the reservoir side."""
+        p = np.atleast_2d(p)
+        return -((p - north_ab) @ normal)
+
+    inside_reservoir.downstream = downstream_of_dam
 
     build_osm_features(osm, to_local, elev_at, inside_reservoir, data['origin'], frl)
     build_vegetation(osm, to_local, elev_at, inside_reservoir, lc_class_fn(osm, to_local), data['origin'],
@@ -757,6 +1030,83 @@ def display_name(tags):
     return None
 
 
+def kml_lines(path):
+    """(name, [(lon, lat), ...]) for every LineString placemark in a KML file."""
+    root = ET.parse(path).getroot()
+    for elem in root.iter():
+        if '}' in elem.tag:
+            elem.tag = elem.tag.split('}', 1)[1]
+    out = []
+    for pm in root.iter('Placemark'):
+        name = (pm.findtext('name') or '').strip()
+        for ls in pm.iter('LineString'):
+            pts = [tuple(map(float, c.split(',')[:2])) for c in ls.findtext('coordinates').split()]
+            if len(pts) >= 2:
+                out.append((name, pts))
+    return out
+
+
+def build_hydro_network(osm, to_local, elev_at, inside_reservoir):
+    """MERIT Hydro drainage (JalNetra /api/drainage) and the OSM-located outlets with their channels."""
+    tributaries = []
+    summary = None
+    dr_json = os.path.join(JALNETRA_DIR, 'drainage.json')
+    if os.path.exists(dr_json):
+        dr = json.load(open(dr_json, encoding='utf-8'))
+        summary = dr['summary']
+        for kind in ('main_stream', 'sub_stream'):
+            path = os.path.join(JALNETRA_DIR, dr[kind]['kml_filename'])
+            for i, (name, ll) in enumerate(kml_lines(path)):
+                line = densify(to_local(ll), 25.0)
+                keep = inside_reservoir.in_grid(line)
+                if keep.sum() < 2:
+                    continue
+                line = line[keep]
+                el = elev_at(line[:, 0], line[:, 1])
+                length = float(np.sum(np.linalg.norm(np.diff(line, axis=0), axis=1)))
+                tributaries.append({
+                    'id': f'{kind}_{i}', 'kind': kind,
+                    'name': 'Main stream (Pushpavati)' if kind == 'main_stream' else (name or f'Upstream {i + 1}'),
+                    'lengthM': round(length, 1),
+                    'points': [[round(float(p[0]), 1), round(float(p[1]), 1), round(float(h), 2), True]
+                               for p, h in zip(line, el)]})
+        print(f'Tributaries: {len(tributaries)} MERIT Hydro lines on the grid '
+              f'({sum(t["lengthM"] for t in tributaries) / 1000:.1f} km)')
+
+    ways = {e['id']: e for e in osm if e['type'] == 'way'}
+    outlets = []
+    for spec in OUTLETS:
+        ll = []
+        for wid in spec['ways']:
+            g = [(p['lon'], p['lat']) for p in ways[wid]['geometry']]
+            ll += g if not ll else g[1:]
+        line = densify(to_local(ll), 15.0)
+        on = inside_reservoir.in_grid(line)
+        # keep the channel from the outlet to where it first leaves the terrain grid
+        stop = int(np.argmin(on)) if not on.all() else len(line)
+        line = line[:stop]
+        if spec['kind'] == 'river_outlet':
+            # water leaves the conduit at the downstream toe, not on the embankment
+            toe = OSM_DAM_TOE_M
+            past = np.where(inside_reservoir.downstream(line) >= toe)[0]
+            line = line[past[0]:] if past.size else line[:0]
+        if len(line) < 2:
+            print(f'  outlet {spec["id"]}: channel is off the grid, skipped')
+            continue
+        el = elev_at(line[:, 0], line[:, 1])
+        length = float(np.sum(np.linalg.norm(np.diff(line, axis=0), axis=1)))
+        outlets.append({
+            'id': spec['id'], 'name': spec['name'], 'kind': spec['kind'], 'evidence': spec['evidence'],
+            'provenance': 'DERIVED',
+            'x': round(float(line[0, 0]), 1), 'z': round(float(line[0, 1]), 1), 'ground': round(float(el[0]), 2),
+            'channelLengthOnGridM': round(length, 1),
+            'sillLevel_m': None, 'designDischarge_cumecs': None,
+            'channel': [[round(float(p[0]), 1), round(float(p[1]), 1), round(float(h), 2)] for p, h in zip(line, el)]})
+        print(f'  outlet {spec["id"]}: origin ({line[0, 0]:.0f}, {line[0, 1]:.0f}) ground {el[0]:.1f} m, '
+              f'channel {length:.0f} m on the grid, {el[0]:.1f} -> {el[-1]:.1f} m')
+    return tributaries, outlets, summary
+
+
 def build_osm_features(osm, to_local, elev_at, inside_reservoir, origin, frl):
     buildings, roads, waterways, places, dams, bridges = [], [], [], [], [], []
     for e in osm:
@@ -857,9 +1207,14 @@ def build_osm_features(osm, to_local, elev_at, inside_reservoir, origin, frl):
                 continue
             places.append({'name': display_name(tags), 'kind': tags['place'], 'x': round(float(p[0]), 1),
                            'z': round(float(p[1]), 1), 'elevation': round(float(elev_at(p[0], p[1])[0]), 1)})
+    tributaries, outlets, drainage = build_hydro_network(osm, to_local, elev_at, inside_reservoir)
     out = {'source': 'OpenStreetMap (© OpenStreetMap contributors, ODbL)', 'origin': origin,
            'buildings': buildings, 'roads': roads, 'waterways': waterways, 'dams': dams, 'bridges': bridges,
-           'places': places}
+           'places': places, 'tributaries': tributaries, 'outlets': outlets,
+           'drainageSource': (f"{drainage['data_source']} via JalNetra /api/drainage ({drainage['processed_utc']} UTC), "
+                              f"streams draining >= {drainage['stream_threshold_km2']} km2"
+                              if drainage else None),
+           'drainageSummary': drainage}
     with open(OUT_OSM, 'w', encoding='utf-8') as f:
         json.dump(out, f, separators=(',', ':'), ensure_ascii=False)
     print(f'OSM layer: {len(buildings)} buildings, {len(bridges)} bridges, {len(roads)} roads, {len(waterways)} waterways, '

@@ -3,6 +3,8 @@ import { SiltBBox } from './silt';
 export interface WaterDepthPayload {
   source: string;
   targetReservoir: string;
+  /** Operating fill fraction when the depth scene was captured (0–100), if known */
+  fillPercent?: number;
   water: {
     name: string;
     description: string;

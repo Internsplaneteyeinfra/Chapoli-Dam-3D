@@ -11,12 +11,59 @@ export function verticalDatumOf(dem: { verticalDatum_m?: number } | undefined): 
   return dem?.verticalDatum_m ?? 0;
 }
 
-export function elevationToSceneY(elevation: number, exaggeration: number, datum: number): number {
-  return (elevation - datum) * exaggeration;
+/**
+ * Elevation (m MSL) → Three.js Y. Applied exactly once per vertex.
+ *
+ * Chapoli (no waterRef): `(elevation - datum) * exaggeration`
+ *
+ * Pimpalgaon (waterRef + basinExaggeration):
+ * - At/above water: hills scale — `(elevation - datum) * exaggeration`
+ * - Below water:    bed stretch — `waterY + (elevation - waterRef) * basinExaggeration`
+ *   where waterY = (waterRef - datum) * exaggeration
+ * Shoreline stays continuous: both branches meet at waterY.
+ */
+export function elevationToSceneY(
+  elevation: number,
+  exaggeration: number,
+  datum: number,
+  waterRef?: number | null,
+  basinExaggeration?: number | null
+): number {
+  const landscape = exaggeration;
+  if (
+    waterRef != null &&
+    Number.isFinite(waterRef) &&
+    basinExaggeration != null &&
+    basinExaggeration > 1 &&
+    elevation < waterRef
+  ) {
+    const waterY = (waterRef - datum) * landscape;
+    return waterY + (elevation - waterRef) * basinExaggeration;
+  }
+  return (elevation - datum) * landscape;
 }
 
-export function sceneYToElevation(sceneY: number, exaggeration: number, datum: number): number {
-  return sceneY / exaggeration + datum;
+export function sceneYToElevation(
+  sceneY: number,
+  exaggeration: number,
+  datum: number,
+  waterRef?: number | null,
+  basinExaggeration?: number | null
+): number {
+  const landscape = exaggeration;
+  if (
+    waterRef != null &&
+    Number.isFinite(waterRef) &&
+    basinExaggeration != null &&
+    basinExaggeration > 1 &&
+    landscape !== 0
+  ) {
+    const waterY = (waterRef - datum) * landscape;
+    if (sceneY < waterY) {
+      return waterRef + (sceneY - waterY) / basinExaggeration;
+    }
+  }
+  return landscape !== 0 ? sceneY / landscape + datum : datum;
 }
 
 export class GeoTransform {

@@ -17,6 +17,8 @@ interface HeaderProps {
   setActiveTool: (tool: 'inspect' | 'transect' | 'measure' | null) => void;
   dem?: DEMSummary;
   tankAreaHa?: number;
+  /** Pimpalgaon: hide Chapoli sediment-model / silt-report chrome */
+  simpleSite?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -32,7 +34,8 @@ export const Header: React.FC<HeaderProps> = ({
   activeTool,
   setActiveTool,
   dem,
-  tankAreaHa = 77.24
+  tankAreaHa = 77.24,
+  simpleSite = false
 }) => {
   return (
     <header
@@ -102,15 +105,20 @@ export const Header: React.FC<HeaderProps> = ({
             <span>DTM: <strong style={{ color: '#e2e8f0' }}>XYZ 9m ({dem ? dem.rawDemValidCells.toLocaleString() : '62,366'} pts, 2.3×2.2 km)</strong></span>
             <span>•</span>
             <span>Bed: <strong style={{ color: '#38bdf8' }}>{dem ? `${dem.minElevation.toFixed(1)}m – ${dem.maxElevation.toFixed(1)}m` : '15.5m – 169.5m'}</strong></span>
-            <span>•</span>
-            <span>Contours: <strong style={{ color: '#e2e8f0' }}>32m – 38.25m</strong></span>
+            {!simpleSite && (
+              <>
+                <span>•</span>
+                <span>Contours: <strong style={{ color: '#e2e8f0' }}>32m – 38.25m</strong></span>
+              </>
+            )}
           </div>
         </div>
       </div>
 
       {/* Mode Switch & Engineering Actions */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        {/* Sample / Simulated vs Observed Mode Switch */}
+        {/* Sample / Simulated vs Observed Mode Switch — Chapoli sediment theory only */}
+        {!simpleSite && (
         <div
           style={{
             display: 'flex',
@@ -148,6 +156,7 @@ export const Header: React.FC<HeaderProps> = ({
             {sampleMode ? 'Switch to Observed' : 'Enable Sample Model'}
           </button>
         </div>
+        )}
 
         {/* Tool selector */}
         <div style={{ display: 'flex', gap: 4, background: 'rgba(15, 23, 42, 0.6)', padding: 3, borderRadius: 8, border: '1px solid var(--border-dim)' }}>
@@ -180,10 +189,12 @@ export const Header: React.FC<HeaderProps> = ({
           Cross-Section
         </button>
 
+        {!simpleSite && (
         <button className="btn-amber" onClick={onOpenVolumeStats} style={{ padding: '6px 11px', fontSize: 12 }}>
           <Mountain size={14} />
           Silt Report
         </button>
+        )}
 
         <button className="btn-secondary" onClick={onOpenImport} style={{ padding: '6px 11px', fontSize: 12 }}>
           <Upload size={14} />

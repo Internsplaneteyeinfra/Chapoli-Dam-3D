@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TerrainMesh } from './TerrainMesh';
 import { SiltLayer, CLASS_WALL_COLORS, VOLUME_RAMP } from './SiltLayer';
 import { WaterDepthPayload, sampleWaterDepth } from '../../types/waterDepth';
+import { elevationToSceneY } from '../../utils/coordinates';
 
 export interface SectionCapParams {
   cutX: number;
@@ -13,6 +14,8 @@ export interface SectionCapParams {
   waterLevel: number;
   /** Metres removed from elevations before they are scaled. 0 keeps existing sites unchanged. */
   verticalDatum?: number;
+  waterRefLevel?: number | null;
+  basinExaggeration?: number | null;
 }
 
 // Ground fill (sand/earth) from the section base up to the surface, as in a survey cross-section
@@ -69,7 +72,8 @@ export class SectionCap {
     type Sample = { z: number; ground: number; siltTop: number | null; siltColor: THREE.Color | null; waterTop: number | null };
     const samples: Sample[] = [];
     for (let z = -1200; z <= 1200; z += Z_STEP) {
-      const ground = p.terrain.sampleSurfaceElevation(x, z);
+      // Match the displayed bed mesh (visual underwater stretch); inspection still uses actual MSL
+      const ground = p.terrain.sampleVisualSurfaceElevation(x, z) ?? p.terrain.sampleSurfaceElevation(x, z);
       if (ground === null) continue;
       let siltTop: number | null = null;
       let siltColor: THREE.Color | null = null;
@@ -85,9 +89,13 @@ export class SectionCap {
         }
       }
       let waterTop: number | null = null;
-      if (p.waterVisible && p.waterDepthData && sampleWaterDepth(p.waterDepthData, x, z) !== null) {
+      if (p.waterVisible) {
+        const underSatellite =
+          !!p.waterDepthData && sampleWaterDepth(p.waterDepthData, x, z) !== null;
         const floor = siltTop ?? ground;
-        if (p.waterLevel > floor) waterTop = p.waterLevel;
+        if ((underSatellite || !p.waterDepthData) && p.waterLevel > floor) {
+          waterTop = p.waterLevel;
+        }
       }
       samples.push({ z, ground, siltTop, siltColor, waterTop });
     }
@@ -110,7 +118,7 @@ export class SectionCap {
         [z1, y0b, cBot], [z1, y1b, cTop], [z0, y1a, cTop]
       ] as const;
       for (const [z, y, c] of v) {
-        pos.push(x, (y - datum) * ex, z);
+        pos.push(x, elevationToSceneY(y, ex, datum, p.waterRefLevel, p.basinExaggeration), z);
         if (col && c) col.push(c.r, c.g, c.b);
       }
     };

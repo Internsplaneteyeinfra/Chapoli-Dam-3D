@@ -50,9 +50,13 @@ interface WaterToggleControlProps {
   onToggleSection?: (on: boolean) => void;
   /** Observed level (m MSL) the water surface is drawn at */
   surfaceLevel?: number;
-  /** Water body depth exaggeration and its one-click presets */
+  /** Water body / underwater DTM depth exaggeration and its one-click presets */
   depthScale?: number;
   onDepthScale?: (scale: number) => void;
+  /** Preset scale buttons (default Chapoli: 1/2/3/5). Pimpalgaon visual stretch uses 1/2/3. */
+  depthScalePresets?: number[];
+  /** Label for the depth control; mark visual-only exaggeration clearly */
+  depthScaleLabel?: string;
   /** Water-spread area shown when there is no satellite depth layer */
   areaHa?: number;
   /** Rendered inside a parent bottom dock instead of positioning itself */
@@ -70,6 +74,8 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
   surfaceLevel,
   depthScale,
   onDepthScale,
+  depthScalePresets = [1, 2, 3, 5],
+  depthScaleLabel = 'Depth',
   areaHa,
   docked = false
 }) => {
@@ -80,14 +86,14 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
     ? { position: 'relative' }
     : { position: 'absolute', bottom: 24, left: '50%', transform: 'translateX(-50%)' };
 
-  // Basin depth exaggeration applies to the carved bed too, so it stays available with water off
+  // Basin depth exaggeration applies to the carved / stretched bed too (available with water off)
   const depthSelector = onDepthScale && (
     <div
       style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 2 }}
-      title="Exaggerate how far the basin and water body extend down (readouts stay in real metres)"
+      title="Visual underwater depth stretch only — storage, depth readouts and engineering MSL stay actual"
     >
-      <span style={{ fontSize: 10, color: 'var(--text-muted)', marginRight: 2 }}>Depth</span>
-      {[1, 2, 3, 5].map(s => (
+      <span style={{ fontSize: 10, color: 'var(--text-muted)', marginRight: 2 }}>{depthScaleLabel}</span>
+      {depthScalePresets.map(s => (
         <button
           key={s}
           onClick={() => onDepthScale(s)}
@@ -101,8 +107,13 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
             background: depthScale === s ? '#0284c7' : 'rgba(255,255,255,0.06)',
             color: depthScale === s ? '#ffffff' : 'var(--text-muted)'
           }}
+          title={
+            s === 1
+              ? 'Actual elevation (1×)'
+              : `Stretch underwater DTM ${s}× downward from the water plane — engineering MSL unchanged`
+          }
         >
-          ×{s}
+          {s === 1 ? '1× actual' : `${s}×`}
         </button>
       ))}
     </div>
@@ -201,6 +212,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
               Level <strong style={{ color: '#e2e8f0' }}>{surfaceLevel.toFixed(2)} m</strong>
             </span>
           )}
+          {depthSelector}
         </div>
       )}
 

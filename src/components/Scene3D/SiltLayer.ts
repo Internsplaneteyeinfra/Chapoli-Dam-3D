@@ -14,6 +14,8 @@ export interface SiltLayerOptions {
   depthScale?: number;
   /** Water surface (m MSL) the exaggerated deposit may not rise above */
   capLevel?: number;
+  waterRefLevel?: number | null;
+  basinExaggeration?: number | null;
 }
 
 // Visual height factor for the deposit body: silt thickness is <= 0.97 m, too thin to read in 3D
@@ -154,7 +156,9 @@ export class SiltLayer {
       const y = elevationToSceneY(
         this.depositTop(bedElev, thick),
         this.options.verticalExaggeration,
-        verticalDatumOf(this.data.dem)
+        verticalDatumOf(this.data.dem),
+        this.options.waterRefLevel,
+        this.options.basinExaggeration
       );
 
       vertices.push(lx, y, lz);
@@ -302,8 +306,8 @@ export class SiltLayer {
     for (const { a, b, cls } of this.boundaryEdges) {
       const ax = pos.getX(a), az = pos.getZ(a), ay = pos.getY(a);
       const bx = pos.getX(b), bz = pos.getZ(b), by = pos.getY(b);
-      const aBot = elevationToSceneY(this.baseBedElevations[a], ex, datum);
-      const bBot = elevationToSceneY(this.baseBedElevations[b], ex, datum);
+      const aBot = elevationToSceneY(this.baseBedElevations[a], ex, datum, this.options.waterRefLevel, this.options.basinExaggeration);
+      const bBot = elevationToSceneY(this.baseBedElevations[b], ex, datum, this.options.waterRefLevel, this.options.basinExaggeration);
       const top = colorFor(cls, (this.baseThicknesses[a] + this.baseThicknesses[b]) / 2);
       const bot = top.clone().multiplyScalar(0.55);
       const quad: [number, number, number, THREE.Color][] = [
@@ -402,6 +406,13 @@ export class SiltLayer {
     this.updateVertexHeights();
   }
 
+  public setBasinExaggeration(scale: number | null) {
+    const next = scale != null && scale > 1 ? scale : null;
+    if (this.options.basinExaggeration === next) return;
+    this.options.basinExaggeration = next;
+    this.updateVertexHeights();
+  }
+
   private updateVertexHeights() {
     if (!this.mesh || !this.baseBedElevations || !this.baseThicknesses) return;
     const posAttr = this.mesh.geometry.attributes.position;
@@ -414,7 +425,9 @@ export class SiltLayer {
       const y = elevationToSceneY(
         this.depositTop(bedElev, thick),
         this.options.verticalExaggeration,
-        datum
+        datum,
+        this.options.waterRefLevel,
+        this.options.basinExaggeration
       );
       posAttr.setY(i, y);
     }

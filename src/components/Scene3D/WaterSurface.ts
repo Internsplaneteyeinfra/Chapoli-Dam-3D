@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ChapoliData } from '../../types/reservoir';
+import { elevationToSceneY, verticalDatumOf } from '../../utils/coordinates';
 import { createRippleNormalMap, FLOW_SPEED, RIPPLE_REPEAT } from './PermanentWaterLayer';
 
 // Same depth ramp as the satellite water: light blue (shallow) -> navy (deep)
@@ -7,6 +8,10 @@ const DEPTH_RAMP = ['#bae6fd', '#38bdf8', '#0369a1', '#0c2d5a'].map(h => new THR
 const DEPTH_RAMP_MAX_M = 20;
 // Ripple UVs span ~1.1 km so the pattern scale matches the satellite water layer
 const UV_SPAN = 1100;
+const BASIN_VIEW_OPACITY = 0.12;
+const TRANSPARENT_OPACITY = 0.32;
+
+export type WaterViewMode = 'normal' | 'transparent' | 'basin' | 'hidden';
 
 const depthColor = (depthM: number): THREE.Color => {
   // Start a little into the ramp so shallow edges read as water, not near-white
@@ -20,6 +25,9 @@ export interface WaterSurfaceOptions {
   verticalExaggeration: number;
   opacity: number;
   visible: boolean;
+  /** Water plane (m MSL); with basinExaggeration unused for the flat surface itself */
+  waterRefLevel?: number | null;
+  basinExaggeration?: number | null;
 }
 
 export class WaterSurface {
@@ -30,6 +38,7 @@ export class WaterSurface {
   private shorelineLine: THREE.LineSegments | null = null;
   private material: THREE.MeshStandardMaterial;
   private rippleMap: THREE.DataTexture;
+  private viewMode: WaterViewMode = 'normal';
 
   constructor(data: ChapoliData, options: WaterSurfaceOptions) {
     this.data = data;
@@ -43,16 +52,16 @@ export class WaterSurface {
       color: 0xffffff,
       vertexColors: true,
       normalMap: this.rippleMap,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      roughness: 0.3,
-      metalness: 0.15,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      roughness: 0.22,
+      metalness: 0.18,
       transparent: true,
       opacity: this.options.opacity ?? 0.90,
       depthWrite: true,
       polygonOffset: true,
       polygonOffsetFactor: -1.5,
       polygonOffsetUnits: -1.5,
-      side: THREE.DoubleSide
+      side: THREE.FrontSide
     });
 
     this.rebuildWaterMesh();
@@ -76,8 +85,14 @@ export class WaterSurface {
     }
 
     const { width, height } = this.data.dem;
-    const datum = this.data.dem.verticalDatum_m ?? 0;
-    const waterY = (this.options.waterLevel - datum) * this.options.verticalExaggeration;
+    const datum = verticalDatumOf(this.data.dem);
+    const waterY = elevationToSceneY(
+      this.options.waterLevel,
+      this.options.verticalExaggeration,
+      datum,
+      this.options.waterRefLevel,
+      this.options.basinExaggeration
+    );
 
     const deepestBed = this.data.baseline_specs?.deepestBedLevel_m ?? 15.5;
     if (this.options.waterLevel < deepestBed) {
@@ -125,19 +140,48 @@ export class WaterSurface {
 
           const quadX = (c00.localX + c10.localX + c01.localX + c11.localX) / 4;
           const quadZ = (c00.localZ + c10.localZ + c01.localZ + c11.localZ) / 4;
-          // Keep water on the reservoir side of the dam axis when this site has one.
+          // Keep water on the reservoir side of the dam centreline (no embankment penetration).
           const dam = this.data.dam_geometry;
           if (dam) {
-            // Signed distance from the dam axis; the reservoir side is the side of the
-            // local origin (the reservoir centroid), whichever way the dam faces.
-            const [nx, nz] = dam.northAbutmentLocal;
-            const [sx, sz] = dam.southAbutmentLocal;
-            const ax = sx - nx;
-            const az = sz - nz;
-            const len = Math.hypot(ax, az) || 1;
-            const side = (ax * (quadZ - nz) - az * (quadX - nx)) / len;
-            const originSide = ax * (0 - nz) - az * (0 - nx);
-            if (side * Math.sign(originSide) < -2.0) continue;
+            const cl = dam.centreline_local;
+            const margin = Math.max(5, (dam.crestWidth_m || 8) * 0.5 + 1.5);
+            if (cl && cl.length >= 2) {
+              // Signed distance to closest centreline segment; positive toward reservoir origin.
+              let bestD = Infinity;
+              let bestSide = 0;
+              for (let i = 0; i < cl.length - 1; i++) {
+                const [ax, az] = cl[i];
+                const [bx, bz] = cl[i + 1];
+                const dx = bx - ax;
+                const dz = bz - az;
+                const len2 = dx * dx + dz * dz || 1;
+                let t = ((quadX - ax) * dx + (quadZ - az) * dz) / len2;
+                t = Math.max(0, Math.min(1, t));
+                const px = ax + t * dx;
+                const pz = az + t * dz;
+                const d = Math.hypot(quadX - px, quadZ - pz);
+                if (d < bestD) {
+                  bestD = d;
+                  const segLen = Math.sqrt(len2) || 1;
+                  bestSide = (dx * (quadZ - az) - dz * (quadX - ax)) / segLen;
+                }
+              }
+              const [nx, nz] = cl[0];
+              const [sx, sz] = cl[cl.length - 1];
+              const ax = sx - nx;
+              const az = sz - nz;
+              const originSide = ax * (0 - nz) - az * (0 - nx);
+              if (bestSide * Math.sign(originSide || 1) < -margin) continue;
+            } else {
+              const [nx, nz] = dam.northAbutmentLocal;
+              const [sx, sz] = dam.southAbutmentLocal;
+              const ax = sx - nx;
+              const az = sz - nz;
+              const len = Math.hypot(ax, az) || 1;
+              const side = (ax * (quadZ - nz) - az * (quadX - nx)) / len;
+              const originSide = ax * (0 - nz) - az * (0 - nx);
+              if (side * Math.sign(originSide) < -margin) continue;
+            }
           }
 
           // Triangle 1: (c00, c01, c10)
@@ -175,43 +219,8 @@ export class WaterSurface {
     this.mesh.userData = { isWater: true, elevation: this.options.waterLevel };
     this.group.add(this.mesh);
 
-    // Extract ONLY perimeter boundary edges (edges belonging to exactly 1 triangle)
-    // for a crisp glowing blue shoreline — ZERO wireframe lines inside the water!
-    const edgeMap = new Map<string, [number, number]>();
-    for (let i = 0; i < indices.length; i += 3) {
-      const tri = [indices[i], indices[i + 1], indices[i + 2]];
-      for (let j = 0; j < 3; j++) {
-        const u = tri[j];
-        const v = tri[(j + 1) % 3];
-        const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-        if (edgeMap.has(key)) {
-          edgeMap.delete(key); // Internal edge (shared by 2 triangles)
-        } else {
-          edgeMap.set(key, [u, v]); // Boundary candidate
-        }
-      }
-    }
-
-    const shorelinePts: THREE.Vector3[] = [];
-    const pos = geo.attributes.position;
-    for (const [u, v] of edgeMap.values()) {
-      shorelinePts.push(
-        new THREE.Vector3(pos.getX(u), waterY + 0.1, pos.getZ(u)),
-        new THREE.Vector3(pos.getX(v), waterY + 0.1, pos.getZ(v))
-      );
-    }
-
-    if (shorelinePts.length > 0) {
-      const shorelineGeo = new THREE.BufferGeometry().setFromPoints(shorelinePts);
-      const shorelineMat = new THREE.LineBasicMaterial({
-        color: 0x38bdf8, // Luminous cyan shoreline outline
-        linewidth: 2,
-        transparent: true,
-        opacity: 0.85
-      });
-      this.shorelineLine = new THREE.LineSegments(shorelineGeo, shorelineMat);
-      this.group.add(this.shorelineLine);
-    }
+    // No shoreline LineSegments — grid edge-detection produced zigzag cyan
+    // artefacts across the water that are not survey/dam geometry.
   }
 
   public setWaterLevel(level: number) {
@@ -224,14 +233,41 @@ export class WaterSurface {
     this.rebuildWaterMesh();
   }
 
+  public setWaterRefLevel(waterRef: number | null) {
+    if (this.options.waterRefLevel === waterRef) return;
+    this.options.waterRefLevel = waterRef;
+    this.rebuildWaterMesh();
+  }
+
+  public setBasinExaggeration(scale: number | null) {
+    const next = scale != null && scale > 1 ? scale : null;
+    if (this.options.basinExaggeration === next) return;
+    this.options.basinExaggeration = next;
+    this.rebuildWaterMesh();
+  }
+
   public setOpacity(opacity: number) {
     this.options.opacity = opacity;
-    this.material.opacity = opacity;
+    if (this.viewMode === 'normal') this.material.opacity = opacity;
+  }
+
+  /**
+   * How the water is drawn: 'normal' (the chosen opacity), 'transparent' (see-through over the
+   * bed), 'basin' (a faint film over the depth-coloured bed) or 'hidden'. The see-through modes
+   * stop writing depth so the submerged bed is never hidden behind the surface.
+   */
+  public setViewMode(mode: WaterViewMode) {
+    this.viewMode = mode;
+    const see = mode === 'transparent' || mode === 'basin';
+    this.material.opacity = mode === 'transparent' ? TRANSPARENT_OPACITY : mode === 'basin' ? BASIN_VIEW_OPACITY : this.options.opacity;
+    this.material.depthWrite = !see;
+    this.material.needsUpdate = true;
+    this.group.visible = this.options.visible && mode !== 'hidden';
   }
 
   public setVisible(visible: boolean) {
     this.options.visible = visible;
-    this.group.visible = visible;
+    this.group.visible = visible && this.viewMode !== 'hidden';
   }
 
   public animate(clock: THREE.Clock) {

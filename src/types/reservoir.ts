@@ -42,9 +42,57 @@ export interface DamGeometry {
   minDrawdownLevel_m: number;
   northAbutmentLocal: [number, number];
   southAbutmentLocal: [number, number];
+  /**
+   * Densified dam crest centreline in local scene metres [x, z], north→south.
+   * DERIVED from OSM way 1302226048 (satellite-aligned footprint).
+   */
+  centreline_local?: [number, number][];
+  /** Cumulative chainage (m) matching centreline_local */
+  centreline_chainage_m?: number[];
   upstreamSlope: number;
   downstreamSlope: number;
   status: string;
+  /** Height as documented, when the model uses a rounded design height */
+  documentedHeight_m?: number;
+  /** Lowest foundation level along the axis (m MSL) */
+  foundationLevel_m?: number;
+  /** Natural ground under the axis: [chainage from the north abutment (m), elevation (m MSL)] */
+  foundationProfile?: [number, number][];
+  /** Height check at the deepest point of each third of the axis */
+  heightSections?: DamHeightSection[];
+  /**
+   * Spillway / crest-gate metadata. Gate count and bay placement are ASSUMED from visual
+   * reference when no surveyed spillway drawing exists. Chainages are metres along centreline.
+   */
+  spillway?: {
+    chainageFrom_m: number;
+    chainageTo_m: number;
+    crest_m: number;
+    gates: number;
+    pierWidth_m: number;
+    chuteLength_m: number;
+    stillingLength_m: number;
+    provenance: DataProvenance;
+    note?: string;
+  };
+  /** Provenance of each dam dimension (crest width and slopes are drawing assumptions where not published) */
+  provenance?: Partial<Record<string, DataProvenance>>;
+  /** Official map pin often sits inside the pool; axis uses OSM way / survey, not that pin. */
+  officialReference?: { lat: number; lon: number; note: string };
+  /** Length published by WRD / CWC when different from the OSM centreline length */
+  length_m?: number;
+}
+
+export interface DamHeightSection {
+  name: string;
+  chainageFrom_m: number;
+  chainageTo_m: number;
+  chainage_m: number;
+  x: number;
+  z: number;
+  foundation_m: number;
+  crest_m: number;
+  height_m: number;
 }
 
 export interface LiveTelemetry {
@@ -82,6 +130,8 @@ export interface DEMCell {
   f30Elevation?: number | null;
   isValid: boolean;
   inTank: boolean;
+  /** Per-cell source of the elevation, where the site records it */
+  provenance?: DataProvenance;
 }
 
 export type DtmSurfaceMode = 'bathymetric' | 'f30_dtm' | 'raw_fabdem';
@@ -166,6 +216,8 @@ export interface BaselineSpecs {
   topOfDam_m?: number;
   damLength_m?: number;
   damHeight_m?: number;
+  /** Year the dam was completed (CWC / project record) */
+  completionYear?: number;
   /** Lowest foundation level (top of dam minus structural height) */
   foundationLevel_m?: number;
   deepestBedLevel_m?: number;
@@ -179,6 +231,8 @@ export interface BaselineSpecs {
   culturableCommandArea_ha?: number;
   sourceAttribution: string;
   liveMonitoringUrl?: string;
+  /** Provenance of each spec value, keyed by field name */
+  provenance?: Partial<Record<string, DataProvenance>>;
 }
 
 export interface ChapoliData {

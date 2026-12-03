@@ -6,6 +6,8 @@ import { ChapoliData, InspectionResult, DataProvenance, DtmSurfaceMode } from '.
 import { GeoTransform, elevationToSceneY, sceneYToElevation, verticalDatumOf } from '../../utils/coordinates';
 import { SedimentAnalysisEngine } from '../../utils/sedimentAnalysis';
 import { TerrainMesh } from './TerrainMesh';
+import { DEPTH_CLASSES, DRY_FOOTPRINT_COLOR } from '../../utils/depthClasses';
+import { DamHeightCheck } from '../Dashboard/DamHeightCheck';
 import { WaterSurface } from './WaterSurface';
 import { ContourLines } from './ContourLines';
 import { SedimentLayer } from './SedimentLayer';
@@ -28,6 +30,7 @@ import rawVegetationData from '../../data/vegetation.json';
 import { VegetationLayer } from './VegetationLayer';
 import { VegetationPayload } from '../../types/vegetation';
 import { OsmFeaturesLayer } from './OsmFeaturesLayer';
+import { HydroNetworkLayer } from './HydroNetworkLayer';
 import { OsmFeaturesPayload } from '../../types/osm';
 
 export interface ReservoirCanvasProps {
@@ -64,6 +67,16 @@ export interface ReservoirCanvasProps {
   /** Observed level (m MSL) the satellite water surface sits at; independent of the simulation slider */
   permanentWaterLevel?: number;
   permanentWaterDepthScale?: number;
+  /**
+   * Visual-only underwater DTM stretch for sites without satellite carve (e.g. Pimpalgaon).
+   * 1 = actual bed mesh; 2/3 = enhanced depth view. Engineering MSL unchanged.
+   */
+  basinDepthVisualScale?: number;
+  /**
+   * Underwater-only basin vertical exaggeration (Pimpalgaon excavated bowl).
+   * Surrounding FABDEM uses verticalExaggeration only. Chapoli leaves this undefined.
+   */
+  basinExaggeration?: number | null;
   viewPresetTrigger?: { preset: 'perspective' | 'top' | 'depth' | 'side' | 'reset' | 'section'; timestamp: number } | null;
   navigationRightOffset?: number;
   onWeatherLoaded?: (weather: LiveWeather) => void;
@@ -76,6 +89,16 @@ export interface ReservoirCanvasProps {
   /** OpenStreetMap buildings, roads, rivers and labels for the site. */
   osmData?: OsmFeaturesPayload | null;
   osmVisible?: boolean;
+  /** DEM-derived tributaries (from osmData.tributaries) */
+  tributariesVisible?: boolean;
+  /** Release outlets, their channels and flow (from osmData.outlets) */
+  outletsVisible?: boolean;
+  /** Discharge per outlet id, m³/s; 0 stops that release animation */
+  outletDischarge?: Record<string, number>;
+  /** Called when Dam view is selected — parent can enable outlet release demo flow */
+  onDamFocus?: () => void;
+  /** Site-specific HUD placement only (does not change the 3D scene). */
+  hudLayout?: 'default' | 'pimpalgaon';
 }
 
 // Home view shown on load, by Perspective and by Reset: elevated from the west,
@@ -86,18 +109,37 @@ const HOME_CAMERA_TARGET = new THREE.Vector3(-30, 110, 30);
 // Furthest mouse zoom-out (about twice the home view distance, still framing the basin)
 const MAX_ZOOM_OUT_DISTANCE = 2600;
 
-function framedHome(data: ChapoliData, exaggeration: number): { position: THREE.Vector3; target: THREE.Vector3; maxDistance: number } | null {
+/** Pimpalgaon / high-plateau sites: water plane for excavated-basin transform. Chapoli leaves null. */
+function waterRefOf(data: ChapoliData): number | null {
+  if ((data.dem.minElevation ?? 0) <= 400) return null;
+  return data.live_telemetry?.reportedLevel_m ?? data.baseline_specs.frl_m;
+}
+
+function framedHome(
+  data: ChapoliData,
+  exaggeration: number,
+  waterRef: number | null = null,
+  basinExaggeration: number | null = null
+): { position: THREE.Vector3; target: THREE.Vector3; maxDistance: number } | null {
   const datum = verticalDatumOf(data.dem);
-  if (!datum) return null;
-  const y = elevationToSceneY(data.baseline_specs.frl_m, exaggeration, datum);
+  const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
+  const y = elevationToSceneY(data.baseline_specs.frl_m, exaggeration, datum, waterRef, bx);
+  const deepest = data.baseline_specs.deepestBedLevel_m ?? data.dem.minElevation;
+  const bedY = elevationToSceneY(deepest, exaggeration, datum, waterRef, bx);
   const span = Math.max(
     data.dem.bounds.right - data.dem.bounds.left,
     data.dem.bounds.top - data.dem.bounds.bottom
   );
+  // Front-oblique: whole reservoir + dam, basin visible under the water plane
+  const depthSpan = Math.max(60, y - bedY);
   return {
-    position: new THREE.Vector3(-span * 0.72, y + span * 0.46, -span * 0.2),
-    target: new THREE.Vector3(0, y, 0),
-    maxDistance: span * 2.6
+    position: new THREE.Vector3(
+      -span * 0.62,
+      y + Math.max(span * 0.18, depthSpan * 1.1),
+      span * 0.28
+    ),
+    target: new THREE.Vector3(0, (y + bedY) * 0.4, 0),
+    maxDistance: Math.max(span * 3.0, depthSpan * 10)
   };
 }
 // Live sky refresh from Open-Meteo
@@ -136,14 +178,21 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   permanentWaterOpacity = 0.88,
   permanentWaterLevel = 38.25,
   permanentWaterDepthScale = 3,
+  basinDepthVisualScale = 1,
+  basinExaggeration = null,
   viewPresetTrigger,
   navigationRightOffset = 70,
+  hudLayout = 'default',
   onWeatherLoaded,
   catchmentTrees = true,
   vegetationData = null,
   treeScale = 1,
   osmData = null,
-  osmVisible = true
+  osmVisible = true,
+  tributariesVisible = true,
+  outletsVisible = true,
+  outletDischarge,
+  onDamFocus
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -154,6 +203,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const terrainRef = useRef<TerrainMesh | null>(null);
   const vegetationRef = useRef<VegetationLayer | null>(null);
   const osmRef = useRef<OsmFeaturesLayer | null>(null);
+  const hydroRef = useRef<HydroNetworkLayer | null>(null);
+  const outletDischargeRef = useRef(outletDischarge);
+  outletDischargeRef.current = outletDischarge;
   const waterRef = useRef<WaterSurface | null>(null);
   const damRef = useRef<DamEmbankment | null>(null);
   const contoursRef = useRef<ContourLines | null>(null);
@@ -177,7 +229,14 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const engineRef = useRef<SedimentAnalysisEngine>(new SedimentAnalysisEngine(data));
   const geoRef = useRef<GeoTransform>(new GeoTransform(data.origin));
 
-  const [activePreset, setActivePreset] = useState<'perspective' | 'top' | 'depth' | 'side'>('perspective');
+  const [activePreset, setActivePreset] = useState<'perspective' | 'top' | 'depth' | 'side' | 'dam'>('perspective');
+  const [damViewMode, setDamViewMode] = useState<'front' | 'upstream' | 'downstream' | 'side' | 'top' | 'orbit'>('downstream');
+  // Depth / Transparent so the exaggerated underwater DTM reads clearly (Chapoli keeps Normal)
+  const [waterMode, setWaterMode] = useState<'normal' | 'transparent' | 'depth' | 'cutaway'>(
+    waterDepthData ? 'normal' : 'depth'
+  );
+  const [orbiting, setOrbiting] = useState(false);
+  const stopOrbitRef = useRef<() => void>(() => {});
   const [cameraDistance, setCameraDistance] = useState<number>(1400);
   const [cameraRotationY, setCameraRotationY] = useState<number>(0);
   const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; text: string } | null>(null);
@@ -207,7 +266,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     const scene = new THREE.Scene();
     // Light haze in the sky's horizon colour (updated by the live sky) so distant terrain stays bright
     scene.background = new THREE.Color(0xbfe0f4);
-    const home = framedHome(data, verticalExaggeration);
+    const home = framedHome(data, verticalExaggeration, waterRefOf(data) != null ? waterLevel : null, basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null);
     // Basin span in metres; large basins (several km) get thinner haze, a longer view and wider shadows
     const span = Math.max(data.dem.bounds.right - data.dem.bounds.left, data.dem.bounds.top - data.dem.bounds.bottom);
     const largeBasin = span > 5000;
@@ -224,7 +283,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     let lastElapsed = 0;
 
     // 2. Camera: Elevated three-quarter perspective framing reservoir, surrounding hills and earthen dam
-    const camera = new THREE.PerspectiveCamera(40, width / height, largeBasin ? 3 : 1, largeBasin ? span * 4 : 18000);
+    const camFar = home
+      ? Math.max(largeBasin ? span * 4 : 18000, home.maxDistance * 3)
+      : (largeBasin ? span * 4 : 18000);
+    const camera = new THREE.PerspectiveCamera(40, width / height, largeBasin ? 3 : 1, camFar);
     camera.position.copy(home ? home.position : HOME_CAMERA_POSITION);
     camera.lookAt(home ? home.target : HOME_CAMERA_TARGET);
     cameraRef.current = camera;
@@ -246,6 +308,12 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     controls.maxPolarAngle = Math.PI / 2 - 0.03; // Keep above ground plane
     controls.minDistance = 50;
     controls.maxDistance = home ? home.maxDistance : MAX_ZOOM_OUT_DISTANCE;
+    controls.addEventListener('start', () => {
+      if (controls.autoRotate) {
+        controls.autoRotate = false;
+        stopOrbitRef.current();
+      }
+    });
     controls.target.copy(home ? home.target : HOME_CAMERA_TARGET);
     controlsRef.current = controls;
 
@@ -257,7 +325,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x3f5f3a, 0.9);
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.6);
+    // Slightly softer key light so triangle edges do not catch as bright wire-like strokes
+    const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
     dirLight.position.set(750, 1300, 650);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 2048;
@@ -276,12 +345,18 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     dirLight.shadow.camera.bottom = -d;
     scene.add(dirLight);
 
-    // 6. Build Layers
+    // 6. Build Layers — hills scale + underwater bed stretch (unlocked dual controls).
+    const waterRefLevel = waterRefOf(data) != null ? waterLevel : null;
+    const basinEx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
     const terrain = new TerrainMesh(data, {
       verticalExaggeration,
       wireframe,
       hillshade,
-      dtmMode
+      dtmMode,
+      underwaterDepthScale: 1,
+      underwaterRefLevel: waterLevel,
+      waterRefLevel,
+      basinExaggeration: basinEx
     });
     scene.add(terrain.group);
     terrainRef.current = terrain;
@@ -290,14 +365,18 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       waterLevel,
       verticalExaggeration,
       opacity: waterOpacity,
-      visible: waterVisible
+      visible: waterVisible,
+      waterRefLevel,
+      basinExaggeration: basinEx
     });
     scene.add(water.group);
     waterRef.current = water;
 
     const dam = new DamEmbankment(data, {
       verticalExaggeration,
-      visible: damVisible
+      visible: damVisible,
+      waterRefLevel,
+      basinExaggeration: basinEx
     }, engineRef.current);
     scene.add(dam.group);
     damRef.current = dam;
@@ -327,7 +406,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         opacity: siltOpacity,
         verticalExaggeration,
         thicknessMultiplier: siltThicknessMultiplier,
-        depthScale: permanentWaterDepthScale
+        depthScale: permanentWaterDepthScale,
+        waterRefLevel,
+        basinExaggeration: basinEx
       });
       scene.add(silt.group);
       siltRef.current = silt;
@@ -342,7 +423,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         baselineLevel: baselineWaterLevel,
         depthScale: permanentWaterDepthScale,
         verticalExaggeration,
-        opacity: permanentWaterOpacity
+        opacity: permanentWaterOpacity,
+        verticalDatum: verticalDatumOf(data.dem),
+        waterRefLevel,
+        basinExaggeration: basinEx
       });
       scene.add(permanentWater.group);
       permanentWaterRef.current = permanentWater;
@@ -360,19 +444,28 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         visible: treesVisible,
         verticalExaggeration,
         scaleMultiplier: treeScale,
-        verticalDatum: verticalDatumOf(data.dem)
+        verticalDatum: verticalDatumOf(data.dem),
+        waterRefLevel,
+        basinExaggeration: basinEx
       });
       scene.add(vegetation.group);
       vegetationRef.current = vegetation;
+      void vegetation.whenReady().then(() => {
+        console.info('[vegetation] Professional tree GLBs ready');
+      });
     }
 
-    // OpenStreetMap buildings, roads, rivers, secondary dams and place labels
+    // OpenStreetMap buildings (GLB kit), asphalt roads, rivers, secondary dams and place labels
     let osm: OsmFeaturesLayer | null = null;
     if (osmData) {
       osm = new OsmFeaturesLayer(osmData, {
         verticalExaggeration,
         verticalDatum: verticalDatumOf(data.dem),
-        visible: osmVisible
+        visible: osmVisible,
+        waterRefLevel,
+        basinExaggeration: basinEx,
+        // No OSM stream ribbons over the basin — they are overlays, not survey geometry
+        waterwaysVisible: waterRefOf(data) == null
       });
       const dg = data.dam_geometry;
       if (dg) {
@@ -382,6 +475,25 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       }
       scene.add(osm.group);
       osmRef.current = osm;
+      void osm.whenReady().then(() => {
+        console.info('[osm] Professional building GLBs ready');
+      });
+    }
+
+    // Tributaries (MERIT Hydro) and water-release outlets with their downstream channels
+    let hydro: HydroNetworkLayer | null = null;
+    if (osmData && ((osmData.tributaries?.length ?? 0) > 0 || (osmData.outlets?.length ?? 0) > 0)) {
+      hydro = new HydroNetworkLayer(osmData.tributaries ?? [], osmData.outlets ?? [], {
+        verticalExaggeration,
+        verticalDatum: verticalDatumOf(data.dem),
+        tributariesVisible,
+        outletsVisible,
+        waterRefLevel,
+        basinExaggeration: basinEx
+      });
+      for (const [id, q] of Object.entries(outletDischargeRef.current ?? {})) hydro.setDischarge(id, q);
+      scene.add(hydro.group);
+      hydroRef.current = hydro;
     }
 
     const marker = new InspectionMarker();
@@ -414,11 +526,14 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
           cameraTransitionRef.current.isTransitioning = false;
         }
       } else {
-        controls.update();
+        // pass the frame time so the 360 orbit turns at the same speed at any frame rate
+        controls.update(controls.autoRotate ? Math.min(0.1, clock.getElapsedTime() - lastElapsed) : null);
       }
 
       sky.update(camera, clock.elapsedTime);
       weatherFx.update(clock.elapsedTime - lastElapsed);
+      hydroRef.current?.animate(clock.elapsedTime - lastElapsed);
+      hydroRef.current?.updateLabels(camera);
       lastElapsed = clock.elapsedTime;
       water.animate(clock);
       permanentWaterRef.current?.animate(clock);
@@ -456,8 +571,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       permanentWaterRef.current?.dispose();
       vegetation?.dispose();
       osm?.dispose();
+      hydro?.dispose();
       vegetationRef.current = null;
       osmRef.current = null;
+      hydroRef.current = null;
       sectionCap.dispose();
       sky.dispose();
       weatherFx.dispose();
@@ -481,15 +598,49 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     permanentWaterRef.current?.updateExaggeration(verticalExaggeration);
     vegetationRef.current?.setVerticalExaggeration(verticalExaggeration);
     osmRef.current?.setVerticalExaggeration(verticalExaggeration);
+    hydroRef.current?.setVerticalExaggeration(verticalExaggeration);
   }, [verticalExaggeration]);
 
   useEffect(() => {
-    vegetationRef.current?.setVisible(treesVisible);
-  }, [treesVisible]);
+    const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
+    const wr = waterRefOf(data) != null ? waterLevel : null;
+    terrainRef.current?.setBasinExaggeration(bx);
+    waterRef.current?.setBasinExaggeration(bx);
+    damRef.current?.setBasinExaggeration(bx);
+    siltRef.current?.setBasinExaggeration?.(bx);
+    permanentWaterRef.current?.setSceneTransform({
+      verticalExaggeration,
+      waterRefLevel: wr,
+      basinExaggeration: bx
+    });
+    osmRef.current?.setBasinExaggeration(bx);
+    hydroRef.current?.setBasinExaggeration(bx);
+    if (controlsRef.current) {
+      const home = framedHome(data, verticalExaggeration, wr, bx);
+      if (home) controlsRef.current.maxDistance = home.maxDistance;
+    }
+  }, [basinExaggeration, data, verticalExaggeration, waterLevel]);
 
   useEffect(() => {
-    osmRef.current?.setVisible(osmVisible);
-  }, [osmVisible]);
+    hydroRef.current?.setTributariesVisible(tributariesVisible);
+  }, [tributariesVisible]);
+
+  useEffect(() => {
+    hydroRef.current?.setOutletsVisible(outletsVisible);
+  }, [outletsVisible]);
+
+  useEffect(() => {
+    for (const [id, q] of Object.entries(outletDischarge ?? {})) hydroRef.current?.setDischarge(id, q);
+  }, [outletDischarge]);
+
+  const cutaway = waterMode === 'cutaway' && !waterDepthData;
+  useEffect(() => {
+    vegetationRef.current?.setVisible(treesVisible && !cutaway);
+  }, [treesVisible, cutaway, vegetationData]);
+
+  useEffect(() => {
+    osmRef.current?.setVisible(osmVisible && !cutaway);
+  }, [osmVisible, cutaway, osmData]);
 
   useEffect(() => {
     permanentWaterRef.current?.setVisible(permanentWaterVisible);
@@ -528,7 +679,32 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
   useEffect(() => {
     waterRef.current?.setWaterLevel(waterLevel);
-  }, [waterLevel]);
+    // Keep the excavated-basin hinge locked to the operating water plane
+    if (waterRefOf(data) != null) {
+      terrainRef.current?.setWaterRefLevel(waterLevel);
+      waterRef.current?.setWaterRefLevel(waterLevel);
+      damRef.current?.setWaterRefLevel(waterLevel);
+    }
+  }, [waterLevel, data]);
+
+  // Basin Depth view (sites without the satellite water-depth layer): see-through water and the
+  // bed coloured by each vertex's own depth below the current water level.
+  const waterModesAvailable = !waterDepthData;
+  const basinDepthMode = waterModesAvailable && (waterMode === 'depth' || waterMode === 'cutaway');
+  useEffect(() => {
+    setWaterMode(waterDepthData ? 'normal' : 'depth');
+  }, [data, waterDepthData]);
+  useEffect(() => {
+    damRef.current?.setHeightMarkersVisible(activePreset === 'dam');
+  }, [activePreset, data, verticalExaggeration]);
+  const [depthLegendMax, setDepthLegendMax] = useState(0);
+  useEffect(() => {
+    terrainRef.current?.setDepthColoring(basinDepthMode ? waterLevel : null);
+    terrainRef.current?.setTerrainSeeThrough(cutaway);
+    waterRef.current?.setViewMode(!waterModesAvailable || waterMode === 'normal' ? 'normal'
+      : waterMode === 'transparent' ? 'transparent' : waterMode === 'depth' ? 'basin' : 'hidden');
+    setDepthLegendMax(basinDepthMode ? terrainRef.current?.depthColorRangeM() ?? 0 : 0);
+  }, [basinDepthMode, cutaway, waterMode, waterModesAvailable, waterLevel, data]);
 
   useEffect(() => {
     permanentWaterRef.current?.setWaterLevel(permanentWaterLevel);
@@ -539,19 +715,41 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     siltRef.current?.setDepthScale(permanentWaterDepthScale);
   }, [permanentWaterDepthScale]);
 
-  // Lower the reservoir bed to the satellite water bottom (with or without the water shown),
-  // and drape the silt on that lowered bed - fixed to baseline survey datum so terrain bed does not warp during water level simulation
+  // Visual-only underwater DTM stretch (Pimpalgaon / non-satellite sites): move bed mesh vertices
+  // downward while leaving JSON/engineering elevations and point inspection on actual MSL.
+  useEffect(() => {
+    if (waterDepthData) return;
+    const ref = waterLevel;
+    terrainRef.current?.setUnderwaterDepthScale(basinDepthVisualScale, ref);
+    const visualBed =
+      basinDepthVisualScale > 1
+        ? (x: number, z: number, baseElev: number) => {
+            if (baseElev >= ref) return baseElev;
+            return ref - basinDepthVisualScale * (ref - baseElev);
+          }
+        : null;
+    siltRef.current?.setBedElevationFn(visualBed);
+    damRef.current?.setVisualGround(
+      basinDepthVisualScale > 1
+        ? (x, z) => terrainRef.current?.sampleVisualSurfaceElevation(x, z) ?? null
+        : null
+    );
+  }, [basinDepthVisualScale, waterLevel, waterDepthData, data, verticalExaggeration]);
+
+  // Lower the reservoir bed to the satellite water bottom (Chapoli).
+  // Pimpalgaon keeps the hybrid basin-exaggeration bed — satellite depth paints the water body only.
   useEffect(() => {
     const baseline = data.live_telemetry?.reportedLevel_m ?? data.baseline_specs?.frl_m ?? 38.25;
-    const carve = waterDepthData
+    const useSatelliteCarve = !!waterDepthData && (basinExaggeration == null);
+    const carve = useSatelliteCarve
       ? (x: number, z: number, baseElev: number) =>
-          carveBedToWaterBottom(waterDepthData, x, z, baseElev, baseline, permanentWaterDepthScale)
+          carveBedToWaterBottom(waterDepthData!, x, z, baseElev, baseline, permanentWaterDepthScale)
       : null;
     terrainRef.current?.setBedCarve(carve);
     // Cap deposits at the operating water surface so they stay under the lake plane
     siltRef.current?.setCapLevel(permanentWaterLevel ?? baseline);
-    siltRef.current?.setBedElevationFn(carve);
-  }, [waterDepthData, data, permanentWaterDepthScale, permanentWaterLevel]);
+    if (useSatelliteCarve) siltRef.current?.setBedElevationFn(carve);
+  }, [waterDepthData, data, permanentWaterDepthScale, permanentWaterLevel, basinExaggeration]);
 
   // Water side walls clutter the solid silt deposit; show them only while silt is off
   useEffect(() => {
@@ -628,13 +826,15 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     if (!fx || !terrain) return;
     fx.setSurface((x, z) => {
       const datum = verticalDatumOf(data.dem);
+      const wr = waterRefOf(data) != null ? waterLevel : null;
       if (waterDepthData && permanentWaterVisible && sampleWaterDepth(waterDepthData, x, z) !== null) {
-        return { y: elevationToSceneY(permanentWaterLevel, verticalExaggeration, datum), water: true };
+        return { y: elevationToSceneY(permanentWaterLevel, verticalExaggeration, datum, wr), water: true };
       }
-      const elev = terrain.sampleSurfaceElevation(x, z);
-      return elev === null ? null : { y: elevationToSceneY(elev, verticalExaggeration, datum), water: false };
+      const elev = terrain.sampleVisualSurfaceElevation(x, z) ?? terrain.sampleSurfaceElevation(x, z);
+      return elev === null ? null : { y: elevationToSceneY(elev, verticalExaggeration, datum, wr), water: false };
     });
-  }, [waterDepthData, permanentWaterVisible, permanentWaterLevel, permanentWaterDepthScale, verticalExaggeration, dtmMode]);
+  }, [waterDepthData, permanentWaterVisible, permanentWaterLevel, permanentWaterDepthScale,
+      basinDepthVisualScale, waterLevel, verticalExaggeration, dtmMode]);
 
   // Filled cross-section face (earth / silt band / water) on the clipping plane.
   // Declared after the layer effects so it samples their updated state.
@@ -645,18 +845,22 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       cap.clear();
       return;
     }
+    const wr = waterRefOf(data) != null ? waterLevel : null;
     cap.build({
       cutX: sectionCutX,
       verticalExaggeration,
       terrain: terrainRef.current,
       silt: siltRef.current,
       waterDepthData,
-      waterVisible: permanentWaterVisible,
-      waterLevel: permanentWaterLevel,
-      verticalDatum: verticalDatumOf(data.dem)
+      waterVisible: permanentWaterVisible || (!waterDepthData && waterVisible),
+      waterLevel: waterDepthData ? permanentWaterLevel : waterLevel,
+      verticalDatum: verticalDatumOf(data.dem),
+      waterRefLevel: wr,
+      basinExaggeration: basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null
     });
   }, [sectionCutX, verticalExaggeration, siltVisible, siltMonth, siltVisualMode, siltThicknessMultiplier,
-      permanentWaterVisible, permanentWaterLevel, permanentWaterDepthScale, waterDepthData, dtmMode]);
+      permanentWaterVisible, permanentWaterLevel, permanentWaterDepthScale, waterDepthData, dtmMode,
+      basinDepthVisualScale, basinExaggeration, waterLevel, waterVisible]);
 
   // Section cut clipping plane
   useEffect(() => {
@@ -712,9 +916,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
     // Intersect with terrain, water surface, dam structure, or silt layer
     const intersects = raycaster.intersectObjects(sceneRef.current.children, true);
-    const validHit = siltVisible
+    const bedHit = cutaway ? intersects.find((hit) => hit.object.userData?.surface === 'bed') : undefined;
+    const validHit = bedHit ?? (siltVisible
       ? intersects.find(hit => hit.object.userData?.isSiltLayer) || intersects.find(isPickable)
-      : intersects.find(isPickable);
+      : intersects.find(isPickable));
 
     if (validHit) {
       const hitPt = validHit.point;
@@ -725,7 +930,13 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       // continuing through the same coordinate-based inspection pipeline.
       const clickedDam = Boolean(validHit.object.userData?.isDam);
       const datum = verticalDatumOf(data.dem);
-      const clickedSurfaceElevation = sceneYToElevation(hitPt.y, verticalExaggeration, datum);
+      const clickedSurfaceElevation = sceneYToElevation(
+        hitPt.y,
+        verticalExaggeration,
+        datum,
+        waterRefOf(data),
+        null
+      );
 
       // Handle Transect Drawing tool
       if (activeTool === 'transect') {
@@ -751,6 +962,20 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       const origBedElev = isValid && presBedElev !== null ? engineRef.current.getOriginalBedElevation(localX, localZ, sampleMode) : null;
 
       const isSubmerged = inTank && isValid && presBedElev !== null && presBedElev < waterLevel;
+
+      // Sites built from open DEMs record where each cell's elevation comes from
+      const c0 = data.cells[0];
+      const cellCol = Math.round((localX - c0.localX) / data.dem.dx);
+      const cellRow = Math.round((localZ - c0.localZ) / data.dem.dy);
+      const cellProv = cellCol >= 0 && cellCol < data.dem.width && cellRow >= 0 && cellRow < data.dem.height
+        ? data.cells[cellRow * data.dem.width + cellCol]?.provenance
+        : undefined;
+      const CELL_NOTES: Partial<Record<DataProvenance, string>> = {
+        MODELLED: 'Modelled bed under the Feb 2000 SRTM water surface (scaled to the official gross storage at FRL); not a survey',
+        DERIVED: 'SRTM ground (Feb 2000) on the bank between the SRTM and FABDEM water lines',
+        INTERPOLATED: 'Shore band where the DEM held a flat water surface: interpolated between the measured bank and the bed',
+        OBSERVED: 'FABDEM bare-earth terrain (30 m)'
+      };
       const waterDepth = isSubmerged && presBedElev !== null
         ? Math.round((waterLevel - presBedElev) * 100) / 100 
         : 0;
@@ -812,21 +1037,28 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
       if (siltVisible && siltClass) {
         sedimentThickness = siltThicknessM ?? null;
-        provenance = 'OBSERVED';
-        qualityNote = `Observed Sentinel-2 Silt (${siltMonthName}): ${siltClass} Class, ${siltVolumeScore?.toFixed(1)} m³/100m² pixel volume score`;
+        provenance = siltData?.provenance ?? 'OBSERVED';
+        qualityNote = siltData?.provider
+          ? `${siltData.provider} Sentinel-2 silt (${siltMonthName}): ${siltClass} class, ${siltVolumeScore?.toFixed(1)} m³/100m² pixel volume score (relative index, 1 m assumed layer)`
+          : `Observed Sentinel-2 Silt (${siltMonthName}): ${siltClass} Class, ${siltVolumeScore?.toFixed(1)} m³/100m² pixel volume score`;
       } else if (satelliteDepth !== null && waterDepthData) {
         provenance = 'OBSERVED';
         qualityNote = `Sentinel-1 permanent water (${waterDepthData.water.imageDate}) | Sentinel-2 relative depth ${satelliteDepth.toFixed(2)} m (${waterDepthData.depth.imageDate}, band-ratio estimate, not survey-grade)`;
       } else if (!isSubmerged) {
         // Point is on dry ground above current waterline or outside reservoir
         sedimentThickness = null;
-        qualityNote = inTank
+        if (cellProv) provenance = cellProv;
+        qualityNote = (inTank
           ? 'Dry shoreline ground above current water level (no underwater sediment deposit)'
-          : 'Dry surrounding terrain outside reservoir boundary';
+          : 'Dry surrounding terrain outside reservoir boundary') + (cellProv ? ` · ${CELL_NOTES[cellProv] ?? cellProv}` : '');
       } else if (sampleMode && origBedElev !== null && presBedElev !== null && origBedElev < presBedElev) {
         sedimentThickness = Math.round((presBedElev - origBedElev) * 100) / 100;
         provenance = 'SIMULATED';
         qualityNote = 'Simulated sedimentation deposit against modeled pre-impoundment thalweg';
+      } else if (cellProv) {
+        sedimentThickness = null;
+        provenance = cellProv;
+        qualityNote = CELL_NOTES[cellProv] ?? cellProv;
       } else {
         sedimentThickness = null;
         provenance = 'OBSERVED';
@@ -839,7 +1071,13 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         : (presBedElev ?? (verticalDatumOf(data.dem) === 0 ? 34 : data.baseline_specs.frl_m));
       markerRef.current?.setPosition(
         localX,
-        elevationToSceneY(markerElev, verticalExaggeration, verticalDatumOf(data.dem)),
+        elevationToSceneY(
+          markerElev,
+          verticalExaggeration,
+          verticalDatumOf(data.dem),
+          waterRefOf(data),
+          null
+        ),
         localZ,
         isSubmerged && sedimentThickness !== null && siltVisible ? origBedElev : null,
         verticalExaggeration
@@ -875,7 +1113,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
       onPointInspected(inspection);
     }
-  }, [activeTool, waterLevel, verticalExaggeration, sampleMode, siltVisible, onPointInspected, onTransectDrawn, siltData, siltMonth, isPickable, waterDepthData]);
+  }, [activeTool, waterLevel, verticalExaggeration, sampleMode, siltVisible, onPointInspected, onTransectDrawn, siltData, siltMonth, isPickable, waterDepthData, cutaway]);
 
   // Hover Raycaster for Quick Tooltip
   const handleMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
@@ -935,7 +1173,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   }, []);
 
   const setTopView = useCallback(() => {
-    const home = framedHome(data, verticalExaggeration);
+    const home = framedHome(data, verticalExaggeration, waterRefOf(data) != null ? waterLevel : null, basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null);
     if (!home) {
       smoothTransitionTo(new THREE.Vector3(-80, 1400, -9.8), new THREE.Vector3(-80, 32, -10), 1000);
     } else {
@@ -946,10 +1184,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       );
     }
     setActivePreset('top');
-  }, [smoothTransitionTo, data, verticalExaggeration]);
+  }, [smoothTransitionTo, data, verticalExaggeration, basinExaggeration]);
 
   const setSideView = useCallback(() => {
-    const home = framedHome(data, verticalExaggeration);
+    const home = framedHome(data, verticalExaggeration, waterRefOf(data) != null ? waterLevel : null, basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null);
     if (!home) {
       smoothTransitionTo(new THREE.Vector3(-1050, 200, 0), new THREE.Vector3(-80, 35, 0), 1000);
     } else {
@@ -957,36 +1195,189 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       smoothTransitionTo(new THREE.Vector3(-span * 0.95, home.target.y + span * 0.12, 0), home.target.clone(), 1000);
     }
     setActivePreset('side');
-  }, [smoothTransitionTo, data, verticalExaggeration]);
+  }, [smoothTransitionTo, data, verticalExaggeration, basinExaggeration]);
+
+  /** Full 360° orbit helper (also used by dam inspection). */
+  const stopOrbit = useCallback(() => {
+    if (controlsRef.current) controlsRef.current.autoRotate = false;
+    setOrbiting(false);
+  }, []);
+  stopOrbitRef.current = () => setOrbiting(false);
+
+  /** Frame helpers for authentic embankment inspection (scene VE preserved). */
+  const damFrame = useCallback(() => {
+    const dg = data.dam_geometry;
+    if (!dg) return null;
+    const cl = dg.centreline_local;
+    const [nx, nz] = cl?.[0] ?? dg.northAbutmentLocal;
+    const [sx, sz] = cl?.[cl.length - 1] ?? dg.southAbutmentLocal;
+    let mx = (nx + sx) / 2;
+    let mz = (nz + sz) / 2;
+    if (cl && cl.length >= 3) {
+      const mid = cl[Math.floor(cl.length / 2)];
+      mx = mid[0];
+      mz = mid[1];
+    }
+    const len =
+      (dg.centreline_chainage_m && dg.centreline_chainage_m.length
+        ? dg.centreline_chainage_m[dg.centreline_chainage_m.length - 1]
+        : Math.hypot(sx - nx, sz - nz)) || 1;
+    // Chord tangent for camera axes (stable framing even if centreline wiggles)
+    const ax = (sx - nx) / (Math.hypot(sx - nx, sz - nz) || 1);
+    const az = (sz - nz) / (Math.hypot(sx - nx, sz - nz) || 1);
+    // Unit normal: first toward reservoir origin, then flip for downstream
+    let ux = -az;
+    let uz = ax;
+    if (ux * (0 - mx) + uz * (0 - mz) < 0) { ux = -ux; uz = -uz; }
+    const dx = -ux;
+    const dz = -uz;
+    const datum = verticalDatumOf(data.dem);
+    const wr = waterRefOf(data) != null ? waterLevel : null;
+    const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
+    const crestY = elevationToSceneY(dg.topOfDam_m, verticalExaggeration, datum, wr, bx);
+    const footing = dg.foundationLevel_m ?? dg.topOfDam_m - dg.structuralHeight_m;
+    const footY = elevationToSceneY(footing, verticalExaggeration, datum, wr, bx);
+    const fy = (crestY + footY) / 2;
+    // ASSUMED slopes × OBSERVED height → expected base half-width for framing thickness
+    const baseHalf =
+      dg.crestWidth_m / 2 +
+      Math.max(dg.upstreamSlope, dg.downstreamSlope) * dg.structuralHeight_m;
+    return { mx, mz, len, ax, az, ux, uz, dx, dz, crestY, footY, fy, baseHalf, dg };
+  }, [data, verticalExaggeration, waterLevel, basinExaggeration]);
+
+  const setDamInspectionView = useCallback((mode: 'front' | 'upstream' | 'downstream' | 'side' | 'top' | 'orbit') => {
+    const f = damFrame();
+    if (!f) return;
+    const { mx, mz, len, ax, az, ux, uz, dx, dz, crestY, fy, baseHalf } = f;
+    // Simple Dam view: stand downstream of the dam (outlet side) and look at the face
+    const dist = Math.max(900, len * 0.55, baseHalf * 12);
+    let cam: THREE.Vector3;
+    const tgt = new THREE.Vector3(mx, fy + (crestY - fy) * 0.2, mz);
+    switch (mode) {
+      case 'front':
+        cam = new THREE.Vector3(mx + dx * dist * 0.95, fy + dist * 0.25, mz + dz * dist * 0.95);
+        break;
+      case 'upstream':
+        cam = new THREE.Vector3(mx + ux * dist * 0.9, fy + dist * 0.25, mz + uz * dist * 0.9);
+        break;
+      case 'downstream':
+        cam = new THREE.Vector3(
+          mx + dx * dist * 0.88 + ax * dist * 0.25,
+          fy + dist * 0.38,
+          mz + dz * dist * 0.88 + az * dist * 0.25
+        );
+        break;
+      case 'side': // profile showing crest width and both slopes
+        cam = new THREE.Vector3(
+          mx + ax * dist * 0.42 + dx * dist * 0.22,
+          fy + dist * 0.16,
+          mz + az * dist * 0.42 + dz * dist * 0.22
+        );
+        break;
+      case 'top':
+        cam = new THREE.Vector3(mx + dx * dist * 0.08, crestY + dist * 0.72, mz + dz * dist * 0.08);
+        break;
+      case 'orbit':
+      default:
+        cam = new THREE.Vector3(
+          mx + dx * dist * 0.7 + ax * dist * 0.3,
+          fy + dist * 0.34,
+          mz + dz * dist * 0.7 + az * dist * 0.3
+        );
+        break;
+    }
+    smoothTransitionTo(cam, tgt, 1100);
+    setDamViewMode(mode);
+    setActivePreset('dam');
+    damRef.current?.setHeightMarkersVisible(true);
+    if (mode === 'orbit') {
+      setOrbiting(true);
+      window.setTimeout(() => {
+        if (controlsRef.current && !cameraTransitionRef.current?.isTransitioning) {
+          controlsRef.current.autoRotateSpeed = 1.6;
+          controlsRef.current.autoRotate = true;
+        }
+      }, 1150);
+    } else {
+      stopOrbit();
+    }
+  }, [damFrame, smoothTransitionTo, stopOrbit]);
+
+  /** Default Dam view: concrete face + crest gates + live outlet release. */
+  const setDamView = useCallback(() => {
+    onDamFocus?.();
+    setDamInspectionView('downstream');
+  }, [setDamInspectionView, onDamFocus]);
+
+  const toggle360 = useCallback(() => {
+    const controls = controlsRef.current;
+    const camera = cameraRef.current;
+    if (!controls || !camera) return;
+    if (orbiting) { stopOrbit(); return; }
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const c of data.cells) {
+      if (!c.inTank) continue;
+      minX = Math.min(minX, c.localX); maxX = Math.max(maxX, c.localX);
+      minZ = Math.min(minZ, c.localZ); maxZ = Math.max(maxZ, c.localZ);
+    }
+    const dg = data.dam_geometry;
+    if (dg) {
+      for (const [x, z] of [dg.northAbutmentLocal, dg.southAbutmentLocal]) {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+      }
+    }
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    const span = Math.max(maxX - minX, maxZ - minZ);
+    const home = framedHome(data, verticalExaggeration, waterRefOf(data) != null ? waterLevel : null, basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null);
+    const ty = home?.target.y ?? (data.baseline_specs.frl_m - verticalDatumOf(data.dem)) * verticalExaggeration;
+    const az = Math.atan2(camera.position.x - cx, camera.position.z - cz);
+    const dist = Math.min(span * 0.95, controls.maxDistance * 0.95);
+    smoothTransitionTo(
+      new THREE.Vector3(cx + Math.sin(az) * dist * 0.88, ty + dist * 0.42, cz + Math.cos(az) * dist * 0.88),
+      new THREE.Vector3(cx, ty, cz),
+      1000
+    );
+    setOrbiting(true);
+    setActivePreset('perspective');
+    window.setTimeout(() => {
+      if (controlsRef.current && !cameraTransitionRef.current?.isTransitioning) {
+        controlsRef.current.autoRotateSpeed = 1.4; // one turn in ~43 s
+        controlsRef.current.autoRotate = true;
+      }
+    }, 1050);
+  }, [orbiting, stopOrbit, data, verticalExaggeration, basinExaggeration, smoothTransitionTo]);
 
   const setPerspectiveView = useCallback(() => {
-    const home = framedHome(data, verticalExaggeration);
+    const home = framedHome(data, verticalExaggeration, waterRefOf(data) != null ? waterLevel : null, basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null);
     smoothTransitionTo(
       home ? home.position.clone() : HOME_CAMERA_POSITION.clone(),
       home ? home.target.clone() : HOME_CAMERA_TARGET.clone(),
       1000
     );
     setActivePreset('perspective');
-  }, [smoothTransitionTo, data, verticalExaggeration]);
+  }, [smoothTransitionTo, data, verticalExaggeration, basinExaggeration]);
 
   const setLowObliqueView = useCallback(() => {
-    const home = framedHome(data, verticalExaggeration);
+    const home = framedHome(data, verticalExaggeration, waterRefOf(data) != null ? waterLevel : null, basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null);
     if (!home) {
       smoothTransitionTo(new THREE.Vector3(-540, 160, -380), new THREE.Vector3(-200, 25, 40), 1000);
     } else {
-      const span = home.maxDistance / 2.6;
+      // Low oblique cutaway: look across the excavated bowl from shoreline to deepest bed
+      const span = home.maxDistance / 3.2;
       smoothTransitionTo(
-        new THREE.Vector3(-span * 0.28, home.target.y + span * 0.08, -span * 0.22),
+        new THREE.Vector3(-span * 0.42, home.target.y + Math.max(30, span * 0.08), span * 0.28),
         home.target.clone(),
         1000
       );
     }
     setActivePreset('depth');
-  }, [smoothTransitionTo, data, verticalExaggeration]);
+    if (!waterDepthData) setWaterMode('cutaway');
+  }, [smoothTransitionTo, data, verticalExaggeration, basinExaggeration, waterDepthData]);
 
   const setSectionView = useCallback(() => {
     const cut = sectionCutRef.current ?? 0;
-    const home = framedHome(data, verticalExaggeration);
+    const home = framedHome(data, verticalExaggeration, waterRefOf(data) != null ? waterLevel : null, basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null);
     if (!home) {
       smoothTransitionTo(new THREE.Vector3(cut - 1250, 330, 60), new THREE.Vector3(cut, 40, 0), 1000);
     } else {
@@ -998,17 +1389,17 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       );
     }
     setActivePreset('side');
-  }, [smoothTransitionTo, data, verticalExaggeration]);
+  }, [smoothTransitionTo, data, verticalExaggeration, basinExaggeration]);
 
   const resetNorth = useCallback(() => {
-    const home = framedHome(data, verticalExaggeration);
+    const home = framedHome(data, verticalExaggeration, waterRefOf(data) != null ? waterLevel : null, basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null);
     smoothTransitionTo(
       home ? home.position.clone() : HOME_CAMERA_POSITION.clone(),
       home ? home.target.clone() : HOME_CAMERA_TARGET.clone(),
       1000
     );
     setActivePreset('perspective');
-  }, [smoothTransitionTo, data, verticalExaggeration]);
+  }, [smoothTransitionTo, data, verticalExaggeration, basinExaggeration]);
 
   const zoomIn = useCallback(() => {
     if (!cameraRef.current || !controlsRef.current) return;
@@ -1233,16 +1624,108 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         </div>
       )}
 
+      {basinDepthMode && depthLegendMax > 0 && (
+        <div
+          className="depth-legend-panel"
+          style={{
+            position: 'absolute',
+            right: hudLayout === 'pimpalgaon' ? 24 : 84,
+            bottom: hudLayout === 'pimpalgaon' ? 88 : 92,
+            zIndex: 40,
+            width: 250,
+            background: 'rgba(8, 14, 28, 0.9)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: 8,
+            padding: '8px 10px', fontSize: 10, color: '#e2e8f0', backdropFilter: 'blur(10px)'
+          }}
+        >
+          <div style={{ fontWeight: 700, fontSize: 11, marginBottom: 5 }}>
+            Depth classes below {waterLevel.toFixed(2)} m ({(waterLevel * 3.28084).toFixed(1)} ft)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 10, rowGap: 2 }}>
+            {DEPTH_CLASSES.filter((c) => c.min < depthLegendMax).map((c) => (
+              <div key={c.label} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <span style={{ width: 14, height: 9, background: c.color, border: '1px solid rgba(255,255,255,0.35)', flexShrink: 0 }} />
+                <span>{c.label}</span>
+              </div>
+            ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span style={{ width: 14, height: 9, background: DRY_FOOTPRINT_COLOR, flexShrink: 0 }} />
+              <span>Dry footprint</span>
+            </div>
+          </div>
+          <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 5 }}>
+            Max depth {depthLegendMax.toFixed(1)} m ({(depthLegendMax * 3.28084).toFixed(0)} ft). Click the bed to inspect.
+          </div>
+        </div>
+      )}
+
+      {activePreset === 'dam' && data.dam_geometry ? (
+        <div
+          className="dam-height-panel"
+          style={{
+            position: 'absolute',
+            left: hudLayout === 'pimpalgaon' ? 16 : 440,
+            bottom: hudLayout === 'pimpalgaon' ? 96 : 92,
+            zIndex: 41,
+            width: hudLayout === 'pimpalgaon' ? 340 : 460,
+            maxWidth: hudLayout === 'pimpalgaon' ? 'min(340px, calc(100vw - 32px))' : 'calc(100% - 40px)',
+            background: 'rgba(8, 14, 28, 0.92)',
+            border: '1px solid rgba(56, 189, 248, 0.25)',
+            borderRadius: 10,
+            padding: hudLayout === 'pimpalgaon' ? '8px 10px' : '10px 12px',
+            backdropFilter: 'blur(10px)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: hudLayout === 'pimpalgaon' ? 6 : 8
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+            {([
+              ['front', 'Front elev.'],
+              ['upstream', 'Upstream'],
+              ['downstream', 'Downstream'],
+              ['side', 'Side'],
+              ['top', 'Top'],
+              ['orbit', '360° dam']
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setDamInspectionView(id); }}
+                title={`Inspect dam — ${label}`}
+                style={{
+                  padding: '2px 7px', fontSize: 10, fontWeight: 600, borderRadius: 4, border: 'none', cursor: 'pointer',
+                  background: damViewMode === id ? 'rgba(56, 189, 248, 0.28)' : 'transparent',
+                  color: damViewMode === id ? '#fff' : 'var(--text-secondary)'
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {data.dam_geometry.heightSections?.length ? <DamHeightCheck dam={data.dam_geometry} compact /> : null}
+          {hudLayout !== 'pimpalgaon' && (
+            <div style={{ fontSize: 9.5, color: 'var(--text-muted)', lineHeight: 1.35 }}>
+              Axis OSM way 1302226048 · crest width / slopes ASSUMED · spillway DERIVED left bank
+              {data.dam_geometry.officialReference
+                ? ` · catalogue pin ${data.dam_geometry.officialReference.lat.toFixed(4)}°N, ${data.dam_geometry.officialReference.lon.toFixed(4)}°E is inside the pool (not used for alignment)`
+                : ''}
+            </div>
+          )}
+        </div>
+      ) : null}
+
       {/* Viewport Presets Control HUD — below logo + site selector */}
       <div
         className="view-preset-controls"
         style={{
           position: 'absolute',
-          top: 168,
-          left: 20,
+          top: hudLayout === 'pimpalgaon' ? 128 : 168,
+          left: hudLayout === 'pimpalgaon' ? 16 : 20,
           display: 'flex',
+          flexWrap: hudLayout === 'pimpalgaon' ? 'wrap' : undefined,
           gap: 4,
           zIndex: 40,
+          maxWidth: hudLayout === 'pimpalgaon' ? 'min(520px, calc(100vw - 200px))' : undefined,
           background: 'rgba(8, 14, 28, 0.90)',
           padding: '4px 6px',
           borderRadius: 8,
@@ -1255,13 +1738,16 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
           { id: 'perspective' as const, label: 'Perspective', action: setPerspectiveView, title: '3D Natural Oblique Perspective View' },
           { id: 'top' as const, label: 'Top Plan', action: setTopView, title: 'Orthogonal Top Plan View (Checking KML Boundary)' },
           { id: 'depth' as const, label: 'Basin Depth', action: setLowObliqueView, title: 'Low Oblique View (Inspecting Basin Depth)' },
-          { id: 'side' as const, label: 'Side Profile', action: setSideView, title: 'Side Profile View (Dam Embankment)' }
+          { id: 'side' as const, label: 'Side Profile', action: setSideView, title: 'Side Profile View (Dam Embankment)' },
+          ...(data.dam_geometry
+            ? [{ id: 'dam' as const, label: 'Dam', action: setDamView, title: 'Inspect the concrete spillway face, crest gates and stilling basin' }]
+            : [])
         ].map((preset) => {
           const isActive = activePreset === preset.id;
           return (
             <button
               key={preset.id}
-              onClick={(e) => { e.stopPropagation(); preset.action(); }}
+              onClick={(e) => { e.stopPropagation(); stopOrbit(); preset.action(); }}
               title={preset.title}
               style={{
                 padding: '4px 10px',
@@ -1295,6 +1781,42 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         >
           Reset
         </button>
+        {waterModesAvailable && (
+          <>
+            <button
+              onClick={(e) => { e.stopPropagation(); toggle360(); }}
+              title="Full 360° orbit around the reservoir and dam (drag or scroll to stop)"
+              style={{
+                padding: '4px 10px', fontSize: 11, fontWeight: 700, borderRadius: 5, border: 'none', cursor: 'pointer',
+                background: orbiting ? 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' : 'transparent',
+                color: orbiting ? '#ffffff' : 'var(--accent-cyan)'
+              }}
+            >
+              360°
+            </button>
+            <span style={{ width: 1, alignSelf: 'stretch', background: 'rgba(56, 189, 248, 0.25)', margin: '2px 4px' }} />
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', alignSelf: 'center', marginRight: 2 }}>Water</span>
+            {([
+              ['normal', 'Normal', 'Realistic water surface'],
+              ['transparent', 'Transparent', 'See-through water over the natural reservoir bed'],
+              ['depth', 'Depth', 'Bed coloured by depth classes under a faint water film'],
+              ['cutaway', 'Cutaway', 'No water and see-through hills: the whole basin from any side']
+            ] as const).map(([mode, label, title]) => (
+              <button
+                key={mode}
+                onClick={(e) => { e.stopPropagation(); setWaterMode(mode); }}
+                title={title}
+                style={{
+                  padding: '4px 9px', fontSize: 11, fontWeight: 600, borderRadius: 5, border: 'none', cursor: 'pointer',
+                  background: waterMode === mode ? 'rgba(56, 189, 248, 0.25)' : 'transparent',
+                  color: waterMode === mode ? '#ffffff' : 'var(--text-secondary)'
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </>
+        )}
       </div>
 
       {/* Hover Floating Tooltip */}

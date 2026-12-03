@@ -20,6 +20,10 @@ interface ReservoirOverviewAndInspectorPanelProps {
   siltRecord?: SiltMonthRecord;
   siltVolumeLegend?: SiltSeriesPayload['volumeLegend'];
   siltVisualMode?: SiltVisualMode;
+  /** Scene vertical exaggeration — used only for visual depth/height labels, not engineering values */
+  verticalExaggeration?: number;
+  /** Tighter footprint for sites with crowded HUDs (e.g. Pimpalgaon). */
+  compact?: boolean;
 }
 
 const SiltVolumeLegend: React.FC<{
@@ -126,7 +130,9 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
   siltMonthName,
   siltRecord,
   siltVolumeLegend,
-  siltVisualMode = 'classification'
+  siltVisualMode = 'classification',
+  verticalExaggeration = 1,
+  compact = false
 }) => {
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
 
@@ -145,12 +151,12 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
 
   return (
     <div
-      className="reservoir-inspector-panel"
+      className={`reservoir-inspector-panel${compact ? ' compact' : ''}`}
       style={{
         position: 'absolute',
-        top: 212,
-        left: 20,
-        width: 400,
+        top: compact ? 178 : 212,
+        left: compact ? 16 : 20,
+        width: compact ? 300 : 400,
         zIndex: 40,
         transition: 'all 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
         pointerEvents: 'auto'
@@ -162,7 +168,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
           backdropFilter: 'blur(20px) saturate(180%)',
           WebkitBackdropFilter: 'blur(20px) saturate(180%)',
           border: '1px solid rgba(56, 189, 248, 0.35)',
-          borderRadius: 14,
+          borderRadius: compact ? 10 : 14,
           boxShadow: '0 16px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18)',
           overflow: 'hidden',
           display: 'flex',
@@ -175,7 +181,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '12px 16px',
+            padding: compact ? '8px 10px' : '12px 16px',
             background: 'rgba(15, 23, 42, 0.35)',
             borderBottom: '1px solid rgba(255, 255, 255, 0.1)'
           }}
@@ -268,7 +274,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
 
         {/* Panel Content (Collapsible) */}
         {!isCollapsed && (
-          <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ padding: compact ? '8px 10px' : '14px 16px', display: 'flex', flexDirection: 'column', gap: compact ? 8 : 12 }}>
             {inspection ? (
               /* --- INSPECTION ACTIVE STATE --- */
               <>
@@ -378,6 +384,20 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                       {toFeet(currentWaterDepth).toFixed(1)} ft
                     </div>
                   )}
+                  {inspection.sedimentThickness !== null && inspection.sedimentThickness > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 12 }}>
+                      <span style={{ color: '#e2e8f0' }}>Silt thickness:</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', color: '#fbbf24' }}>
+                        {inspection.sedimentThickness.toFixed(2)} m{inspection.provenance === 'MODELLED' ? ' (relative index)' : ''}
+                      </strong>
+                    </div>
+                  )}
+                  <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 6, fontSize: 10, color: '#94a3b8', lineHeight: 1.4 }}>
+                    <span style={{ fontWeight: 700, color: inspection.provenance === 'OBSERVED' ? '#34d399' : inspection.provenance === 'SIMULATED' || inspection.provenance === 'ASSUMED' ? '#f87171' : '#fbbf24', marginRight: 6 }}>
+                      {inspection.provenance}
+                    </span>
+                    {inspection.qualityNote}
+                  </div>
                 </div>}
 
                 {/* Sentinel-2 Silt Metrics (Glassy card, shown ONLY when Silt layer is ON) */}
@@ -493,7 +513,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                       <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: 5 }}>
                         <Radio size={12} color="#34d399" />
-                        {liveTelemetry.levelNote ? `Today (WRD ${liveTelemetry.lastObservation.slice(0, 10)}):` : 'Live SCADA Level:'}
+                        {liveTelemetry.levelNote ? `WRD report ${liveTelemetry.lastObservation.slice(0, 10)}:` : 'Live SCADA Level:'}
                       </span>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
                         <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: '#34d399' }}>

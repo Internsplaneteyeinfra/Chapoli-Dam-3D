@@ -75,7 +75,7 @@ export const SedimentVolumeModal: React.FC<SedimentVolumeModalProps> = ({
             <Mountain size={20} color="#f59e0b" />
             <div>
               <h3 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc' }}>Silt report</h3>
-              <p style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>Sentinel-2 satellite, {siltData.year}</p>
+              <p style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{siltData.provider ? `${siltData.provider} API · ` : ''}Sentinel-2 satellite, {siltData.year}{siltData.provenance === 'MODELLED' ? ' · relative index (assumed 1 m layer), not surveyed' : ''}</p>
             </div>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 4 }}>
@@ -93,7 +93,7 @@ export const SedimentVolumeModal: React.FC<SedimentVolumeModalProps> = ({
           )}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-          {card('Silt amount', `${Math.round(record.totalSiltVolumeM3).toLocaleString()} m³`, '#fbbf24')}
+          {card(siltData.provenance === 'MODELLED' ? 'Silt amount (relative index)' : 'Silt amount', `${Math.round(record.totalSiltVolumeM3).toLocaleString()} m³`, '#fbbf24')}
           {card('Silt score (0–1)', record.meanSiltScore.toFixed(2))}
           {card('Water area', `${record.waterAreaHa.toFixed(1)} ha`, '#38bdf8')}
         </div>

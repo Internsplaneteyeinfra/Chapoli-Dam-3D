@@ -86,6 +86,10 @@ export interface SiltLegendItem {
 
 export interface SiltSeriesPayload {
   source: string;
+  /** Service that produced the series (e.g. 'JalNetra'); absent for the original Chapoli exports */
+  provider?: string;
+  /** Provenance of the silt values; 'MODELLED' when volumes rest on an assumed layer thickness */
+  provenance?: 'OBSERVED' | 'MODELLED' | 'DERIVED';
   targetReservoir: string;
   year: number;
   bbox: SiltBBox;

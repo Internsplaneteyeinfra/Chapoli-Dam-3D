@@ -41,7 +41,7 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
     ? [
         { label: 'Minimum', level: drawdown, title: 'Minimum drawdown level: below it is dead storage' },
         {
-          label: 'Today', level: liveLevel,
+          label: liveTelemetry?.levelNote ? `WRD ${liveTelemetry.lastObservation.slice(0, 5)}` : 'Today', level: liveLevel,
           title: liveTelemetry?.levelNote
             ? `${liveTelemetry.source}, ${liveTelemetry.lastObservation}. ${liveTelemetry.levelNote}`
             : 'Current level from the gauge'

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { buildDepthRaster, GridSampler, makeGridSampler, paintDepthRaster } from '../../utils/depthClasses';
 import { ChapoliData, DtmSurfaceMode } from '../../types/reservoir';
+import { elevationToSceneY, verticalDatumOf } from '../../utils/coordinates';
 
 export interface TerrainMeshOptions {
   verticalExaggeration: number;
@@ -8,6 +10,17 @@ export interface TerrainMeshOptions {
   terrainVisible?: boolean;
   bedVisible?: boolean;
   dtmMode?: DtmSurfaceMode;
+  /** Visual-only underwater depth stretch (1 = actual). Applied to bed mesh vertices only. */
+  underwaterDepthScale?: number;
+  /** Water surface (m MSL) the visual stretch is measured down from */
+  underwaterRefLevel?: number;
+  /**
+   * Pimpalgaon excavated basin: underwater elevations use
+   * waterY + (elev - waterRef) * basinExaggeration; land stays on landscape scale.
+   */
+  waterRefLevel?: number | null;
+  /** Underwater-only vertical scale (e.g. 5). Land uses verticalExaggeration only. */
+  basinExaggeration?: number | null;
 }
 
 /**
@@ -47,11 +60,25 @@ export class TerrainMesh {
   private currentMode: DtmSurfaceMode;
   private bedCarve: ((x: number, z: number, baseElev: number) => number) | null = null;
   private bedWetness: ((x: number, z: number) => number) | null = null;
+  /**
+   * Visual-only underwater depth stretch (1 = actual). Scene bed vertices use
+   * `ref - scale * (ref - actualBed)` so the basin reads deeper without changing
+   * engineering MSL values returned by sampleSurfaceElevation / inspection.
+   */
+  private underwaterDepthScale = 1;
+  /** Water-surface reference (m MSL) the visual stretch is measured down from */
+  private underwaterRefLevel: number | null = null;
+  /** Water level (m MSL) the bed is coloured against in basin-depth view; null = normal colours */
+  private depthColorLevel: number | null = null;
+  private depthTexture: THREE.CanvasTexture | null = null;
+  private gridSampler: GridSampler | null = null;
 
   constructor(data: ChapoliData, options: TerrainMeshOptions) {
     this.data = data;
     this.options = options;
     this.currentMode = options.dtmMode || 'bathymetric';
+    this.underwaterDepthScale = Math.max(1, options.underwaterDepthScale ?? 1);
+    this.underwaterRefLevel = options.underwaterRefLevel ?? options.waterRefLevel ?? data.baseline_specs.frl_m;
     this.group = new THREE.Group();
     this.group.name = 'TerrainAndBasinGroup';
 
@@ -89,6 +116,36 @@ export class TerrainMesh {
       this.bathyBedColors[i * 3 + 2] = bColor[2];
     }
 
+    // Soften discrete landcover cell borders so hills do not read as a triangulation overlay
+    if (landcover) {
+      const w = this.data.dem.width;
+      const h = this.data.dem.height;
+      const smoothed = new Float32Array(this.bathyTerrainColors.length);
+      for (let r = 0; r < h; r++) {
+        for (let c = 0; c < w; c++) {
+          const i = r * w + c;
+          let rSum = 0, gSum = 0, bSum = 0, n = 0;
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              const rr = r + dr, cc = c + dc;
+              if (rr < 0 || cc < 0 || rr >= h || cc >= w) continue;
+              const j = (rr * w + cc) * 3;
+              rSum += this.bathyTerrainColors[j];
+              gSum += this.bathyTerrainColors[j + 1];
+              bSum += this.bathyTerrainColors[j + 2];
+              n++;
+            }
+          }
+          const o = i * 3;
+          // Keep most of the cell colour; blend neighbors enough to hide hard polygon edges
+          smoothed[o] = this.bathyTerrainColors[o] * 0.55 + (rSum / n) * 0.45;
+          smoothed[o + 1] = this.bathyTerrainColors[o + 1] * 0.55 + (gSum / n) * 0.45;
+          smoothed[o + 2] = this.bathyTerrainColors[o + 2] * 0.55 + (bSum / n) * 0.45;
+        }
+      }
+      this.bathyTerrainColors.set(smoothed);
+    }
+
     if (this.data.raw_mesh_data) {
       this.rawPositions = new Float32Array(this.data.raw_mesh_data.vertices);
       this.rawTerrainColors = new Float32Array(this.data.raw_mesh_data.colors);
@@ -107,15 +164,23 @@ export class TerrainMesh {
     }
     this.basePositions = activeBase;
 
-    // Apply initial vertical exaggeration to Y coordinates
+    // ONE elevation→sceneY transform for every vertex (water-ref 5× on Pimpalgaon).
+    // Land and bed share the same function so shoreline edges never spike apart.
     const scaledVertices = new Float32Array(activeBase.length);
     for (let i = 0; i < activeBase.length; i += 3) {
-      scaledVertices[i] = activeBase[i]; // X
-      scaledVertices[i + 1] = this.toSceneY(activeBase[i + 1]); // Y
-      scaledVertices[i + 2] = activeBase[i + 2]; // Z
+      scaledVertices[i] = activeBase[i];
+      scaledVertices[i + 1] = this.toSceneY(activeBase[i + 1]);
+      scaledVertices[i + 2] = activeBase[i + 2];
+    }
+    const scaledBedVertices = new Float32Array(activeBase.length);
+    for (let i = 0, vi = 0; i < activeBase.length; i += 3, vi++) {
+      scaledBedVertices[i] = activeBase[i];
+      scaledBedVertices[i + 1] = this.toSceneY(this.visualBedElevation(vi));
+      scaledBedVertices[i + 2] = activeBase[i + 2];
     }
 
-    // 2. Separate triangles into Natural Terrain (outside) and Reservoir Bed (inside)
+    // 2. Continuous grid: pure land → terrain mesh; any in-tank corner → bed mesh.
+    // Shared shoreline edge verts use the same toSceneY(elev) so meshes seal.
     const w = this.data.dem.width;
     const h = this.data.dem.height;
     const terrainIndices: number[] = [];
@@ -134,17 +199,14 @@ export class TerrainMesh {
         const c11 = this.data.cells[i11];
 
         if (c00 && c10 && c01 && c11 && c00.isValid && c10.isValid && c01.isValid && c11.isValid) {
-          // A quad is inside the reservoir bed if all 4 corners are inside the tank
-          const isBedQuad = c00.inTank && c10.inTank && c01.inTank && c11.inTank;
-
-          if (isBedQuad) {
-            // Belongs to the Reservoir Bed surface
-            bedIndices.push(i00, i01, i10);
-            bedIndices.push(i10, i01, i11);
-          } else {
-            // Belongs to the Natural Surrounding Terrain & hillsides
+          const tankCount =
+            (c00.inTank ? 1 : 0) + (c10.inTank ? 1 : 0) + (c01.inTank ? 1 : 0) + (c11.inTank ? 1 : 0);
+          if (tankCount === 0) {
             terrainIndices.push(i00, i01, i10);
             terrainIndices.push(i10, i01, i11);
+          } else {
+            bedIndices.push(i00, i01, i10);
+            bedIndices.push(i10, i01, i11);
           }
         }
       }
@@ -159,11 +221,15 @@ export class TerrainMesh {
 
     this.terrainMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: this.options.hillshade ? 0.74 : 0.95,
-      metalness: 0.06,
-      wireframe: this.options.wireframe,
+      roughness: this.options.hillshade ? 0.82 : 0.96,
+      metalness: 0.02,
+      wireframe: false,
       flatShading: false,
-      side: THREE.DoubleSide
+      side: THREE.FrontSide,
+      // Avoid black crack silhouettes from back-face seams at the shoreline
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1
     });
 
     this.terrainMesh = new THREE.Mesh(this.terrainGeometry, this.terrainMaterial);
@@ -174,20 +240,37 @@ export class TerrainMesh {
     this.terrainMesh.visible = this.options.terrainVisible !== false;
     this.group.add(this.terrainMesh);
 
-    // 4. Build Reservoir Bed Geometry & Mesh
+    // 4. Build Reservoir Bed Geometry & Mesh (visually stretched underwater DTM)
     this.bedGeometry = new THREE.BufferGeometry();
-    this.bedGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(scaledVertices), 3));
+    this.bedGeometry.setAttribute('position', new THREE.BufferAttribute(scaledBedVertices, 3));
     this.bedGeometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.bathyBedColors), 3));
     this.bedGeometry.setIndex(bedIndices);
     this.bedGeometry.computeVertexNormals();
+    // UVs over the grid extent (north at v = 1) for the depth-chart texture
+    {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < activeBase.length; i += 3) {
+        minX = Math.min(minX, activeBase[i]); maxX = Math.max(maxX, activeBase[i]);
+        minZ = Math.min(minZ, activeBase[i + 2]); maxZ = Math.max(maxZ, activeBase[i + 2]);
+      }
+      const uv = new Float32Array((activeBase.length / 3) * 2);
+      for (let i = 0, k = 0; i < activeBase.length; i += 3, k += 2) {
+        uv[k] = (activeBase[i] - minX) / (maxX - minX || 1);
+        uv[k + 1] = 1 - (activeBase[i + 2] - minZ) / (maxZ - minZ || 1);
+      }
+      this.bedGeometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
 
     this.bedMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.10,
-      wireframe: this.options.wireframe,
+      roughness: 0.9,
+      metalness: 0.04,
+      wireframe: false,
       flatShading: false,
-      side: THREE.DoubleSide
+      side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
     });
 
     this.bedMesh = new THREE.Mesh(this.bedGeometry, this.bedMaterial);
@@ -198,17 +281,37 @@ export class TerrainMesh {
     this.bedMesh.visible = this.options.bedVisible !== false;
     this.group.add(this.bedMesh);
 
-    // 5. Authoritative Reservoir Shoreline (853 vertices from Chapoli M.I. Tank .kml)
-    this.addBoundaryOutline();
+    // No decorative shoreline LineLoop — keep tank boundary in GIS data only.
+    // (Chapoli historically drew AuthoritativeShoreline; that stroke reads as an artificial outline.)
   }
 
-  /** Elevation in metres MSL to a scene height. Datum 0 keeps Chapoli identical. */
+  /** Hills + bed share one transform (landscape above water, basin stretch below). */
   private toSceneY(elevation: number, exaggeration = this.options.verticalExaggeration): number {
-    return (elevation - (this.data.dem.verticalDatum_m ?? 0)) * exaggeration;
+    return elevationToSceneY(
+      elevation,
+      exaggeration,
+      verticalDatumOf(this.data.dem),
+      this.options.waterRefLevel ?? null,
+      this.options.basinExaggeration ?? null
+    );
   }
 
   private shoreHeight(exaggeration = this.options.verticalExaggeration): number {
     return this.toSceneY(this.data.baseline_specs.frl_m, exaggeration) + 0.15;
+  }
+
+  public setWaterRefLevel(waterRef: number | null) {
+    if (this.options.waterRefLevel === waterRef) return;
+    this.options.waterRefLevel = waterRef;
+    this.underwaterRefLevel = waterRef ?? this.underwaterRefLevel;
+    this.updateExaggeration(this.options.verticalExaggeration);
+  }
+
+  public setBasinExaggeration(scale: number | null) {
+    const next = scale != null && scale > 1 ? scale : null;
+    if (this.options.basinExaggeration === next) return;
+    this.options.basinExaggeration = next;
+    this.updateExaggeration(this.options.verticalExaggeration);
   }
 
   private getVegetationColor(val: number): [number, number, number] {
@@ -281,41 +384,24 @@ export class TerrainMesh {
     }
   }
 
+  /** Intentionally unused: tank.coords_local stays in data; never draw a decorative shoreline stroke. */
   private addBoundaryOutline() {
-    const coords = this.data.tank.coords_local;
-    const pts: THREE.Vector3[] = [];
-    for (const [x, z] of coords) {
-      pts.push(new THREE.Vector3(x, this.shoreHeight(), z));
-    }
-    const boundaryGeo = new THREE.BufferGeometry().setFromPoints(pts);
-    const boundaryMat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8, // Cyan shoreline glow
-      linewidth: 2,
-      transparent: true,
-      opacity: 0.9
-    });
-    const line = new THREE.LineLoop(boundaryGeo, boundaryMat);
-    line.name = 'AuthoritativeShoreline';
-    this.group.add(line);
+    return;
   }
 
   public updateExaggeration(exaggeration: number) {
     this.options.verticalExaggeration = exaggeration;
 
-    // Update Natural Terrain vertex positions
     const posAttrTerrain = this.terrainGeometry.attributes.position;
     const count = posAttrTerrain.count;
     for (let i = 0; i < count; i++) {
-      const baseY = this.basePositions[i * 3 + 1];
-      posAttrTerrain.setY(i, this.toSceneY(baseY, exaggeration));
+      posAttrTerrain.setY(i, this.toSceneY(this.basePositions[i * 3 + 1], exaggeration));
     }
     posAttrTerrain.needsUpdate = true;
     this.terrainGeometry.computeVertexNormals();
 
-    // Update Reservoir Bed vertex positions (including any basin carve)
     this.applyBedHeights();
 
-    // Update shoreline line height
     const shoreline = this.group.getObjectByName('AuthoritativeShoreline') as THREE.LineLoop;
     if (shoreline) {
       const shorelinePositions = shoreline.geometry.attributes.position;
@@ -325,6 +411,15 @@ export class TerrainMesh {
       }
       shorelinePositions.needsUpdate = true;
     }
+  }
+
+  /** Cutaway: fade surrounding land without revealing triangle-edge artefacts. */
+  public setTerrainSeeThrough(on: boolean) {
+    this.terrainMaterial.transparent = on;
+    this.terrainMaterial.opacity = on ? 0.22 : 1;
+    this.terrainMaterial.depthWrite = !on;
+    this.terrainMaterial.wireframe = false;
+    this.terrainMaterial.needsUpdate = true;
   }
 
   public setTerrainVisible(visible: boolean) {
@@ -362,10 +457,24 @@ export class TerrainMesh {
   }
 
   /**
-   * Rendered surface elevation (m MSL) at a local point: bilinear over the DTM grid,
-   * using the carved bed inside the reservoir. Null outside the grid.
+   * Actual surface elevation (m MSL) at a local point: bilinear over the DTM grid,
+   * using the carved bed inside the reservoir. Unaffected by underwater visual depth scale.
+   * Null outside the grid.
    */
   public sampleSurfaceElevation(x: number, z: number): number | null {
+    return this.sampleElevation(x, z, false);
+  }
+
+  /**
+   * Scene-display elevation (m MSL equivalent before global vertical exaggeration): actual bed
+   * with underwater visual depth stretch applied inside the reservoir. Used to connect the dam
+   * and drape layers to the stretched mesh without changing engineering readouts.
+   */
+  public sampleVisualSurfaceElevation(x: number, z: number): number | null {
+    return this.sampleElevation(x, z, true);
+  }
+
+  private sampleElevation(x: number, z: number, visual: boolean): number | null {
     const w = this.data.dem.width;
     const h = this.data.dem.height;
     const x0 = this.basePositions[0];
@@ -379,7 +488,8 @@ export class TerrainMesh {
     if (c0 < 0 || r0 < 0 || c0 >= w - 1 || r0 >= h - 1) return null;
     const elev = (r: number, c: number) => {
       const i = r * w + c;
-      return this.data.cells[i]?.inTank ? this.bedElevation(i) : this.basePositions[i * 3 + 1];
+      if (!this.data.cells[i]?.inTank) return this.basePositions[i * 3 + 1];
+      return visual ? this.visualBedElevation(i) : this.bedElevation(i);
     };
     const fx = cf - c0;
     const fz = rf - r0;
@@ -388,11 +498,44 @@ export class TerrainMesh {
     return top * (1 - fz) + bottom * fz;
   }
 
+  /** Actual bed elevation (m MSL), including any satellite carve — never visual stretch. */
   private bedElevation(i: number): number {
     const baseY = this.basePositions[i * 3 + 1];
     return this.bedCarve
       ? this.bedCarve(this.basePositions[i * 3], this.basePositions[i * 3 + 2], baseY)
       : baseY;
+  }
+
+  /**
+   * Visual bed elevation for Three.js vertices only. Surrounding (non-tank) terrain is untouched;
+   * in-tank cells below the water reference are stretched downward by underwaterDepthScale.
+   */
+  private visualBedElevation(i: number): number {
+    const actual = this.bedElevation(i);
+    const scale = this.underwaterDepthScale;
+    if (scale === 1 || !this.data.cells[i]?.inTank) return actual;
+    const ref = this.underwaterRefLevel ?? this.data.baseline_specs.frl_m;
+    if (actual >= ref) return actual;
+    return ref - scale * (ref - actual);
+  }
+
+  /**
+   * Visual-only underwater DTM stretch. Does not mutate JSON/engineering elevations.
+   * @param scale 1 = actual, 2/3 = enhanced depth view
+   * @param refLevel water surface (m MSL) the stretch is measured from
+   */
+  public setUnderwaterDepthScale(scale: number, refLevel?: number) {
+    const next = Math.max(1, scale);
+    const ref = refLevel ?? this.underwaterRefLevel ?? this.data.baseline_specs.frl_m;
+    if (this.underwaterDepthScale === next && this.underwaterRefLevel === ref) return;
+    this.underwaterDepthScale = next;
+    this.underwaterRefLevel = ref;
+    this.applyBedHeights();
+  }
+
+  /** Three.js bed-mesh Y (scene units) at vertex index — for validating visual stretch. */
+  public getBedSceneY(vertexIndex: number): number {
+    return this.bedGeometry.attributes.position.getY(vertexIndex);
   }
 
   private applyBedHeights() {
@@ -401,7 +544,7 @@ export class TerrainMesh {
       posAttrBed.setXYZ(
         i,
         this.basePositions[i * 3],
-        this.toSceneY(this.bedElevation(i)),
+        this.toSceneY(this.visualBedElevation(i)),
         this.basePositions[i * 3 + 2]
       );
     }
@@ -410,8 +553,55 @@ export class TerrainMesh {
     this.bedGeometry.computeBoundingSphere();
   }
 
+  /**
+   * Basin-depth view: drape the bed with a depth chart (stepped depth classes with band edges),
+   * computed per pixel from the bed grid against `waterLevel`. Pass null to restore the bed colours.
+   */
+  public setDepthColoring(waterLevel: number | null) {
+    this.depthColorLevel = waterLevel;
+    this.depthTexture?.dispose();
+    this.depthTexture = null;
+    if (waterLevel === null) {
+      this.bedMaterial.map = null;
+      this.bedMaterial.vertexColors = true;
+      this.bedMaterial.needsUpdate = true;
+      this.applyBedColors();
+      return;
+    }
+    this.gridSampler ??= makeGridSampler(this.data);
+    const g = this.gridSampler;
+    const scale = 4; // ~7.5 m texels on a 30 m grid
+    const raster = buildDepthRaster(
+      g, waterLevel, { minX: g.minX, maxX: g.maxX, minZ: g.minZ, maxZ: g.maxZ },
+      (this.data.dem.width - 1) * scale, (this.data.dem.height - 1) * scale
+    );
+    // Soft-blended classes, no inked band edges — avoids white shoreline strokes and polygon borders
+    const tex = new THREE.CanvasTexture(paintDepthRaster(raster, { edges: false, softBlend: true }));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    this.depthTexture = tex;
+    this.bedMaterial.map = tex;
+    this.bedMaterial.vertexColors = false;
+    this.bedMaterial.color.set(0xffffff);
+    this.bedMaterial.needsUpdate = true;
+  }
+
+  /** Deepest depth the colour ramp spans at the current depth-colouring level. */
+  public depthColorRangeM(): number {
+    if (this.depthColorLevel === null) return 0;
+    let minBed = Infinity;
+    for (let i = 0; i < this.data.cells.length; i++) {
+      if (this.data.cells[i]?.inTank) minBed = Math.min(minBed, this.bedElevation(i));
+    }
+    return Math.max(1, this.depthColorLevel - minBed);
+  }
+
   private applyBedColors() {
     const colorAttr = this.bedGeometry.attributes.color as THREE.BufferAttribute;
+    if (this.depthColorLevel !== null) return; // the depth-chart texture is shown instead
     const shallow = [0.22, 0.74, 0.97]; // #38bdf8 shallow water blue
     const deep = [0.05, 0.29, 0.43];    // #0c4a6e submerged basin blue
     for (let i = 0; i < colorAttr.count; i++) {
@@ -436,14 +626,19 @@ export class TerrainMesh {
   }
 
   public setWireframe(enabled: boolean) {
+    // Wireframe is a debug overlay — keep materials solid for production views.
     this.options.wireframe = enabled;
-    this.terrainMaterial.wireframe = enabled;
-    this.bedMaterial.wireframe = enabled;
+    this.terrainMaterial.wireframe = false;
+    this.bedMaterial.wireframe = false;
+    this.terrainMaterial.needsUpdate = true;
+    this.bedMaterial.needsUpdate = true;
   }
 
   public setHillshade(enabled: boolean) {
     this.options.hillshade = enabled;
-    this.terrainMaterial.roughness = enabled ? 0.74 : 0.95;
+    this.terrainMaterial.roughness = enabled ? 0.82 : 0.96;
+    this.terrainMaterial.metalness = 0.02;
+    this.terrainMaterial.wireframe = false;
     this.terrainMaterial.needsUpdate = true;
   }
 
@@ -483,5 +678,6 @@ export class TerrainMesh {
     this.terrainMaterial.dispose();
     this.bedGeometry.dispose();
     this.bedMaterial.dispose();
+    this.depthTexture?.dispose();
   }
 }

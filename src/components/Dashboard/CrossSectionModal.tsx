@@ -12,6 +12,8 @@ interface CrossSectionModalProps {
   transectPoints: { start: [number, number]; end: [number, number] };
   onSelectPreset: (start: [number, number], end: [number, number], name: string) => void;
   activePresetName: string;
+  /** Scene vertical exaggeration for visual-only depth labels */
+  verticalExaggeration?: number;
 }
 
 export const CrossSectionModal: React.FC<CrossSectionModalProps> = ({
@@ -22,7 +24,8 @@ export const CrossSectionModal: React.FC<CrossSectionModalProps> = ({
   sampleMode,
   transectPoints,
   onSelectPreset,
-  activePresetName
+  activePresetName,
+  verticalExaggeration = 1
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [points, setPoints] = useState<CrossSectionPoint[]>([]);
@@ -258,6 +261,10 @@ export const CrossSectionModal: React.FC<CrossSectionModalProps> = ({
   const validThicknesses = points.map(p => p.sedimentThickness).filter((t): t is number => t !== null && t > 0);
   const maxThickness = validThicknesses.length > 0 ? Math.max(...validThicknesses) : 0;
   const avgThickness = validThicknesses.length > 0 ? validThicknesses.reduce((a, b) => a + b, 0) / validThicknesses.length : 0;
+  const bedElevs = points.map(p => p.presentBed).filter((e): e is number => e !== null && e <= waterLevel);
+  const deepestOnCut = bedElevs.length > 0 ? Math.min(...bedElevs) : null;
+  const maxDepthActual = deepestOnCut !== null ? Math.max(0, waterLevel - deepestOnCut) : 0;
+  const ve = verticalExaggeration;
 
   return (
     <div
@@ -359,7 +366,7 @@ export const CrossSectionModal: React.FC<CrossSectionModalProps> = ({
         </div>
 
         {/* Transect Statistics Footer */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, background: 'rgba(15, 23, 42, 0.6)', padding: 12, borderRadius: 8, fontSize: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: ve > 1.001 ? 'repeat(5, 1fr)' : 'repeat(4, 1fr)', gap: 12, background: 'rgba(15, 23, 42, 0.6)', padding: 12, borderRadius: 8, fontSize: 12 }}>
           <div>
             <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Transect Total Length</div>
             <strong style={{ fontFamily: 'var(--font-mono)', color: '#ffffff' }}>
@@ -367,11 +374,19 @@ export const CrossSectionModal: React.FC<CrossSectionModalProps> = ({
             </strong>
           </div>
           <div>
-            <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Sample Points</div>
-            <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
-              {points.length} nodes
+            <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Max Water Depth (Actual)</div>
+            <strong style={{ fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>
+              {maxDepthActual.toFixed(2)} m
             </strong>
           </div>
+          {ve > 1.001 && (
+            <div>
+              <div style={{ fontSize: 10, color: '#fde68a' }}>Max Depth (Visual, {ve.toFixed(0)}×)</div>
+              <strong style={{ fontFamily: 'var(--font-mono)', color: '#fbbf24' }}>
+                {(maxDepthActual * ve).toFixed(2)} m visual
+              </strong>
+            </div>
+          )}
           <div>
             <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Max Sediment Depth along Cut</div>
             <strong style={{ fontFamily: 'var(--font-mono)', color: sampleMode ? '#f59e0b' : 'var(--text-muted)' }}>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Eye, EyeOff, Layers, Scissors, Maximize2, Palette, Calendar } from 'lucide-react';
+import { HydroControls } from './OutletDischargeControl';
 import { DtmSurfaceMode } from '../../types/reservoir';
 import { SiltVisualMode, SiltTimelineItem } from '../../types/silt';
 
@@ -26,6 +27,11 @@ interface LayerControlsProps {
   setHillshade: (v: boolean) => void;
   verticalExaggeration: number;
   setVerticalExaggeration: (v: number) => void;
+  /** @deprecated Prefer basinExaggeration controls for Pimpalgaon underwater stretch */
+  lockVerticalExaggeration?: boolean;
+  /** Pimpalgaon underwater DTM stretch (unlocked). Surrounding land stays on height scale. */
+  basinExaggeration?: number | null;
+  setBasinExaggeration?: (v: number) => void;
   sectionCutX: number | null;
   setSectionCutX: (v: number | null) => void;
   sampleMode: boolean;
@@ -47,6 +53,7 @@ interface LayerControlsProps {
   osmVisible?: boolean;
   setOsmVisible?: (v: boolean) => void;
   showF30?: boolean;
+  hydroControls?: HydroControls;
 }
 
 export const LayerControls: React.FC<LayerControlsProps> = ({
@@ -72,6 +79,9 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
   setHillshade,
   verticalExaggeration,
   setVerticalExaggeration,
+  lockVerticalExaggeration = false,
+  basinExaggeration = null,
+  setBasinExaggeration,
   sectionCutX,
   setSectionCutX,
   sampleMode,
@@ -92,7 +102,8 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
   setTreesVisible,
   osmVisible = true,
   setOsmVisible,
-  showF30 = true
+  showF30 = true,
+  hydroControls
 }) => {
   return (
     <div className="glass-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -286,6 +297,21 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
           </div>
         )}
 
+        {/* Layers: DEM-derived tributaries and the dam's release outlets */}
+        {hydroControls && ([
+          ['Tributaries (MERIT Hydro)', hydroControls.tributariesVisible, hydroControls.setTributariesVisible,
+            hydroControls.drainageSource ?? 'DEM-derived drainage network'],
+          ['Outlets & release channels', hydroControls.outletsVisible, hydroControls.setOutletsVisible,
+            'River outlet and canal head located from OpenStreetMap, with their downstream channels']
+        ] as [string, boolean, (v: boolean) => void, string][]).map(([label, on, set, title]) => (
+          <div key={label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
+            <span style={{ color: 'var(--text-secondary)' }} title={title}>{label}</span>
+            <button className={`btn-icon ${on ? 'active' : ''}`} onClick={() => set(!on)} style={{ width: 28, height: 28 }} title={title}>
+              {on ? <Eye size={14} /> : <EyeOff size={14} />}
+            </button>
+          </div>
+        ))}
+
         {/* Layer E: Sentinel-2 Silt Monitoring & Classification */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 0', borderTop: '1px solid var(--border-dim)', paddingTop: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -455,10 +481,10 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
         )}
       </div>
 
-      {/* Vertical Exaggeration Slider */}
+      {/* Hills height scale — unlocked */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
-          <span style={{ color: 'var(--text-secondary)' }}>Height scale</span>
+          <span style={{ color: 'var(--text-secondary)' }}>Hills height scale</span>
           <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)' }}>
             {verticalExaggeration.toFixed(1)}x
           </strong>
@@ -466,12 +492,39 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
         <input
           type="range"
           min={1.0}
-          max={4.0}
+          max={5.0}
           step={0.1}
           value={verticalExaggeration}
           onChange={(e) => setVerticalExaggeration(parseFloat(e.target.value))}
         />
+        <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>
+          Scales surrounding land only. Engineering MSL unchanged.
+        </span>
       </div>
+
+      {/* Underwater bed stretch — unlocked */}
+      {setBasinExaggeration && basinExaggeration != null && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Underwater bed stretch</span>
+            <strong style={{ fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>
+              {basinExaggeration.toFixed(0)}x ↓
+            </strong>
+          </div>
+          <input
+            type="range"
+            min={1}
+            max={80}
+            step={1}
+            value={basinExaggeration}
+            onChange={(e) => setBasinExaggeration(parseFloat(e.target.value))}
+            style={{ accentColor: '#38bdf8' }}
+          />
+          <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>
+            1× = real bathymetry. Drag right to excavate the bowl visually (up to 80×). Change anytime.
+          </span>
+        </div>
+      )}
 
       {/* Section Cut Tool */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
