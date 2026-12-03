@@ -263,11 +263,13 @@ export class OsmFeaturesLayer {
     if (this.options.waterwaysVisible) {
       for (const w of payload.waterways) rivers.addLine(w.points, w.width * ws, WATERWAY_COLOR, 0.6);
     }
+    // Secondary OSM weirs only — primary Pimpalgaon dam is DamEmbankment on way 1302226048
     const dams = new RibbonBuilder();
     for (const d of payload.dams) {
-      dams.addLine(d.points.map(([x, z, e]) => [x, z, e, true] as OsmLinePoint), (d.kind === 'dam' ? 16 : 8) * ws, DAM_COLOR, 3.0);
+      if (d.kind === 'dam') continue; // never draw a second dam wall / ribbon
+      dams.addLine(d.points.map(([x, z, e]) => [x, z, e, true] as OsmLinePoint), 8 * ws, DAM_COLOR, 3.0);
       const mid = d.points[Math.floor(d.points.length / 2)];
-      if (d.kind === 'dam') this.addLabel(d.name, mid[0], mid[1], mid[2], 'feature');
+      this.addLabel(d.name, mid[0], mid[1], mid[2], 'feature');
     }
     const ribbonLayers: [RibbonBuilder, string, number, number, number][] = [
       [roads, 'OsmRoads', -4, 1, 0.92],

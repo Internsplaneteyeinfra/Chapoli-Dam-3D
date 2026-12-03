@@ -88,7 +88,8 @@ export class PermanentWaterLayer {
   private bodyMaterial: THREE.MeshStandardMaterial;
   private texture: THREE.Texture | null = null;
   private rippleMap: THREE.DataTexture;
-  private bodyVisible = true;
+  /** Off by default — extruded shoreline walls look like a dam ring around the lake. */
+  private bodyVisible = false;
 
   constructor(wd: WaterDepthPayload, options: PermanentWaterLayerOptions) {
     this.wd = wd;

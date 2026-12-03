@@ -121,11 +121,11 @@ export const App: React.FC = () => {
   const [permanentWaterVisible, setPermanentWaterVisible] = useState<boolean>(true);
   // Satellite water body / basin depth exaggeration (x5 so the 6.5-20 m column reads in 3D)
   const [permanentWaterDepthScale, setPermanentWaterDepthScale] = useState<number>(5);
-  // Pimpalgaon: unlocked dual scales (user defaults)
+  // Pimpalgaon: mild dual scales so hills stay natural (Google Earth–like), basin still readable
   // 83% full ≈ 195.3 MCM on the storage curve → ~685.25 m MSL (Sentinel depth max 24.07 m)
   const PIMPALGAON_OPERATING_LEVEL_M = 685.25;
-  const PIMPALGAON_HILLS_EXAGGERATION = 2.2;
-  const PIMPALGAON_BASIN_EXAGGERATION_DEFAULT = 38;
+  const PIMPALGAON_HILLS_EXAGGERATION = 1.45;
+  const PIMPALGAON_BASIN_EXAGGERATION_DEFAULT = 6;
   const [pimpalgaonBasinExaggeration, setPimpalgaonBasinExaggeration] = useState<number>(
     PIMPALGAON_BASIN_EXAGGERATION_DEFAULT
   );
@@ -438,8 +438,8 @@ export const App: React.FC = () => {
               siteId === 'pimpalgaon'
                 ? () => {
                     setOutletsVisible(true);
-                    // Demo release so Dam mode shows water leaving the structure (SIMULATED)
-                    setOutletDischarge({ river_outlet: 28, canal_head: 7 });
+                    // SIMULATED release so Dam mode shows Pushpavati + canal flowing from their GIS outlets
+                    setOutletDischarge({ river_outlet: 32, canal_head: 8 });
                   }
                 : undefined
             }

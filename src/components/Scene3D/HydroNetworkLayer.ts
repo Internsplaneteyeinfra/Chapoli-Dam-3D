@@ -114,15 +114,21 @@ export class HydroNetworkLayer {
   private buildOutlets(outlets: ReleaseOutlet[]) {
     const ws = this.options.lineWidthScale;
     const channelRibbon = new RibbonBuilder();
+    const bankRibbon = new RibbonBuilder();
     const structPos: number[] = [];
     const structGround: number[] = [];
     const structLift: number[] = [];
     const structIdx: number[] = [];
+    const BANK_COLOR = new THREE.Color('#5a4a38');
 
     for (const o of outlets) {
       if (o.channel.length < 2) continue;
-      const widthM = o.kind === 'river_outlet' ? 12 : 6;
-      channelRibbon.addLine(o.channel.map(([x, z, e]) => [x, z, e, true] as OsmLinePoint), widthM * ws, CHANNEL_COLOR, 1.2);
+      // River wider than canal; bank ribbons blend into terrain (ASSUMED widths from GIS)
+      const widthM = o.kind === 'river_outlet' ? 18 : 7;
+      const bankW = o.kind === 'river_outlet' ? 26 : 11;
+      const pts = o.channel.map(([x, z, e]) => [x, z, e, true] as OsmLinePoint);
+      bankRibbon.addLine(pts, bankW * ws, BANK_COLOR, 0.35);
+      channelRibbon.addLine(pts, widthM * ws, CHANNEL_COLOR, 0.85);
 
       // Concrete headworks block at the release point (canal head / river outlet)
       const [x0, z0, g0] = o.channel[0];
@@ -184,7 +190,7 @@ export class HydroNetworkLayer {
       }
       this.addLabel(o.name, x0, z0, g0, this.outletGroup, true);
 
-      // Continuous channel water ribbon + soft foam particles (not solid cubes)
+      // Continuous DEM-draped water surface (always on) + soft foam when discharging
       const cum = new Float32Array(o.channel.length);
       for (let i = 1; i < o.channel.length; i++) {
         cum[i] = cum[i - 1] + Math.hypot(o.channel[i][0] - o.channel[i - 1][0], o.channel[i][1] - o.channel[i - 1][1]);
@@ -209,8 +215,9 @@ export class HydroNetworkLayer {
           const tl = Math.hypot(tx, tz) || 1;
           const nx = -tz / tl;
           const nz = tx / tl;
-          wV.push(x + nx * halfW * 0.85, e + 0.35, z + nz * halfW * 0.85);
-          wV.push(x - nx * halfW * 0.85, e + 0.35, z - nz * halfW * 0.85);
+          // Placeholder Y — applyHeights / placeParticles overwrite with sceneY(elev)
+          wV.push(x + nx * halfW * 0.92, e, z + nz * halfW * 0.92);
+          wV.push(x - nx * halfW * 0.92, e, z - nz * halfW * 0.92);
           if (i > 0) {
             const a = (i - 1) * 2;
             const b = i * 2;
@@ -222,17 +229,21 @@ export class HydroNetworkLayer {
         wGeo.setIndex(wI);
         wGeo.computeVertexNormals();
         const wMat = new THREE.MeshPhysicalMaterial({
-          color: isRiver ? 0x2b7bb5 : 0x3a9fd4,
-          roughness: 0.12,
-          metalness: 0.04,
+          color: isRiver ? 0x2474ad : 0x3a9fd4,
+          roughness: 0.18,
+          metalness: 0.03,
           transparent: true,
-          opacity: 0.78,
+          opacity: isRiver ? 0.82 : 0.72,
           side: THREE.DoubleSide,
-          depthWrite: false
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
         });
         waterMesh = new THREE.Mesh(wGeo, wMat);
         waterMesh.name = `ReleaseWater:${o.id}`;
-        waterMesh.visible = false;
+        // Always visible: continuous Pushpavati / canal water on GIS alignment
+        waterMesh.visible = true;
         waterMesh.renderOrder = 4;
         this.outletGroup.add(waterMesh);
       }
@@ -259,7 +270,8 @@ export class HydroNetworkLayer {
       });
     }
 
-    this.addRibbonMesh(channelRibbon, 'ReleaseChannels', this.outletGroup, 0.92, -6);
+    this.addRibbonMesh(bankRibbon, 'ReleaseBanks', this.outletGroup, 0.95, -4);
+    this.addRibbonMesh(channelRibbon, 'ReleaseChannels', this.outletGroup, 0.88, -6);
     if (structIdx.length) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(structPos), 3));
@@ -321,16 +333,17 @@ export class HydroNetworkLayer {
     for (const ch of this.channels) this.placeParticles(ch);
   }
 
-  /** Discharge (m³/s) for one outlet; 0 stops its release animation. */
+  /** Discharge (m³/s) for one outlet; 0 keeps base channel water, stops foam particles. */
   public setDischarge(outletId: string, discharge: number) {
     const ch = this.channels.find((c) => c.outlet.id === outletId);
     if (!ch) return;
     ch.discharge = Math.max(0, discharge);
     const share = Math.min(1, ch.discharge / FULL_FLOW_Q[ch.outlet.kind]);
     if (ch.waterMesh) {
-      ch.waterMesh.visible = ch.discharge > 0;
+      ch.waterMesh.visible = true;
       const wm = ch.waterMesh.material as THREE.MeshPhysicalMaterial;
-      wm.opacity = 0.55 + 0.3 * share;
+      const base = ch.outlet.kind === 'river_outlet' ? 0.78 : 0.68;
+      wm.opacity = base + 0.14 * share;
     }
     // Soft foam flecks only — continuous ribbon carries the main water look
     const count = ch.discharge > 0 ? Math.max(24, Math.round(120 * Math.sqrt(share))) : 0;
@@ -369,15 +382,17 @@ export class HydroNetworkLayer {
     }
     pos.needsUpdate = true;
 
-    // Keep continuous water ribbon draped on channel elevations
+    // Keep continuous water ribbon draped tightly on DEM channel elevations
     if (ch.waterMesh) {
       const wp = ch.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pts.length; i++) {
         const e = pts[i][2];
-        wp.setY(i * 2, this.sceneY(e) + 0.55);
-        wp.setY(i * 2 + 1, this.sceneY(e) + 0.55);
+        const y = this.sceneY(e) + 0.45;
+        wp.setY(i * 2, y);
+        wp.setY(i * 2 + 1, y);
       }
       wp.needsUpdate = true;
+      ch.waterMesh.geometry.computeVertexNormals();
       ch.waterMesh.geometry.computeBoundingSphere();
     }
   }

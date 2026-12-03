@@ -428,6 +428,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         waterRefLevel,
         basinExaggeration: basinEx
       });
+      permanentWater.setBodyVisible(false);
       scene.add(permanentWater.group);
       permanentWaterRef.current = permanentWater;
     }
@@ -751,10 +752,11 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     if (useSatelliteCarve) siltRef.current?.setBedElevationFn(carve);
   }, [waterDepthData, data, permanentWaterDepthScale, permanentWaterLevel, basinExaggeration]);
 
-  // Water side walls clutter the solid silt deposit; show them only while silt is off
+  // Never extrude shoreline “walls” — those read as a dam around the whole reservoir.
+  // Dam structure lives only in DamEmbankment on the OSM dam axis.
   useEffect(() => {
-    permanentWaterRef.current?.setBodyVisible(!siltVisible);
-  }, [siltVisible]);
+    permanentWaterRef.current?.setBodyVisible(false);
+  }, [siltVisible, waterDepthData, permanentWaterVisible]);
 
   useEffect(() => {
     waterRef.current?.setVisible(waterVisible);
@@ -1249,22 +1251,26 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     const f = damFrame();
     if (!f) return;
     const { mx, mz, len, ax, az, ux, uz, dx, dz, crestY, fy, baseHalf } = f;
-    // Simple Dam view: stand downstream of the dam (outlet side) and look at the face
-    const dist = Math.max(900, len * 0.55, baseHalf * 12);
+    // Elevated three-quarter aerial: broad spillway + reservoir + Pushpavati + canal head
+    const dist = Math.max(1200, len * 0.65, baseHalf * 12);
     let cam: THREE.Vector3;
-    const tgt = new THREE.Vector3(mx, fy + (crestY - fy) * 0.2, mz);
+    const tgt = new THREE.Vector3(
+      mx + dx * baseHalf * 0.55 + ux * 30,
+      fy + (crestY - fy) * 0.15,
+      mz + dz * baseHalf * 0.55 + uz * 30
+    );
     switch (mode) {
       case 'front':
-        cam = new THREE.Vector3(mx + dx * dist * 0.95, fy + dist * 0.25, mz + dz * dist * 0.95);
+        cam = new THREE.Vector3(mx + dx * dist * 0.95, fy + dist * 0.32, mz + dz * dist * 0.95);
         break;
       case 'upstream':
-        cam = new THREE.Vector3(mx + ux * dist * 0.9, fy + dist * 0.25, mz + uz * dist * 0.9);
+        cam = new THREE.Vector3(mx + ux * dist * 0.9, fy + dist * 0.3, mz + uz * dist * 0.9);
         break;
       case 'downstream':
         cam = new THREE.Vector3(
-          mx + dx * dist * 0.88 + ax * dist * 0.25,
-          fy + dist * 0.38,
-          mz + dz * dist * 0.88 + az * dist * 0.25
+          mx + dx * dist * 0.78 + ax * dist * 0.32,
+          fy + dist * 0.46,
+          mz + dz * dist * 0.78 + az * dist * 0.32
         );
         break;
       case 'side': // profile showing crest width and both slopes
@@ -1303,7 +1309,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     }
   }, [damFrame, smoothTransitionTo, stopOrbit]);
 
-  /** Default Dam view: concrete face + crest gates + live outlet release. */
+  /** Default Dam view: broad earthfill+riprap face, localized gates, reservoir + outlets. */
   const setDamView = useCallback(() => {
     onDamFocus?.();
     setDamInspectionView('downstream');
@@ -1740,7 +1746,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
           { id: 'depth' as const, label: 'Basin Depth', action: setLowObliqueView, title: 'Low Oblique View (Inspecting Basin Depth)' },
           { id: 'side' as const, label: 'Side Profile', action: setSideView, title: 'Side Profile View (Dam Embankment)' },
           ...(data.dam_geometry
-            ? [{ id: 'dam' as const, label: 'Dam', action: setDamView, title: 'Inspect the concrete spillway face, crest gates and stilling basin' }]
+            ? [{ id: 'dam' as const, label: 'Dam', action: setDamView, title: 'Inspect earthfill embankment, riprap face and localized spillway' }]
             : [])
         ].map((preset) => {
           const isActive = activePreset === preset.id;
