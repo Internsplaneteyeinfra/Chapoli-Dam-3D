@@ -16,7 +16,11 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true,
-    "incremental": true
+    "incremental": true,
+    "baseUrl": ".",
+    "paths": {
+      "@dam-config": ["config/dam.json"]
+    }
   },
-  "include": ["src", "src/assets.d.ts"]
+  "include": ["src", "src/assets.d.ts", "config/dam.json"]
 }

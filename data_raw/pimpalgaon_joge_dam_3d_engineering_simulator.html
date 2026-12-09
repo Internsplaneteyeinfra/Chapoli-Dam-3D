@@ -1,0 +1,1665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pimpalgaon Joge Dam — 3D GIS Twin & Spillway Simulator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0b111a;
+            font-family: 'Inter', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .glass-panel {
+            background: rgba(13, 21, 33, 0.88);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(56, 189, 248, 0.22);
+            box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.72);
+        }
+        /* Custom Range Slider */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 6px;
+            background: rgba(30, 41, 59, 0.95);
+            border-radius: 999px;
+            outline: none;
+            border: 1px solid rgba(71, 85, 105, 0.5);
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #f8fafc;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+            transition: transform 0.12s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+        input[type="range"]::-moz-range-thumb {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #f8fafc;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+        }
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.4);
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(56, 189, 248, 0.35);
+            border-radius: 999px;
+        }
+    </style>
+</head>
+<body class="text-slate-100">
+    <!-- 3D WebGL Viewport -->
+    <div id="canvas-container"></div>
+
+    <!-- Mobile Controls Toggle Button -->
+    <button id="togglePanelBtn" class="sm:hidden fixed top-3 left-3 z-20 glass-panel px-3 py-2 rounded-xl text-xs font-medium text-sky-300">
+        Controls
+    </button>
+
+    <!-- Dusk / Day Lighting Toggle -->
+    <button id="themeToggleBtn" class="fixed top-3 right-3 z-20 glass-panel hover:bg-slate-800/90 transition px-3.5 py-2.5 rounded-2xl text-xs font-mono-tech font-semibold text-slate-200 flex items-center gap-2 cursor-pointer">
+        <span id="themeIcon" class="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]"></span>
+        <span id="themeLabel">DUSK MODE</span>
+    </button>
+
+    <!-- Left WRD Spillway SCADA Telemetry & Radial Gate Control Drawer -->
+    <aside id="controlDrawer" class="fixed top-14 sm:top-3 left-3 bottom-20 sm:bottom-auto sm:max-h-[calc(100vh-2rem)] w-[calc(100vw-1.5rem)] max-w-[345px] z-20 glass-panel rounded-2xl p-3.5 flex flex-col gap-3 overflow-y-auto custom-scroll transition-transform duration-300">
+        <!-- Section Title -->
+        <div class="flex items-center justify-between border-b border-slate-700/70 pb-2">
+            <span class="text-[11px] font-mono-tech font-bold tracking-widest uppercase text-sky-400">WRD Spillway Telemetry</span>
+            <span id="activeGatesBadge" class="text-[11px] font-mono-tech text-slate-300">0 / 5 GATES OPEN</span>
+        </div>
+
+        <!-- Live Discharge & Storage Readouts -->
+        <div class="grid grid-cols-3 gap-2">
+            <div class="rounded-xl bg-slate-900/80 border border-slate-700/60 p-2.5">
+                <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Total Outflow</div>
+                <div class="mt-1 flex items-baseline gap-1">
+                    <span id="totalOutflowM3s" class="text-base font-mono-tech font-bold text-sky-300">0.0</span>
+                    <span class="text-[10px] font-mono-tech text-slate-400">m³/s</span>
+                </div>
+            </div>
+            <div class="rounded-xl bg-slate-900/80 border border-slate-700/60 p-2.5">
+                <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Cusecs Flow</div>
+                <div class="mt-1 flex items-baseline gap-1">
+                    <span id="totalOutflowCfs" class="text-base font-mono-tech font-bold text-cyan-300">0</span>
+                    <span class="text-[10px] font-mono-tech text-slate-400">cfs</span>
+                </div>
+            </div>
+            <div class="rounded-xl bg-slate-900/80 border border-slate-700/60 p-2.5">
+                <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Storage / FRL</div>
+                <div class="mt-1">
+                    <span id="storagePctDisplay" class="text-base font-mono-tech font-bold text-emerald-400">85.78%</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Reservoir Storage Slider (Default 85.78%: 94,490 ML / 1,10,133 ML) -->
+        <div class="rounded-xl bg-slate-900/80 border border-slate-700/60 p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-sky-300">Reservoir Storage</span>
+                <span id="reservoirLevelText" class="font-mono-tech text-[11px] text-slate-200 font-semibold">
+                    646.0m (94,490 / 1,10,133 ML)
+                </span>
+            </div>
+            <input id="reservoirSlider" type="range" min="0" max="100" step="0.01" value="85.78">
+            <div class="flex justify-between text-[10px] font-mono-tech text-slate-400">
+                <span>Dead 634m</span>
+                <span>Sill 643m</span>
+                <span>FRL 648m</span>
+            </div>
+        </div>
+
+        <!-- Quick Gate Operation Presets -->
+        <div class="grid grid-cols-3 gap-2">
+            <button id="presetAllOff" class="py-2 px-2 rounded-xl bg-rose-950/75 hover:bg-rose-900/90 border border-rose-500/40 text-rose-200 text-[11px] font-mono-tech font-bold tracking-wide transition cursor-pointer">
+                ALL 5 OFF
+            </button>
+            <button id="presetMid3" class="py-2 px-2 rounded-xl bg-amber-950/75 hover:bg-amber-900/90 border border-amber-500/40 text-amber-200 text-[11px] font-mono-tech font-bold tracking-wide transition cursor-pointer">
+                GATES 2–4 ON
+            </button>
+            <button id="presetAll100" class="py-2 px-2 rounded-xl bg-emerald-950/75 hover:bg-emerald-900/90 border border-emerald-500/40 text-emerald-200 text-[11px] font-mono-tech font-bold tracking-wide transition cursor-pointer">
+                ALL 5 100%
+            </button>
+        </div>
+
+        <!-- Individual Radial Tainter Gate Controls (5 Bays: 12m x 5m) -->
+        <div class="flex items-center justify-between pt-1">
+            <span class="text-[11px] font-mono-tech font-semibold uppercase text-slate-300">Radial Gates (12m × 5m × 5 Nos.)</span>
+            <span class="text-[10px] font-mono-tech text-slate-400">Cap: 229 m³/s ea</span>
+        </div>
+
+        <div id="gatesContainer" class="flex flex-col gap-2.5"></div>
+    </aside>
+
+    <!-- Bottom-Right KML AOI Georeferenced Minimap Radar -->
+    <div class="hidden sm:flex fixed bottom-16 right-3 z-20 glass-panel rounded-2xl p-2.5 flex-col gap-1.5 w-60">
+        <div class="flex items-center justify-between text-[10px] font-mono-tech">
+            <span class="text-amber-300 font-bold">KML AOI RADAR (NORTH-UP)</span>
+            <span class="text-slate-400">WGS84</span>
+        </div>
+        <canvas id="minimapCanvas" width="220" height="124" class="rounded-xl bg-slate-950/90 border border-slate-700/70 w-full h-28"></canvas>
+        <div class="flex items-center justify-between text-[10px] font-mono-tech text-slate-300">
+            <span id="cursorCoordText">19.3106°N, 73.8830°E</span>
+            <span id="elevBadgeText" class="text-emerald-400">646m</span>
+        </div>
+    </div>
+
+    <!-- Bottom Camera View Presets Bar -->
+    <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 glass-panel rounded-2xl p-1.5 flex items-center gap-1.5 max-w-[96vw] overflow-x-auto">
+        <button data-cam="panorama" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap bg-sky-500/25 text-sky-200 border border-sky-400/50 transition cursor-pointer">
+            01 Dam Panorama
+        </button>
+        <button data-cam="spillway" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap text-slate-300 hover:bg-slate-800/80 border border-transparent transition cursor-pointer">
+            02 5-Gate Spillway
+        </button>
+        <button data-cam="crest" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap text-slate-300 hover:bg-slate-800/80 border border-transparent transition cursor-pointer">
+            03 Crest Bridge Road
+        </button>
+        <button data-cam="reservoir" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap text-slate-300 hover:bg-slate-800/80 border border-transparent transition cursor-pointer">
+            04 Pushpavati Basin
+        </button>
+        <button data-cam="aerial" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap text-slate-300 hover:bg-slate-800/80 border border-transparent transition cursor-pointer">
+            05 Full KML AOI
+        </button>
+    </nav>
+
+    <script>
+        // =========================================================================
+        // 1. EXACT KML GEOREFERENCING & RESERVOIR HYDROLOGY CONSTANTS
+        // =========================================================================
+        const REF_LON = 73.8830;
+        const REF_LAT = 19.3106;
+        const METERS_PER_DEG_LAT = 110690.0;
+        const METERS_PER_DEG_LON = 111320.0 * Math.cos(REF_LAT * Math.PI / 180.0);
+        const WORLD_SCALE = 0.082; // 1 world unit ≈ 12.2 meters
+
+        // Exact 70-Vertex KML Reservoir Shoreline Polygon ("Pimpalgaon joga Dam")
+        const KML_RESERVOIR_COORDS = [
+            [73.81359225520288, 19.36705049967041], [73.81003362876500, 19.37189160411684],
+            [73.80677686514839, 19.36790670820058], [73.80741440200030, 19.36018199704819],
+            [73.80906339732395, 19.35110699391525], [73.80556831969304, 19.34713662042249],
+            [73.80621973124700, 19.33390841427018], [73.80978874359378, 19.32803088143271],
+            [73.81341448002868, 19.32709963683946], [73.81551585535152, 19.32106990709616],
+            [73.82037850255506, 19.32072239610652], [73.82454961703225, 19.31989906417269],
+            [73.82667380632871, 19.32072157825761], [73.82930006421680, 19.32070414334045],
+            [73.83197639699782, 19.31895723457735], [73.83461158487390, 19.31605693032952],
+            [73.83719583998392, 19.31391613597766], [73.83838957495071, 19.31181244557153],
+            [73.84130310278979, 19.31168898177816], [73.84342056668844, 19.31241319745332],
+            [73.84301848573789, 19.31145258264327], [73.83991102342112, 19.30961095101209],
+            [73.83722865413944, 19.30666427818150], [73.83536804518488, 19.30644455722281],
+            [73.83480435198423, 19.30402113419218], [73.83191565907048, 19.30419809538976],
+            [73.83185609915765, 19.30031343360081], [73.82951286869843, 19.30008684990997],
+            [73.82872678910302, 19.29846797770368], [73.82646815299938, 19.29940169846129],
+            [73.82213156416451, 19.30010872834517], [73.81852787893808, 19.30212783143116],
+            [73.81779636483226, 19.30095777599767], [73.81583237218766, 19.30007786782320],
+            [73.81575241922467, 19.29811103392622], [73.81238571124790, 19.29848003017165],
+            [73.80981497449898, 19.29320167149940], [73.81532885393197, 19.29166272926142],
+            [73.82001998721658, 19.29267645555194], [73.82388021857129, 19.29276896386236],
+            [73.82837388890884, 19.29099048088684], [73.83999553906638, 19.29606851071963],
+            [73.85231832725508, 19.29930252223797], [73.85751919776909, 19.30283682708775],
+            [73.86783934472925, 19.30081528344692], [73.88111845804445, 19.30262140415843],
+            [73.88493405455836, 19.31852239792406], [73.88162944296512, 19.31901958175941],
+            [73.88108871718232, 19.32236141415425], [73.87691496094530, 19.32259938856082],
+            [73.87353224199886, 19.32354310830840], [73.87125303634015, 19.31971480194236],
+            [73.86771151761752, 19.31869197129917], [73.86434305709844, 19.31944464446608],
+            [73.86318587505528, 19.32344496857452], [73.85813325941369, 19.32631776182972],
+            [73.85102283718798, 19.33186247352787], [73.85098055219269, 19.33682329603520],
+            [73.85298701864656, 19.34147350077505], [73.85025380507906, 19.34638231919937],
+            [73.84549757533840, 19.35098171313827], [73.83587830387367, 19.35545456199503],
+            [73.82751235482898, 19.36311198495496], [73.82471463873014, 19.36836184071327],
+            [73.81876114929925, 19.36788030537844], [73.81737075655067, 19.36178467354599],
+            [73.81784506288312, 19.35400777029494], [73.81496782933435, 19.36441496415387]
+        ];
+
+        // Exact KML AOI Bounding Polygon ("pimpalgaon joga dam AOI")
+        const KML_AOI_BOUNDS = [
+            [73.79526777565314, 19.37381065529257],
+            [73.79583750890041, 19.32626781789419],
+            [73.79796261118939, 19.28730646077045],
+            [73.89042943195633, 19.29130391871035],
+            [73.88239080779975, 19.37447101636715]
+        ];
+
+        function lonLatToWorld(lon, lat) {
+            const dxMeters = (lon - REF_LON) * METERS_PER_DEG_LON;
+            const dzMeters = -(lat - REF_LAT) * METERS_PER_DEG_LAT;
+            return { x: dxMeters * WORLD_SCALE, z: dzMeters * WORLD_SCALE };
+        }
+
+        function worldToLonLat(x, z) {
+            const lon = REF_LON + (x / WORLD_SCALE) / METERS_PER_DEG_LON;
+            const lat = REF_LAT - (z / WORLD_SCALE) / METERS_PER_DEG_LAT;
+            return { lon, lat };
+        }
+
+        const reservoirPolyWorld = KML_RESERVOIR_COORDS.map(([lon, lat]) => lonLatToWorld(lon, lat));
+        const aoiPolyWorld = KML_AOI_BOUNDS.map(([lon, lat]) => lonLatToWorld(lon, lat));
+
+        // Exact Georeferenced KML Dam Alignment (South 73.88112°E,19.30262°N -> North 73.88493°E,19.31852°N)
+        const DAM_ROTATION_Y = 1.348;
+        const DAM_ORIGIN_WORLD = { x: 0.2, z: 0.3 };
+        const SPILLWAY_LOCAL_X = 34.0;
+        const CREST_Y = 23.0;
+        const DECK_SLAB_THICKNESS = 0.85;
+        const PIER_TOP_Y = CREST_Y - DECK_SLAB_THICKNESS;
+        const SPILLWAY_CREST_Y = 16.8;
+        const SPILLWAY_HALF_SPAN = 20.5;
+        const gateBayX = [-16.0, -8.0, 0.0, 8.0, 16.0];
+
+        // Reservoir Storage Constants (Default 85.78% = 94,490 ML out of 1,10,133 ML)
+        const MAX_CAPACITY_ML = 110133;
+        const DEFAULT_STORAGE_PCT = 85.78;
+        const NUM_GATES = 5;
+        const MAX_GATE_Q = 229.0; // m³/s per 12m x 5m radial gate at FRL
+
+        // Simulation State: Default Storage 85.78% & All 5 Spillway Gates Closed (OFF) by Default
+        const state = {
+            storagePct: DEFAULT_STORAGE_PCT,
+            gates: Array.from({ length: NUM_GATES }, (_, i) => ({
+                id: i + 1,
+                enabled: false,
+                targetPct: 0,
+                currentPct: 0,
+                qM3s: 0
+            })),
+            isDusk: false,
+            activeCam: 'panorama'
+        };
+
+        // =========================================================================
+        // 2. THREE.JS SCENE, RENDERER & LIGHTING
+        // =========================================================================
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xc7d9e5);
+        scene.fog = new THREE.FogExp2(0xc7d9e5, 0.00055);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1.0, 3500);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.06;
+        container.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.06;
+        controls.maxPolarAngle = Math.PI * 0.485;
+        controls.minDistance = 18;
+        controls.maxDistance = 1250;
+
+        // Lighting
+        const hemiLight = new THREE.HemisphereLight(0xeef6ff, 0x4d6b47, 0.92);
+        scene.add(hemiLight);
+
+        const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.25);
+        sunLight.position.set(180, 260, -140);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 20;
+        sunLight.shadow.camera.far = 900;
+        const dShadow = 260;
+        sunLight.shadow.camera.left = -dShadow;
+        sunLight.shadow.camera.right = dShadow;
+        sunLight.shadow.camera.top = dShadow;
+        sunLight.shadow.camera.bottom = -dShadow;
+        sunLight.shadow.bias = -0.0005;
+        scene.add(sunLight);
+
+        const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.35);
+        fillLight.position.set(-160, 120, 180);
+        scene.add(fillLight);
+
+        // =========================================================================
+        // 3. GEOMETRIC HELPERS (KML POLYGON, CURVED CHUTE & WINDING NALLAH)
+        // =========================================================================
+        function worldToDamLocal(x, z) {
+            const dx = x - DAM_ORIGIN_WORLD.x;
+            const dz = z - DAM_ORIGIN_WORLD.z;
+            const cos = Math.cos(DAM_ROTATION_Y);
+            const sin = Math.sin(DAM_ROTATION_Y);
+            return { lx: dx * cos - dz * sin, lz: dx * sin + dz * cos };
+        }
+
+        function damLocalToWorld(lx, lz) {
+            const cos = Math.cos(DAM_ROTATION_Y);
+            const sin = Math.sin(DAM_ROTATION_Y);
+            return {
+                x: DAM_ORIGIN_WORLD.x + lx * cos + lz * sin,
+                z: DAM_ORIGIN_WORLD.z - lx * sin + lz * cos
+            };
+        }
+
+        function isPointInPolygon(px, pz, poly) {
+            let inside = false;
+            for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                const xi = poly[i].x, zi = poly[i].z;
+                const xj = poly[j].x, zj = poly[j].z;
+                const intersect = ((zi > pz) !== (zj > pz)) &&
+                    (px < (xj - xi) * (pz - zi) / ((zj - zi) || 1e-9) + xi);
+                if (intersect) inside = !inside;
+            }
+            return inside;
+        }
+
+        function distToSegment(px, pz, x1, z1, x2, z2) {
+            const vx = x2 - x1, vz = z2 - z1;
+            const wx = px - x1, wz = pz - z1;
+            const c1 = vx * wx + vz * wz;
+            if (c1 <= 0) return Math.hypot(px - x1, pz - z1);
+            const c2 = vx * vx + vz * vz;
+            if (c2 <= c1) return Math.hypot(px - x2, pz - z2);
+            const b = c1 / c2;
+            return Math.hypot(px - (x1 + b * vx), pz - (z1 + b * vz));
+        }
+
+        function distToPolygonBoundary(px, pz, poly) {
+            let minD = Infinity;
+            for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                const d = distToSegment(px, pz, poly[j].x, poly[j].z, poly[i].x, poly[i].z);
+                if (d < minD) minD = d;
+            }
+            return minD;
+        }
+
+        // Sweeping Curved Spillway Chute Centerline (Curves Southward -lx, separate from North Nallah)
+        function getSpillwayChuteCenterLx(lz) {
+            const s = Math.max(0, lz - 11.5);
+            return SPILLWAY_LOCAL_X - 0.0028 * s * s - 0.045 * s;
+        }
+
+        // Georeferenced Left/North Bank Canal / Nallah (19.3161°N, 73.8848°E -> curving North-Northeast +lx away from river)
+        const canalNallahLocalPts = [
+            { lx: SPILLWAY_LOCAL_X + 25.5, lz: 9.0 },
+            { lx: SPILLWAY_LOCAL_X + 25.5, lz: 24.0 },
+            { lx: SPILLWAY_LOCAL_X + 28.5, lz: 38.0 },
+            { lx: SPILLWAY_LOCAL_X + 36.0, lz: 52.0 },
+            { lx: SPILLWAY_LOCAL_X + 48.0, lz: 66.0 },
+            { lx: SPILLWAY_LOCAL_X + 64.0, lz: 82.0 },
+            { lx: SPILLWAY_LOCAL_X + 82.0, lz: 102.0 },
+            { lx: SPILLWAY_LOCAL_X + 102.0, lz: 126.0 },
+            { lx: SPILLWAY_LOCAL_X + 124.0, lz: 154.0 }
+        ];
+
+        function getDistToCanalNallah(lx, lz) {
+            let minD = Infinity;
+            for (let i = 0; i < canalNallahLocalPts.length - 1; i++) {
+                const p1 = canalNallahLocalPts[i];
+                const p2 = canalNallahLocalPts[i + 1];
+                const d = distToSegment(lx, lz, p1.lx, p1.lz, p2.lx, p2.lz);
+                if (d < minD) minD = d;
+            }
+            return minD;
+        }
+
+        // =========================================================================
+        // 4. SAHYADRI TERRAIN MESH & VEGETATION (CARVED BASIN, CHUTE & NALLAH)
+        // =========================================================================
+        function getTerrainHeight(x, z) {
+            const { lx, lz } = worldToDamLocal(x, z);
+            const inRes = isPointInPolygon(x, z, reservoirPolyWorld);
+            const dShore = distToPolygonBoundary(x, z, reservoirPolyWorld);
+
+            // Base Sahyadri hills around the KML reservoir valley
+            const hill1 = Math.sin(x * 0.0085 + 0.6) * Math.cos(z * 0.0085 - 0.3) * 26.0;
+            const hill2 = Math.sin(x * 0.019 - z * 0.014) * 11.0;
+            const ridgeBoost = Math.max(0, (dShore - 25.0) * 0.14);
+            let h = 4.2 + Math.max(0, hill1 + hill2) + Math.min(48.0, ridgeBoost);
+
+            // Flatten downstream river plain near the dam
+            if (lz > -15 && lz < 240 && Math.abs(lx) < 160) {
+                const plainBlend = 1 - Math.min(1, Math.max(0, (lz - 40) / 200));
+                h = h * (1 - plainBlend * 0.85) + 3.0 * (plainBlend * 0.85);
+            }
+
+            // Carve Deep Reservoir Basin inside KML Polygon
+            if (inRes) {
+                const depth = Math.min(14.0, 2.2 + dShore * 0.38);
+                h = 15.8 - depth;
+            } else if (dShore < 24.0 && lz <= 4.0) {
+                const shoreT = dShore / 24.0;
+                h = 15.8 * (1 - shoreT) + h * shoreT;
+            }
+
+            // Carve Wide Curved Spillway Chute Channel Downstream of Gates
+            if (lz > 8.0 && lz < 215.0) {
+                const chuteCx = getSpillwayChuteCenterLx(lz);
+                const dChute = Math.abs(lx - chuteCx);
+                if (dChute < 28.0) {
+                    const chuteFactor = 1 - Math.max(0, Math.min(1, (dChute - 21.5) / 6.5));
+                    h = h * (1 - chuteFactor) + 1.25 * chuteFactor;
+                }
+            }
+
+            // Carve Winding Left/North Bank Canal / Nallah Trough (Separated North of Spillway Chute)
+            if (lz > 6.5 && lz < 162.0) {
+                const dCanal = getDistToCanalNallah(lx, lz);
+                if (dCanal < 12.5) {
+                    const canalFactor = 1 - Math.max(0, Math.min(1, (dCanal - 6.0) / 6.5));
+                    h = h * (1 - canalFactor) + 0.25 * canalFactor;
+                }
+            }
+
+            return h;
+        }
+
+        function buildSahyadriTerrain() {
+            const size = 1850;
+            const segs = 220;
+            const geo = new THREE.PlaneGeometry(size, size, segs, segs);
+            geo.rotateX(-Math.PI / 2);
+
+            const pos = geo.attributes.position;
+            const colors = [];
+            const colGrass = new THREE.Color(0x6d9358);
+            const colLush = new THREE.Color(0x527942);
+            const colRock = new THREE.Color(0x7c8279);
+            const colBed = new THREE.Color(0x5b615c);
+
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const z = pos.getZ(i);
+                const y = getTerrainHeight(x, z);
+                pos.setY(i, y);
+
+                const c = new THREE.Color();
+                if (y < 2.2) {
+                    c.copy(colBed);
+                } else if (y > 26.0) {
+                    c.copy(colRock).lerp(colLush, 0.35);
+                } else {
+                    const n = 0.5 + 0.5 * Math.sin(x * 0.04) * Math.cos(z * 0.04);
+                    c.copy(colGrass).lerp(colLush, n);
+                }
+                colors.push(c.r, c.g, c.b);
+            }
+
+            geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            geo.computeVertexNormals();
+
+            const mat = new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                roughness: 0.92,
+                metalness: 0.02
+            });
+            const terrainMesh = new THREE.Mesh(geo, mat);
+            terrainMesh.receiveShadow = true;
+            scene.add(terrainMesh);
+
+            // Subtle KML AOI Perimeter Line on Terrain
+            const aoiPts = [...aoiPolyWorld, aoiPolyWorld[0]].map(p => {
+                const ty = getTerrainHeight(p.x, p.z) + 0.6;
+                return new THREE.Vector3(p.x, ty, p.z);
+            });
+            const aoiLineGeo = new THREE.BufferGeometry().setFromPoints(aoiPts);
+            const aoiLineMat = new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.45 });
+            scene.add(new THREE.Line(aoiLineGeo, aoiLineMat));
+        }
+
+        function buildSahyadriVegetation() {
+            const treeCount = 460;
+            const trunkGeo = new THREE.CylinderGeometry(0.25, 0.42, 2.2, 6);
+            const crownGeo = new THREE.DodecahedronGeometry(2.1, 1);
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.9 });
+            const crownMat = new THREE.MeshStandardMaterial({ color: 0x385e2c, roughness: 0.85 });
+
+            const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+            const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
+            trunks.castShadow = true;
+            crowns.castShadow = true;
+
+            const dummy = new THREE.Object3D();
+            let placed = 0;
+            let seed = 42;
+            function rand() {
+                seed = (seed * 1664525 + 1013904223) % 4294967296;
+                return seed / 4294967296;
+            }
+
+            for (let attempt = 0; attempt < 2500 && placed < treeCount; attempt++) {
+                const x = (rand() - 0.5) * 1450;
+                const z = (rand() - 0.5) * 1450;
+                if (isPointInPolygon(x, z, reservoirPolyWorld)) continue;
+
+                const { lx, lz } = worldToDamLocal(x, z);
+                if (Math.abs(lz) < 22 && Math.abs(lx) < 88) continue;
+                if (lz > 6 && lz < 215 && Math.abs(lx - getSpillwayChuteCenterLx(lz)) < 29) continue;
+                if (lz > 6 && lz < 162 && getDistToCanalNallah(lx, lz) < 12.5) continue;
+
+                const y = getTerrainHeight(x, z);
+                if (y < 3.1 || y > 36.0) continue;
+
+                const s = 0.75 + rand() * 0.85;
+                dummy.position.set(x, y + 1.0 * s, z);
+                dummy.scale.set(s, s, s);
+                dummy.rotation.y = rand() * Math.PI * 2;
+                dummy.updateMatrix();
+                trunks.setMatrixAt(placed, dummy.matrix);
+
+                dummy.position.set(x, y + 2.8 * s, z);
+                dummy.scale.set(s * 1.15, s * 0.95, s * 1.15);
+                dummy.updateMatrix();
+                crowns.setMatrixAt(placed, dummy.matrix);
+                placed++;
+            }
+            trunks.count = placed;
+            crowns.count = placed;
+            scene.add(trunks);
+            scene.add(crowns);
+        }
+
+        buildSahyadriTerrain();
+        buildSahyadriVegetation();
+
+        // =========================================================================
+        // 5. COMPOSITE PIMPALGAON JOGE DAM, 5 RADIAL GATES & NALLAH STRUCTURE
+        // =========================================================================
+        const damRoot = new THREE.Group();
+        damRoot.position.set(DAM_ORIGIN_WORLD.x, 0, DAM_ORIGIN_WORLD.z);
+        damRoot.rotation.y = DAM_ROTATION_Y;
+        scene.add(damRoot);
+
+        const radialGatePivots = [];
+
+        function buildCompositePimpalgaonDam() {
+            const concreteMat = new THREE.MeshStandardMaterial({ color: 0x8f948e, roughness: 0.78, metalness: 0.08 });
+            const darkConcreteMat = new THREE.MeshStandardMaterial({ color: 0x5c615d, roughness: 0.85, metalness: 0.1 });
+            const earthSlopeMat = new THREE.MeshStandardMaterial({ color: 0x678a53, roughness: 0.92 });
+            const riprapMat = new THREE.MeshStandardMaterial({ color: 0x6c7275, roughness: 0.88 });
+            const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x222933, roughness: 0.45, metalness: 0.75 });
+            const hoistYellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4, metalness: 0.4 });
+            const roadAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x333840, roughness: 0.85 });
+
+            // A. Trapezoidal Earthen Embankment Sections (South & North Wings)
+            function buildEarthenEmbankment(xStart, xEnd) {
+                const len = xEnd - xStart;
+                if (len <= 0.5) return;
+                const xMid = (xStart + xEnd) * 0.5;
+
+                const shape = new THREE.Shape();
+                shape.moveTo(-24, 0);
+                shape.lineTo(26, 0);
+                shape.lineTo(4.2, CREST_Y);
+                shape.lineTo(-4.2, CREST_Y);
+                shape.closePath();
+
+                const extrudeGeo = new THREE.ExtrudeGeometry(shape, { depth: len, bevelEnabled: false });
+                extrudeGeo.rotateY(Math.PI / 2);
+                const embMesh = new THREE.Mesh(extrudeGeo, earthSlopeMat);
+                embMesh.position.set(xStart, 0, 0);
+                embMesh.castShadow = true;
+                embMesh.receiveShadow = true;
+                damRoot.add(embMesh);
+
+                // Upstream Stone Riprap Pitching
+                const riprapGeo = new THREE.BoxGeometry(len, 24.5, 0.8);
+                const riprapMesh = new THREE.Mesh(riprapGeo, riprapMat);
+                riprapMesh.position.set(xMid, 11.5, -13.8);
+                riprapMesh.rotation.x = 0.72;
+                damRoot.add(riprapMesh);
+
+                // Crest Road & Concrete Parapets
+                const roadMesh = new THREE.Mesh(new THREE.BoxGeometry(len, 0.35, 7.6), roadAsphaltMat);
+                roadMesh.position.set(xMid, CREST_Y + 0.15, 0);
+                roadMesh.receiveShadow = true;
+                damRoot.add(roadMesh);
+
+                [-3.8, 3.8].forEach(pz => {
+                    const parapet = new THREE.Mesh(new THREE.BoxGeometry(len, 1.05, 0.42), concreteMat);
+                    parapet.position.set(xMid, CREST_Y + 0.55, pz);
+                    damRoot.add(parapet);
+                });
+            }
+
+            buildEarthenEmbankment(-74.0, SPILLWAY_LOCAL_X - SPILLWAY_HALF_SPAN);
+            buildEarthenEmbankment(SPILLWAY_LOCAL_X + SPILLWAY_HALF_SPAN, 74.0);
+
+            // B. 5-Bay Central Ogee Gated Spillway (72m Span)
+            const spillGroup = new THREE.Group();
+            spillGroup.position.set(SPILLWAY_LOCAL_X, 0, 0);
+            damRoot.add(spillGroup);
+
+            // Solid Ogee Concrete Weir Body
+            const ogeeShape = new THREE.Shape();
+            ogeeShape.moveTo(-8.5, 0);
+            ogeeShape.lineTo(14.5, 0);
+            ogeeShape.quadraticCurveTo(8.5, 2.2, 5.2, SPILLWAY_CREST_Y - 1.5);
+            ogeeShape.quadraticCurveTo(2.0, SPILLWAY_CREST_Y + 0.3, -2.5, SPILLWAY_CREST_Y);
+            ogeeShape.lineTo(-8.5, SPILLWAY_CREST_Y - 2.0);
+            ogeeShape.closePath();
+
+            const ogeeGeo = new THREE.ExtrudeGeometry(ogeeShape, { depth: SPILLWAY_HALF_SPAN * 2, bevelEnabled: false });
+            ogeeGeo.rotateY(Math.PI / 2);
+            const ogeeMesh = new THREE.Mesh(ogeeGeo, darkConcreteMat);
+            ogeeMesh.position.set(-SPILLWAY_HALF_SPAN, 0, 0);
+            ogeeMesh.castShadow = true;
+            ogeeMesh.receiveShadow = true;
+            spillGroup.add(ogeeMesh);
+
+            // 6 Heavy Pier Buttresses & Yellow Electric Hoist Winches
+            const pierXPositions = [-20.0, -12.0, -4.0, 4.0, 12.0, 20.0];
+            pierXPositions.forEach(px => {
+                const pierShape = new THREE.Shape();
+                pierShape.moveTo(-7.2, 0);
+                pierShape.lineTo(13.2, 0);
+                pierShape.lineTo(11.4, PIER_TOP_Y);
+                pierShape.lineTo(-6.2, PIER_TOP_Y);
+                pierShape.closePath();
+
+                const pierGeo = new THREE.ExtrudeGeometry(pierShape, { depth: 1.45, bevelEnabled: false });
+                pierGeo.rotateY(Math.PI / 2);
+                const pierMesh = new THREE.Mesh(pierGeo, concreteMat);
+                pierMesh.position.set(px - 0.725, 0, 0);
+                pierMesh.castShadow = true;
+                pierMesh.receiveShadow = true;
+                spillGroup.add(pierMesh);
+
+                // Yellow Hoist Winch Housing on Bridge Deck
+                const hoistBox = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.35, 2.4), hoistYellowMat);
+                hoistBox.position.set(px, CREST_Y + 0.85, 1.4);
+                hoistBox.castShadow = true;
+                spillGroup.add(hoistBox);
+            });
+
+            // Spillway Crest Highway Bridge Deck & Downstream Steel Truss Inspection Catwalk
+            const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(SPILLWAY_HALF_SPAN * 2 + 2.0, DECK_SLAB_THICKNESS, 8.2), concreteMat);
+            bridgeDeck.position.set(0, CREST_Y - DECK_SLAB_THICKNESS * 0.5, 0.2);
+            bridgeDeck.castShadow = true;
+            bridgeDeck.receiveShadow = true;
+            spillGroup.add(bridgeDeck);
+
+            const bridgeRoad = new THREE.Mesh(new THREE.BoxGeometry(SPILLWAY_HALF_SPAN * 2 + 2.0, 0.2, 7.2), roadAsphaltMat);
+            bridgeRoad.position.set(0, CREST_Y + 0.1, 0.2);
+            spillGroup.add(bridgeRoad);
+
+            const catwalkBridge = new THREE.Mesh(new THREE.BoxGeometry(SPILLWAY_HALF_SPAN * 2, 1.25, 1.6), steelDarkMat);
+            catwalkBridge.position.set(0, SPILLWAY_CREST_Y + 3.4, 7.8);
+            spillGroup.add(catwalkBridge);
+
+            // 5 Articulated Radial Tainter Gates
+            gateBayX.forEach((bx) => {
+                const trunnionPivot = new THREE.Group();
+                trunnionPivot.position.set(bx, SPILLWAY_CREST_Y + 3.2, 6.4);
+                spillGroup.add(trunnionPivot);
+
+                // Curved Skinplate Curtain
+                const curtainGeo = new THREE.CylinderGeometry(5.6, 5.6, 6.5, 14, 1, true, -0.45, 0.92);
+                curtainGeo.rotateZ(Math.PI / 2);
+                curtainGeo.rotateY(Math.PI / 2);
+                const curtainMesh = new THREE.Mesh(curtainGeo, steelDarkMat);
+                curtainMesh.castShadow = true;
+                trunnionPivot.add(curtainMesh);
+
+                // Radial Strut Arms
+                [-2.9, 2.9].forEach(ax => {
+                    const armTop = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 5.4), steelDarkMat);
+                    armTop.position.set(ax, 1.2, -2.7);
+                    armTop.rotation.x = 0.22;
+                    trunnionPivot.add(armTop);
+
+                    const armBot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 5.4), steelDarkMat);
+                    armBot.position.set(ax, -1.2, -2.7);
+                    armBot.rotation.x = -0.22;
+                    trunnionPivot.add(armBot);
+                });
+
+                radialGatePivots.push(trunnionPivot);
+            });
+
+            // Elevated Blue Steel Control Watchtower & PWD Inspection Office on North Abutment
+            const towerBase = new THREE.Mesh(new THREE.BoxGeometry(2.8, 5.2, 2.8), steelDarkMat);
+            towerBase.position.set(SPILLWAY_LOCAL_X + 22.8, CREST_Y + 2.6, 0.5);
+            damRoot.add(towerBase);
+
+            const towerCabin = new THREE.Mesh(
+                new THREE.BoxGeometry(3.4, 2.5, 3.4),
+                new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45 })
+            );
+            towerCabin.position.set(SPILLWAY_LOCAL_X + 22.8, CREST_Y + 6.2, 0.5);
+            damRoot.add(towerCabin);
+
+            const pwdOffice = new THREE.Mesh(
+                new THREE.BoxGeometry(5.4, 3.4, 4.6),
+                new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.8 })
+            );
+            pwdOffice.position.set(SPILLWAY_LOCAL_X + 24.5, 5.2, 2.4);
+            pwdOffice.castShadow = true;
+            damRoot.add(pwdOffice);
+
+            const pwdRoof = new THREE.Mesh(
+                new THREE.ConeGeometry(4.2, 1.8, 4),
+                new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.75 })
+            );
+            pwdRoof.position.set(SPILLWAY_LOCAL_X + 24.5, 7.6, 2.4);
+            pwdRoof.rotation.y = Math.PI / 4;
+            damRoot.add(pwdRoof);
+
+            // C. Concrete Head-Regulator Container Tank & Lined Banks for Winding Nallah
+            const regTank = new THREE.Mesh(
+                new THREE.BoxGeometry(7.2, 4.6, 8.6),
+                concreteMat
+            );
+            regTank.position.set(SPILLWAY_LOCAL_X + 25.5, 3.3, 7.2);
+            regTank.castShadow = true;
+            damRoot.add(regTank);
+
+            const nallahBankL = [];
+            const nallahBankR = [];
+            for (let i = 0; i < canalNallahLocalPts.length; i++) {
+                const p = canalNallahLocalPts[i];
+                const prev = canalNallahLocalPts[Math.max(0, i - 1)];
+                const next = canalNallahLocalPts[Math.min(canalNallahLocalPts.length - 1, i + 1)];
+                const dx = next.lx - prev.lx;
+                const dz = next.lz - prev.lz;
+                const len = Math.hypot(dx, dz) || 1;
+                const nx = -dz / len;
+                const nz = dx / len;
+                nallahBankL.push(new THREE.Vector3(p.lx - nx * 5.6, 4.82, p.lz - nz * 5.6));
+                nallahBankR.push(new THREE.Vector3(p.lx + nx * 5.6, 4.82, p.lz + nz * 5.6));
+            }
+            [nallahBankL, nallahBankR].forEach(pts => {
+                const bankCurve = new THREE.CatmullRomCurve3(pts);
+                const bankGeo = new THREE.TubeGeometry(bankCurve, 64, 0.58, 5, false);
+                const bankMesh = new THREE.Mesh(bankGeo, concreteMat);
+                bankMesh.receiveShadow = true;
+                damRoot.add(bankMesh);
+            });
+
+            // Curved Concrete Side Retaining Walls along Spillway Chute
+            const wallPtsL = [];
+            const wallPtsR = [];
+            for (let lz = 11.5; lz <= 205.0; lz += 6.0) {
+                const cx = getSpillwayChuteCenterLx(lz);
+                const cxNext = getSpillwayChuteCenterLx(lz + 1.0);
+                const dx = cxNext - cx;
+                const len = Math.hypot(dx, 1.0);
+                const nx = -1.0 / len;
+                const nz = dx / len;
+                wallPtsL.push(new THREE.Vector3(cx - nx * 21.5, 4.2, lz - nz * 21.5));
+                wallPtsR.push(new THREE.Vector3(cx + nx * 21.5, 4.2, lz + nz * 21.5));
+            }
+            [wallPtsL, wallPtsR].forEach(pts => {
+                const wCurve = new THREE.CatmullRomCurve3(pts);
+                const wGeo = new THREE.TubeGeometry(wCurve, 64, 0.72, 5, false);
+                const wMesh = new THREE.Mesh(wGeo, concreteMat);
+                wMesh.receiveShadow = true;
+                damRoot.add(wMesh);
+            });
+        }
+        buildCompositePimpalgaonDam();
+
+        // =========================================================================
+        // 6. RESERVOIR WATER, OGEE WATERFALLS, FOGGY FOAM & ALWAYS-FLOWING NALLAH
+        // =========================================================================
+        let reservoirMesh, reservoirMat;
+        const ogeeWaterfallMeshes = [];
+        let chuteMesh, chuteMat;
+        let canalNallahMat, nallahOutletMat;
+        let sprayParticles, sprayGeo, sprayVelocities;
+
+        function buildWaterAndSpillwayFlows() {
+            // A. KML Georeferenced Pushpavati Reservoir Water Surface
+            const resShape = new THREE.Shape();
+            reservoirPolyWorld.forEach((pt, idx) => {
+                if (idx === 0) resShape.moveTo(pt.x, -pt.z);
+                else resShape.lineTo(pt.x, -pt.z);
+            });
+            resShape.closePath();
+
+            const resGeo = new THREE.ShapeGeometry(resShape, 32);
+            resGeo.rotateX(-Math.PI / 2);
+
+            reservoirMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    uTime: { value: 0 },
+                    uIsDusk: { value: 0 }
+                },
+                vertexShader: `
+                    varying vec2 vWorldXZ;
+                    void main() {
+                        vec4 wp = modelMatrix * vec4(position, 1.0);
+                        vWorldXZ = wp.xz;
+                        gl_Position = projectionMatrix * viewMatrix * wp;
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uTime;
+                    uniform float uIsDusk;
+                    varying vec2 vWorldXZ;
+                    void main() {
+                        float w1 = sin(vWorldXZ.x * 0.14 + uTime * 0.85) * 0.5 + 0.5;
+                        float w2 = cos(vWorldXZ.y * 0.16 - uTime * 0.65) * 0.5 + 0.5;
+                        float ripple = w1 * 0.55 + w2 * 0.45;
+
+                        vec3 deepWater = vec3(0.18, 0.36, 0.42);
+                        vec3 skyReflection = vec3(0.36, 0.56, 0.62);
+                        if (uIsDusk > 0.5) {
+                            deepWater = vec3(0.08, 0.16, 0.24);
+                            skyReflection = vec3(0.34, 0.28, 0.32);
+                        }
+                        vec3 waterCol = mix(deepWater, skyReflection, smoothstep(0.25, 0.85, ripple) * 0.58);
+                        float glint = smoothstep(0.86, 0.97, w1 * w2) * 0.14;
+                        gl_FragColor = vec4(waterCol + vec3(glint), 0.95);
+                    }
+                `,
+                transparent: true
+            });
+
+            reservoirMesh = new THREE.Mesh(resGeo, reservoirMat);
+            reservoirMesh.position.y = 19.6;
+            scene.add(reservoirMesh);
+
+            // B. 5 Volumetric Striated Ogee Waterfall Curtains (Cleanly in front of Ogee slope)
+            function createOgeeSheetGeometry(width) {
+                const segsY = 28;
+                const segsX = 16;
+                const geo = new THREE.PlaneGeometry(width, 1, segsX, segsY);
+                const pos = geo.attributes.position;
+                for (let i = 0; i < pos.count; i++) {
+                    const t = 0.5 - pos.getY(i); // 0 at gate lip -> 1 at chute plunge toe
+                    const y = (SPILLWAY_CREST_Y + 0.25) * (1 - Math.pow(t, 1.25)) + 2.45 * Math.pow(t, 1.25);
+                    const z = 3.25 + t * 10.6 + Math.sin(t * Math.PI) * 2.35;
+                    pos.setY(i, y);
+                    pos.setZ(i, z);
+                }
+                geo.computeVertexNormals();
+                return geo;
+            }
+
+            const ogeeSheetGeo = createOgeeSheetGeometry(6.85);
+            gateBayX.forEach((bx) => {
+                const mat = new THREE.ShaderMaterial({
+                    uniforms: {
+                        uTime: { value: 0 },
+                        uFlow: { value: 0 }
+                    },
+                    vertexShader: `
+                        varying vec2 vUv;
+                        void main() {
+                            vUv = uv;
+                            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                        }
+                    `,
+                    fragmentShader: `
+                        uniform float uTime;
+                        uniform float uFlow;
+                        varying vec2 vUv;
+                        void main() {
+                            if (uFlow <= 0.005) discard;
+                            // vUv.y = 1 at gate lip -> 0 at plunge toe; +uTime scrolls water downward!
+                            float accelY = pow(1.0 - vUv.y, 0.78);
+                            float speed = 2.6 + uFlow * 2.8;
+                            float s1 = sin(vUv.x * 38.0 + sin(accelY * 14.0 + uTime * speed) * 1.4) * 0.5 + 0.5;
+                            float s2 = sin(vUv.x * 74.0 - accelY * 22.0 - uTime * speed * 1.35) * 0.5 + 0.5;
+                            float striation = s1 * 0.58 + s2 * 0.42;
+
+                            // Side-wall aeration & dense foggy plunge foam at bottom toe
+                            float edgeMask = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+                            float sideAeration = smoothstep(0.18, 0.0, vUv.x) + smoothstep(0.82, 1.0, vUv.x);
+                            float plungeFog = smoothstep(0.32, 0.0, vUv.y) * (0.65 + 0.35 * sin(vUv.x * 24.0 + uTime * 5.0));
+
+                            vec3 waterBase = vec3(0.32, 0.58, 0.64);
+                            vec3 foamWhite = vec3(0.95, 0.98, 1.0);
+                            float foamAmount = clamp(striation * (0.45 + uFlow * 0.45) + sideAeration * 0.55 + plungeFog * 0.92, 0.0, 1.0);
+                            vec3 col = mix(waterBase, foamWhite, foamAmount);
+
+                            float alpha = edgeMask * clamp(0.62 + uFlow * 0.36 + plungeFog * 0.25, 0.0, 0.98);
+                            gl_FragColor = vec4(col, alpha);
+                        }
+                    `,
+                    transparent: true,
+                    depthWrite: false,
+                    side: THREE.DoubleSide
+                });
+
+                const mesh = new THREE.Mesh(ogeeSheetGeo, mat);
+                mesh.position.set(SPILLWAY_LOCAL_X + bx, 0, 0);
+                mesh.visible = false;
+                damRoot.add(mesh);
+                ogeeWaterfallMeshes.push(mesh);
+            });
+
+            // C. Wide Sweeping Pushpavati Curved Spillway Chute Water & Foggy Foam Surface
+            const chutePts = [];
+            for (let lz = 11.5; lz <= 205.0; lz += 4.0) {
+                chutePts.push(new THREE.Vector3(getSpillwayChuteCenterLx(lz), 2.42, lz));
+            }
+            const chuteCurve = new THREE.CatmullRomCurve3(chutePts);
+            const chuteSamples = chuteCurve.getSpacedPoints(96);
+            const chuteVerts = [];
+            const chuteUvs = [];
+            const chuteIndices = [];
+            const chuteHalfWidth = 21.0;
+
+            for (let i = 0; i < chuteSamples.length; i++) {
+                const pt = chuteSamples[i];
+                const tangent = chuteCurve.getTangentAt(i / (chuteSamples.length - 1));
+                const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+
+                const leftPt = pt.clone().addScaledVector(normal, -chuteHalfWidth);
+                const rightPt = pt.clone().addScaledVector(normal, chuteHalfWidth);
+
+                chuteVerts.push(leftPt.x, 2.42, leftPt.z);
+                chuteVerts.push(rightPt.x, 2.42, rightPt.z);
+                chuteUvs.push(0, i / (chuteSamples.length - 1));
+                chuteUvs.push(1, i / (chuteSamples.length - 1));
+
+                if (i < chuteSamples.length - 1) {
+                    const row = i * 2;
+                    chuteIndices.push(row, row + 1, row + 2);
+                    chuteIndices.push(row + 1, row + 3, row + 2);
+                }
+            }
+
+            const chuteGeo = new THREE.BufferGeometry();
+            chuteGeo.setAttribute('position', new THREE.Float32BufferAttribute(chuteVerts, 3));
+            chuteGeo.setAttribute('uv', new THREE.Float32BufferAttribute(chuteUvs, 2));
+            chuteGeo.setIndex(chuteIndices);
+            chuteGeo.computeVertexNormals();
+
+            chuteMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    uTime: { value: 0 },
+                    uGateFlows: { value: [0, 0.5, 0.75, 0.5, 0] },
+                    uTotalFlow: { value: 0.35 }
+                },
+                vertexShader: `
+                    varying vec2 vUv;
+                    void main() {
+                        vUv = uv;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uTime;
+                    uniform float uGateFlows[5];
+                    uniform float uTotalFlow;
+                    varying vec2 vUv;
+
+                    void main() {
+                        // Flip horizontal UV so bay 0 (Gate 01, left) aligns directly under Gate 01
+                        float acrossX = 1.0 - vUv.x;
+
+                        // Compute per-gate lateral lane influence across the 5 bays
+                        float laneFlow = 0.0;
+                        float pierWake = 0.0;
+                        for (int i = 0; i < 5; i++) {
+                            float bayCenter = (float(i) + 0.5) / 5.0;
+                            float distFromBay = abs(acrossX - bayCenter);
+                            float spread = mix(0.11, 0.24, smoothstep(0.0, 0.55, vUv.y));
+                            float bayMask = smoothstep(spread, spread * 0.22, distFromBay);
+                            laneFlow += uGateFlows[i] * bayMask;
+
+                            // Pier wake foam lines between bays
+                            float pierEdge = abs(distFromBay - 0.10);
+                            pierWake += uGateFlows[i] * smoothstep(0.024, 0.0, pierEdge) * smoothstep(0.65, 0.0, vUv.y);
+                        }
+                        laneFlow = clamp(laneFlow, 0.0, 1.35);
+
+                        // Downstream travel reach proportional to discharge
+                        float reach = clamp(0.18 + uTotalFlow * 1.35, 0.18, 1.05);
+                        float activeStream = clamp(max(laneFlow, uTotalFlow * 0.72) * smoothstep(reach + 0.12, reach - 0.18, vUv.y), 0.0, 1.0);
+
+                        // Downstream moving waves & whitewater foam streaks (-uTime moves vUv.y 0 -> 1 downstream)
+                        float speed = 0.35 + uTotalFlow * 0.65;
+                        float flowCoord = vUv.y - uTime * speed;
+                        float wave1 = sin(flowCoord * 52.0 + sin(acrossX * 22.0) * 1.5) * 0.5 + 0.5;
+                        float wave2 = sin(flowCoord * 95.0 - acrossX * 36.0) * 0.5 + 0.5;
+                        float streak = sin(acrossX * 46.0 + sin(flowCoord * 16.0) * 1.3) * 0.5 + 0.5;
+
+                        // Dense foggy hydraulic jump foam near the Ogee toe (vUv.y < 0.14)
+                        float hydraulicJump = smoothstep(0.15, 0.0, vUv.y) * clamp(laneFlow * 1.3, 0.0, 1.0);
+                        float midFoam = (wave1 * 0.45 + wave2 * 0.35 + streak * 0.20) * activeStream;
+
+                        vec3 wetConcreteBed = vec3(0.36, 0.42, 0.43);
+                        vec3 riverBlueTeal = vec3(0.22, 0.47, 0.54);
+                        vec3 deepChurningRiver = vec3(0.28, 0.55, 0.62);
+                        vec3 foggyFoamWhite = vec3(0.95, 0.98, 1.0);
+
+                        vec3 waterBody = mix(wetConcreteBed, riverBlueTeal, clamp(0.25 + activeStream * 0.85, 0.0, 1.0));
+                        waterBody = mix(waterBody, deepChurningRiver, midFoam * 0.75);
+                        float totalFoam = clamp(hydraulicJump * 0.95 + pierWake * 0.75 + pow(midFoam, 1.45) * (0.45 + uTotalFlow * 0.55), 0.0, 1.0);
+                        vec3 finalCol = mix(waterBody, foggyFoamWhite, totalFoam);
+
+                        gl_FragColor = vec4(finalCol, 0.96);
+                    }
+                `,
+                transparent: true,
+                polygonOffset: true,
+                polygonOffsetFactor: -1,
+                polygonOffsetUnits: -1
+            });
+
+            chuteMesh = new THREE.Mesh(chuteGeo, chuteMat);
+            damRoot.add(chuteMesh);
+
+            // D. Continuously Flowing Silty Monsoon Left/North Bank Nallah / Canal (Elevated cleanly above trough)
+            const canalWaterY = 4.48;
+            const canalCurve = new THREE.CatmullRomCurve3(
+                canalNallahLocalPts.map(p => new THREE.Vector3(p.lx, canalWaterY, p.lz))
+            );
+            const canalSamples = canalCurve.getSpacedPoints(96);
+            const canalVerts = [];
+            const canalUvs = [];
+            const canalIndices = [];
+            const canalHalfWidth = 5.4;
+
+            for (let i = 0; i < canalSamples.length; i++) {
+                const pt = canalSamples[i];
+                const tangent = canalCurve.getTangentAt(i / (canalSamples.length - 1));
+                const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+
+                const leftPt = pt.clone().addScaledVector(normal, -canalHalfWidth);
+                const rightPt = pt.clone().addScaledVector(normal, canalHalfWidth);
+
+                canalVerts.push(leftPt.x, canalWaterY, leftPt.z);
+                canalVerts.push(rightPt.x, canalWaterY, rightPt.z);
+                canalUvs.push(0, i / (canalSamples.length - 1));
+                canalUvs.push(1, i / (canalSamples.length - 1));
+
+                if (i < canalSamples.length - 1) {
+                    const row = i * 2;
+                    canalIndices.push(row, row + 1, row + 2);
+                    canalIndices.push(row + 1, row + 3, row + 2);
+                }
+            }
+
+            const canalGeo = new THREE.BufferGeometry();
+            canalGeo.setAttribute('position', new THREE.Float32BufferAttribute(canalVerts, 3));
+            canalGeo.setAttribute('uv', new THREE.Float32BufferAttribute(canalUvs, 2));
+            canalGeo.setIndex(canalIndices);
+            canalGeo.computeVertexNormals();
+
+            canalNallahMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    uTime: { value: 0 }
+                },
+                vertexShader: `
+                    varying vec2 vUv;
+                    void main() {
+                        vUv = uv;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uTime;
+                    varying vec2 vUv;
+                    void main() {
+                        // Continuous downstream flow (-uTime moves vUv.y 0 -> 1 along the nallah)
+                        float flowCoord = vUv.y - uTime * 0.42;
+                        float ripple1 = sin(flowCoord * 48.0 + sin(vUv.x * 14.0) * 1.2) * 0.5 + 0.5;
+                        float ripple2 = sin(flowCoord * 86.0 - vUv.x * 24.0) * 0.5 + 0.5;
+                        float centerStream = sin(vUv.x * 18.0 + sin(flowCoord * 12.0) * 1.1) * 0.5 + 0.5;
+
+                        // Bright aerated whitewater shooting out of the head-regulator outlet (vUv.y < 0.14)
+                        float outletWhitewater = smoothstep(0.15, 0.0, vUv.y) * (0.65 + 0.35 * ripple1);
+
+                        // Edge bank shading & silty monsoon teal-sage center
+                        float bankEdge = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
+                        vec3 mossyEdge = vec3(0.24, 0.35, 0.36);
+                        vec3 siltyNallahWater = vec3(0.32, 0.53, 0.56);
+                        vec3 foamCrest = vec3(0.92, 0.97, 0.99);
+
+                        vec3 baseCol = mix(mossyEdge, siltyNallahWater, bankEdge);
+                        float streakMix = clamp(ripple1 * 0.35 + ripple2 * 0.25 + centerStream * 0.22, 0.0, 1.0);
+                        vec3 waterCol = mix(baseCol, foamCrest, streakMix * 0.34 + outletWhitewater * 0.85);
+
+                        gl_FragColor = vec4(waterCol, 0.97);
+                    }
+                `,
+                transparent: true,
+                polygonOffset: true,
+                polygonOffsetFactor: -2,
+                polygonOffsetUnits: -2
+            });
+
+            const canalMesh = new THREE.Mesh(canalGeo, canalNallahMat);
+            damRoot.add(canalMesh);
+
+            // Continuous Whitewater Outlet Cascade from Head-Regulator Container Tank
+            const outletGeo = new THREE.PlaneGeometry(4.4, 6.2, 8, 12);
+            outletGeo.rotateX(-Math.PI * 0.36);
+            nallahOutletMat = new THREE.ShaderMaterial({
+                uniforms: { uTime: { value: 0 } },
+                vertexShader: `
+                    varying vec2 vUv;
+                    void main() {
+                        vUv = uv;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uTime;
+                    varying vec2 vUv;
+                    void main() {
+                        float streak = sin(vUv.x * 26.0 + sin(vUv.y * 16.0 + uTime * 5.5) * 1.3) * 0.5 + 0.5;
+                        vec3 col = mix(vec3(0.45, 0.68, 0.72), vec3(0.97, 0.99, 1.0), streak * 0.8 + 0.2);
+                        gl_FragColor = vec4(col, 0.94);
+                    }
+                `,
+                transparent: true
+            });
+            const nallahOutletMesh = new THREE.Mesh(outletGeo, nallahOutletMat);
+            nallahOutletMesh.position.set(SPILLWAY_LOCAL_X + 25.5, 4.82, 11.4);
+            damRoot.add(nallahOutletMesh);
+
+            // E. 3D Volumetric Foggy Mist & Aerated Plunge-Zone Foam Particle System
+            const particleCount = 1150;
+            sprayGeo = new THREE.BufferGeometry();
+            const positions = new Float32Array(particleCount * 3);
+            sprayVelocities = [];
+
+            // Generate soft radial mist/foam sprite texture
+            const spriteCanvas = document.createElement('canvas');
+            spriteCanvas.width = 64;
+            spriteCanvas.height = 64;
+            const sCtx = spriteCanvas.getContext('2d');
+            const grad = sCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
+            grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+            grad.addColorStop(0.45, 'rgba(235, 248, 255, 0.52)');
+            grad.addColorStop(1, 'rgba(220, 242, 255, 0.0)');
+            sCtx.fillStyle = grad;
+            sCtx.fillRect(0, 0, 64, 64);
+            const mistTexture = new THREE.CanvasTexture(spriteCanvas);
+
+            for (let i = 0; i < particleCount; i++) {
+                const bayIdx = i % NUM_GATES;
+                const bx = SPILLWAY_LOCAL_X + gateBayX[bayIdx] + (Math.random() - 0.5) * 6.4;
+                const lz = 12.0 + Math.random() * 14.0;
+                const y = 2.6 + Math.random() * 4.5;
+                positions[i * 3] = bx;
+                positions[i * 3 + 1] = y;
+                positions[i * 3 + 2] = lz;
+
+                sprayVelocities.push({
+                    bayIdx,
+                    vx: (Math.random() - 0.5) * 0.08,
+                    vy: 0.03 + Math.random() * 0.09,
+                    vz: 0.14 + Math.random() * 0.24,
+                    phase: Math.random() * Math.PI * 2
+                });
+            }
+
+            sprayGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const sprayMat = new THREE.PointsMaterial({
+                size: 3.8,
+                map: mistTexture,
+                transparent: true,
+                opacity: 0.68,
+                depthWrite: false,
+                blending: THREE.NormalBlending
+            });
+            sprayParticles = new THREE.Points(sprayGeo, sprayMat);
+            damRoot.add(sprayParticles);
+        }
+
+        buildWaterAndSpillwayFlows();
+
+        // =========================================================================
+        // 7. SCADA UI CONTROLS, RESERVOIR STORAGE & DISCHARGE TELEMETRY
+        // =========================================================================
+        const gatesContainer = document.getElementById('gatesContainer');
+        const gateControlsUI = [];
+
+        state.gates.forEach((gate, idx) => {
+            const card = document.createElement('div');
+            card.className = 'rounded-xl bg-slate-900/80 border border-slate-700/60 p-2.5 flex flex-col gap-1.5';
+            card.innerHTML = `
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="gate-dot w-2 h-2 rounded-full ${gate.enabled ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-rose-500'}"></span>
+                        <span class="text-xs font-mono-tech font-bold text-slate-100">GATE 0${gate.id}</span>
+                        <span class="text-[10px] font-mono-tech text-slate-400">(12m×5m)</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="gate-q text-xs font-mono-tech font-semibold text-sky-300">0.0 m³/s</span>
+                        <button class="gate-toggle px-2 py-0.5 rounded-md text-[10px] font-mono-tech font-bold border transition cursor-pointer ${
+                            gate.enabled
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                                : 'bg-slate-800 text-slate-400 border-slate-600/60'
+                        }">${gate.enabled ? 'ON' : 'OFF'}</button>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2.5">
+                    <input type="range" min="0" max="100" step="1" value="${gate.targetPct}" class="gate-slider flex-1">
+                    <span class="gate-pct w-9 text-right text-[11px] font-mono-tech font-semibold text-slate-200">${gate.targetPct}%</span>
+                </div>
+            `;
+            gatesContainer.appendChild(card);
+
+            const toggleBtn = card.querySelector('.gate-toggle');
+            const slider = card.querySelector('.gate-slider');
+            const pctSpan = card.querySelector('.gate-pct');
+            const qSpan = card.querySelector('.gate-q');
+            const dotSpan = card.querySelector('.gate-dot');
+
+            toggleBtn.addEventListener('click', () => {
+                gate.enabled = !gate.enabled;
+                if (gate.enabled && gate.targetPct === 0) {
+                    gate.targetPct = 50;
+                } else if (!gate.enabled) {
+                    gate.targetPct = 0;
+                }
+                syncGateUI(idx);
+            });
+
+            slider.addEventListener('input', (e) => {
+                const val = Number(e.target.value);
+                gate.targetPct = val;
+                gate.enabled = val > 0;
+                syncGateUI(idx);
+            });
+
+            gateControlsUI.push({ toggleBtn, slider, pctSpan, qSpan, dotSpan });
+            syncGateUI(idx);
+        });
+
+        function syncGateUI(idx) {
+            const gate = state.gates[idx];
+            const ui = gateControlsUI[idx];
+            ui.slider.value = gate.targetPct;
+            ui.pctSpan.textContent = `${Math.round(gate.targetPct)}%`;
+            ui.toggleBtn.textContent = gate.enabled ? 'ON' : 'OFF';
+            ui.toggleBtn.className = `gate-toggle px-2 py-0.5 rounded-md text-[10px] font-mono-tech font-bold border transition cursor-pointer ${
+                gate.enabled
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                    : 'bg-slate-800 text-slate-400 border-slate-600/60'
+            }`;
+            ui.dotSpan.className = `gate-dot w-2 h-2 rounded-full ${
+                gate.enabled ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-rose-500'
+            }`;
+        }
+
+        // Reservoir Storage Slider (Default 85.78% = 94,490 ML / 1,10,133 ML)
+        const reservoirSlider = document.getElementById('reservoirSlider');
+        const reservoirLevelText = document.getElementById('reservoirLevelText');
+        const storagePctDisplay = document.getElementById('storagePctDisplay');
+        const elevBadgeText = document.getElementById('elevBadgeText');
+
+        function updateReservoirStorageUI() {
+            const pct = state.storagePct;
+            const storedML = Math.round((pct / 100) * MAX_CAPACITY_ML);
+            // Map storage % to elevation 634m (Dead) -> 648m (FRL), calibrating 85.78% -> 646.0m
+            const elevM = 634.0 + (pct / 100) * 14.0;
+            reservoirLevelText.textContent = `${elevM.toFixed(1)}m (${storedML.toLocaleString('en-IN')} / 1,10,133 ML)`;
+            storagePctDisplay.textContent = `${pct.toFixed(2)}%`;
+            elevBadgeText.textContent = `${Math.round(elevM)}m`;
+
+            // Adjust 3D reservoir water elevation (15.8m at 0% -> 20.3m at 100%)
+            if (reservoirMesh) {
+                reservoirMesh.position.y = 15.8 + (pct / 100) * 4.5;
+            }
+        }
+
+        reservoirSlider.addEventListener('input', (e) => {
+            state.storagePct = parseFloat(e.target.value);
+            updateReservoirStorageUI();
+        });
+        updateReservoirStorageUI();
+
+        // Preset Buttons
+        document.getElementById('presetAllOff').addEventListener('click', () => {
+            state.gates.forEach((g, i) => { g.enabled = false; g.targetPct = 0; syncGateUI(i); });
+        });
+        document.getElementById('presetMid3').addEventListener('click', () => {
+            state.gates.forEach((g, i) => {
+                const on = i >= 1 && i <= 3;
+                g.enabled = on;
+                g.targetPct = on ? (i === 2 ? 75 : 50) : 0;
+                syncGateUI(i);
+            });
+        });
+        document.getElementById('presetAll100').addEventListener('click', () => {
+            state.gates.forEach((g, i) => { g.enabled = true; g.targetPct = 100; syncGateUI(i); });
+        });
+
+        // Mobile Drawer Toggle
+        const controlDrawer = document.getElementById('controlDrawer');
+        document.getElementById('togglePanelBtn').addEventListener('click', () => {
+            controlDrawer.classList.toggle('-translate-x-[115%]');
+        });
+
+        // Dusk / Day Theme Toggle
+        const themeToggleBtn = document.getElementById('themeToggleBtn');
+        const themeIcon = document.getElementById('themeIcon');
+        const themeLabel = document.getElementById('themeLabel');
+
+        themeToggleBtn.addEventListener('click', () => {
+            state.isDusk = !state.isDusk;
+            if (state.isDusk) {
+                scene.background.setHex(0x162235);
+                scene.fog.color.setHex(0x162235);
+                sunLight.color.setHex(0xfb923c);
+                sunLight.intensity = 0.72;
+                hemiLight.intensity = 0.45;
+                reservoirMat.uniforms.uIsDusk.value = 1.0;
+                themeIcon.className = 'w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]';
+                themeLabel.textContent = 'DAY MODE';
+            } else {
+                scene.background.setHex(0xc7d9e5);
+                scene.fog.color.setHex(0xc7d9e5);
+                sunLight.color.setHex(0xfff6e5);
+                sunLight.intensity = 1.25;
+                hemiLight.intensity = 0.92;
+                reservoirMat.uniforms.uIsDusk.value = 0.0;
+                themeIcon.className = 'w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]';
+                themeLabel.textContent = 'DUSK MODE';
+            }
+        });
+
+        // =========================================================================
+        // 8. CAMERA PRESETS & SMOOTH FLIGHT TRANSITIONS
+        // =========================================================================
+        const cameraPresets = {
+            panorama: () => {
+                const posW = damLocalToWorld(38, 128);
+                const tgtW = damLocalToWorld(34, 6);
+                return { pos: new THREE.Vector3(posW.x, 68, posW.z), target: new THREE.Vector3(tgtW.x, 12, tgtW.z) };
+            },
+            spillway: () => {
+                const posW = damLocalToWorld(-4, 62);
+                const tgtW = damLocalToWorld(34, 8);
+                return { pos: new THREE.Vector3(posW.x, 26, posW.z), target: new THREE.Vector3(tgtW.x, 11, tgtW.z) };
+            },
+            crest: () => {
+                const posW = damLocalToWorld(-18, -2);
+                const tgtW = damLocalToWorld(48, 4);
+                return { pos: new THREE.Vector3(posW.x, 30, posW.z), target: new THREE.Vector3(tgtW.x, 21, tgtW.z) };
+            },
+            reservoir: () => {
+                const posW = damLocalToWorld(45, -145);
+                const tgtW = damLocalToWorld(25, 10);
+                return { pos: new THREE.Vector3(posW.x, 75, posW.z), target: new THREE.Vector3(tgtW.x, 16, tgtW.z) };
+            },
+            aerial: () => {
+                return { pos: new THREE.Vector3(-180, 420, 260), target: new THREE.Vector3(-140, 14, -90) };
+            }
+        };
+
+        let camAnim = null;
+        function setCameraPreset(key) {
+            state.activeCam = key;
+            const p = cameraPresets[key]();
+            camAnim = {
+                startPos: camera.position.clone(),
+                endPos: p.pos,
+                startTarget: controls.target.clone(),
+                endTarget: p.target,
+                progress: 0
+            };
+            document.querySelectorAll('.cam-btn').forEach(btn => {
+                const active = btn.dataset.cam === key;
+                btn.className = `cam-btn px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap border transition cursor-pointer ${
+                    active
+                        ? 'bg-sky-500/25 text-sky-200 border-sky-400/50'
+                        : 'text-slate-300 hover:bg-slate-800/80 border-transparent'
+                }`;
+            });
+        }
+
+        document.querySelectorAll('.cam-btn').forEach(btn => {
+            btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+        });
+
+        // Initialize starting Panorama camera
+        const initCam = cameraPresets.panorama();
+        camera.position.copy(initCam.pos);
+        controls.target.copy(initCam.target);
+        controls.update();
+
+        // =========================================================================
+        // 9. KML AOI GEOREFERENCED MINIMAP RADAR
+        // =========================================================================
+        const minimapCanvas = document.getElementById('minimapCanvas');
+        const mCtx = minimapCanvas.getContext('2d');
+        const cursorCoordText = document.getElementById('cursorCoordText');
+
+        function drawKmlMinimap() {
+            const w = minimapCanvas.width;
+            const h = minimapCanvas.height;
+            mCtx.clearRect(0, 0, w, h);
+
+            // Compute KML AOI bounding box in world coordinates
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+            aoiPolyWorld.forEach(p => {
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.z < minZ) minZ = p.z;
+                if (p.z > maxZ) maxZ = p.z;
+            });
+
+            const pad = 12;
+            const scaleX = (w - pad * 2) / (maxX - minX);
+            const scaleZ = (h - pad * 2) / (maxZ - minZ);
+            const s = Math.min(scaleX, scaleZ);
+            const offX = (w - (maxX - minX) * s) * 0.5;
+            const offZ = (h - (maxZ - minZ) * s) * 0.5;
+
+            const toMap = (wx, wz) => ({
+                mx: offX + (wx - minX) * s,
+                my: offZ + (wz - minZ) * s
+            });
+
+            // Draw AOI Outer Frame
+            mCtx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+            mCtx.lineWidth = 1.2;
+            mCtx.beginPath();
+            aoiPolyWorld.forEach((p, idx) => {
+                const { mx, my } = toMap(p.x, p.z);
+                if (idx === 0) mCtx.moveTo(mx, my);
+                else mCtx.lineTo(mx, my);
+            });
+            mCtx.closePath();
+            mCtx.stroke();
+
+            // Draw KML Reservoir Shoreline Fill
+            mCtx.fillStyle = 'rgba(14, 116, 144, 0.65)';
+            mCtx.strokeStyle = '#38bdf8';
+            mCtx.lineWidth = 1.4;
+            mCtx.beginPath();
+            reservoirPolyWorld.forEach((p, idx) => {
+                const { mx, my } = toMap(p.x, p.z);
+                if (idx === 0) mCtx.moveTo(mx, my);
+                else mCtx.lineTo(mx, my);
+            });
+            mCtx.closePath();
+            mCtx.fill();
+            mCtx.stroke();
+
+            // Draw Dam Axis Line
+            const damS = damLocalToWorld(-74, 0);
+            const damN = damLocalToWorld(74, 0);
+            const p1 = toMap(damS.x, damS.z);
+            const p2 = toMap(damN.x, damN.z);
+            mCtx.strokeStyle = '#f43f5e';
+            mCtx.lineWidth = 2.6;
+            mCtx.beginPath();
+            mCtx.moveTo(p1.mx, p1.my);
+            mCtx.lineTo(p2.mx, p2.my);
+            mCtx.stroke();
+
+            // Draw Camera Position Dot
+            const camP = toMap(camera.position.x, camera.position.z);
+            mCtx.fillStyle = '#fde047';
+            mCtx.beginPath();
+            mCtx.arc(Math.max(4, Math.min(w - 4, camP.mx)), Math.max(4, Math.min(h - 4, camP.my)), 3.2, 0, Math.PI * 2);
+            mCtx.fill();
+        }
+
+        // =========================================================================
+        // 10. MAIN REAL-TIME SIMULATION & RENDER LOOP
+        // =========================================================================
+        const totalOutflowM3sEl = document.getElementById('totalOutflowM3s');
+        const totalOutflowCfsEl = document.getElementById('totalOutflowCfs');
+        const activeGatesBadgeEl = document.getElementById('activeGatesBadge');
+
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const elapsed = clock.getElapsedTime();
+
+            // Smooth camera transitions
+            if (camAnim) {
+                camAnim.progress = Math.min(1, camAnim.progress + dt * 1.45);
+                const ease = 1 - Math.pow(1 - camAnim.progress, 3);
+                camera.position.lerpVectors(camAnim.startPos, camAnim.endPos, ease);
+                controls.target.lerpVectors(camAnim.startTarget, camAnim.endTarget, ease);
+                if (camAnim.progress >= 1) camAnim = null;
+            }
+            controls.update();
+
+            // Hydraulic Head Factor (Sill 643m -> FRL 648m)
+            const elevM = 634.0 + (state.storagePct / 100) * 14.0;
+            const headAboveSill = Math.max(0, elevM - 643.0);
+            const headFactor = Math.sqrt(headAboveSill / 5.0);
+
+            let totalQ = 0;
+            let openCount = 0;
+            const gateFlows = [];
+
+            state.gates.forEach((gate, i) => {
+                // Smooth actuator hoist movement
+                gate.currentPct += (gate.targetPct - gate.currentPct) * Math.min(1, dt * 4.5);
+                if (Math.abs(gate.targetPct - gate.currentPct) < 0.05) gate.currentPct = gate.targetPct;
+
+                const openFrac = gate.currentPct / 100;
+                const q = openFrac * MAX_GATE_Q * Math.max(0.25, headFactor);
+                gate.qM3s = q;
+                totalQ += q;
+                if (gate.currentPct > 0.5) openCount++;
+
+                gateControlsUI[i].qSpan.textContent = `${q.toFixed(1)} m³/s`;
+
+                // Rotate Radial Tainter Gate upward around trunnion pivot
+                if (radialGatePivots[i]) {
+                    radialGatePivots[i].rotation.x = -openFrac * 0.52;
+                }
+
+                // Update Ogee Waterfall Curtain
+                const wfMesh = ogeeWaterfallMeshes[i];
+                if (wfMesh) {
+                    const effectiveFlow = openFrac * Math.max(0.35, headFactor);
+                    gateFlows.push(effectiveFlow);
+                    wfMesh.visible = effectiveFlow > 0.005;
+                    wfMesh.scale.x = 0.45 + effectiveFlow * 0.55;
+                    wfMesh.material.uniforms.uTime.value = elapsed;
+                    wfMesh.material.uniforms.uFlow.value = effectiveFlow;
+                }
+            });
+
+            // Update SCADA Telemetry Readouts
+            totalOutflowM3sEl.textContent = totalQ.toFixed(1);
+            totalOutflowCfsEl.textContent = Math.round(totalQ * 35.3147).toLocaleString('en-US');
+            activeGatesBadgeEl.textContent = `${openCount} / ${NUM_GATES} GATES OPEN`;
+
+            // Update Water Shaders
+            if (reservoirMat) reservoirMat.uniforms.uTime.value = elapsed;
+            if (canalNallahMat) canalNallahMat.uniforms.uTime.value = elapsed;
+            if (nallahOutletMat) nallahOutletMat.uniforms.uTime.value = elapsed;
+
+            const normalizedTotalFlow = totalQ / (NUM_GATES * MAX_GATE_Q);
+            if (chuteMat) {
+                chuteMat.uniforms.uTime.value = elapsed;
+                chuteMat.uniforms.uGateFlows.value = gateFlows;
+                chuteMat.uniforms.uTotalFlow.value = normalizedTotalFlow;
+            }
+
+            // Animate Volumetric Foggy Mist & Plunge-Zone Foam Particles
+            if (sprayParticles && sprayGeo) {
+                const posArr = sprayGeo.attributes.position.array;
+                sprayParticles.visible = normalizedTotalFlow > 0.002;
+                for (let i = 0; i < sprayVelocities.length; i++) {
+                    const v = sprayVelocities[i];
+                    const gFlow = gateFlows[v.bayIdx] || 0;
+                    const idx3 = i * 3;
+                    if (gFlow <= 0.005) {
+                        posArr[idx3 + 1] = -50; // Hide inactive bay mist
+                        continue;
+                    }
+                    if (posArr[idx3 + 1] < 0) {
+                        posArr[idx3 + 1] = 2.6 + Math.random() * 2.5;
+                    }
+                    posArr[idx3] += v.vx + Math.sin(elapsed * 2.2 + v.phase) * 0.025;
+                    posArr[idx3 + 1] += v.vy * (0.6 + gFlow * 0.8);
+                    posArr[idx3 + 2] += v.vz * (0.7 + gFlow * 1.1);
+
+                    // Respawn in plunge boil zone
+                    if (posArr[idx3 + 1] > 6.5 + gFlow * 4.5 || posArr[idx3 + 2] > 28.0 + gFlow * 18.0) {
+                        posArr[idx3] = SPILLWAY_LOCAL_X + gateBayX[v.bayIdx] + (Math.random() - 0.5) * (4.0 + gFlow * 3.0);
+                        posArr[idx3 + 1] = 2.4 + Math.random() * 1.4;
+                        posArr[idx3 + 2] = 12.2 + Math.random() * 4.5;
+                    }
+                }
+                sprayGeo.attributes.position.needsUpdate = true;
+            }
+
+            // Update KML Radar Minimap & Live Coordinates
+            const targetGeo = worldToLonLat(controls.target.x, controls.target.z);
+            cursorCoordText.textContent = `${targetGeo.lat.toFixed(4)}°N, ${targetGeo.lon.toFixed(4)}°E`;
+            drawKmlMinimap();
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        window.onload = function () {
+            animate();
+        };
+    </script>
+</body>
+</html>

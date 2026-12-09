@@ -89,6 +89,72 @@ Preview a weather state while keeping the live temperature and wind:
 - Weather: [Open-Meteo](https://open-meteo.com/) (free for non-commercial use)
 - Pimpalgaon Joga Dam: terrain from FABDEM V1-2 (30 m, raw) via the JalNetra API, with SRTM for the bank exposed in Feb 2000; shoreline, dam, bridges, buildings, roads, rivers and land use from [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL); silt from Sentinel-2 L2A
 
+## Dam Discharge Simulator (demo)
+
+Separate Vite entry for a fictional three-gate gravity dam with independent sluice control and **SIMULATED** discharge estimates.
+
+### Run
+
+```bash
+npm install
+npm run generate:dam
+npm run dev
+```
+
+Open http://localhost:5173/simulator.html
+
+Production:
+
+```bash
+npm run build
+npm run preview
+```
+
+Then open `/simulator.html`.
+
+### Regenerate the GLB
+
+Shared dimensions live in `config/dam.json` (used by Blender, the Node exporter, and the app).
+
+**Node fallback (used in this environment — Blender was not installed):**
+
+```bash
+npm run generate:dam
+```
+
+**Blender (preferred when installed) — Windows example:**
+
+```bat
+"C:\Program Files\Blender Foundation\Blender 4.2\blender.exe" --background --python blender\build_dam.py
+```
+
+Or if `blender` is on PATH:
+
+```bash
+blender --background --python blender/build_dam.py
+```
+
+Output: `public/models/dam.glb` with nodes `DamStructure`, `Gate_01`–`Gate_03`, outlets, chute anchors, `ReservoirSurface`, `TailwaterSurface`.
+
+### Discharge check
+
+```bash
+npm run test:discharge
+```
+
+Demo formula (free-flow sluice): `Q = Cd · b · a · √(2 g H1)`. Submerged conditions beyond the configured limit are flagged in the UI and return 0 until a real rating curve is wired in (`config/dam.json` → `hydraulics.ratingCurveHook`).
+
+### Simulator layout
+
+```
+config/dam.json              Shared geometry + hydraulics
+blender/build_dam.py         Blender procedural exporter
+scripts/generate_dam_glb.mjs Node GLB fallback
+public/models/dam.glb        Loadable model
+src/simulator/               Three.js + React UI
+simulator.html               App entry
+```
+
 ## Notes
 
 - Satellite depth and silt values are **relative estimates**, not survey-grade measurements.

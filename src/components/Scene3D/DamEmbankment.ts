@@ -1,7 +1,24 @@
 import * as THREE from 'three';
 import { ChapoliData, DamGeometry } from '../../types/reservoir';
-import { elevationToSceneY, verticalDatumOf } from '../../utils/coordinates';
+import { DAM_DS_CLEAR_M, damCorridorHalfWidthM, displayGroundElevation, elevationToSceneY, nearestCellIndex, verticalDatumOf } from '../../utils/coordinates';
 import { SedimentAnalysisEngine } from '../../utils/sedimentAnalysis';
+
+/** One localized spillway bay (ASSUMED placement from dam_geometry.spillway). */
+export interface SpillwayBayGeom {
+  id: string;
+  label: string;
+  index: number;
+  width_m: number;
+  height_m: number;
+  travel_m: number;
+  crest_m: number;
+  halfWidth: number;
+  /** Scene-space chute samples from under the gate to the downstream toe */
+  chute: THREE.Vector3[];
+  across: THREE.Vector3;
+  gate: THREE.Mesh;
+  closedY: number;
+}
 
 export interface DamEmbankmentOptions {
   verticalExaggeration: number;
@@ -11,6 +28,8 @@ export interface DamEmbankmentOptions {
   waterRefLevel?: number | null;
   /** Underwater-only vertical scale (Pimpalgaon excavated basin) */
   basinExaggeration?: number | null;
+  /** Leave a crest-road opening for the gated simulator dam so earthfill does not cut the bays. */
+  crestGap?: { x: number; z: number; halfLength_m: number } | null;
 }
 
 export class DamEmbankment {
@@ -28,6 +47,7 @@ export class DamEmbankment {
   private annotationGroup: THREE.Group | null = null;
   private markersVisible = false;
   private markerObjects: THREE.Object3D[] = [];
+  private spillwayBays: SpillwayBayGeom[] = [];
   /** Optional scene-display ground (e.g. visually stretched bed); crest/engineering stay on real MSL. */
   private visualGroundFn: ((x: number, z: number) => number | null) | null = null;
 
@@ -51,6 +71,7 @@ export class DamEmbankment {
 
   public buildDam() {
     if (!this.data.dam_geometry) return;
+    this.spillwayBays = [];
     // Clear previous objects
     while (this.group.children.length > 0) {
       const obj = this.group.children[0];
@@ -269,14 +290,18 @@ export class DamEmbankment {
     // Dam axis / curb Line overlays removed — solid crest mesh carries the geometry.
   }
 
-  /** Same hills/bed transform as terrain (landscape above water, basin below). */
-  private sceneY(elev: number): number {
+  /**
+   * Same hills/bed transform as terrain (landscape above water, basin below).
+   * basinWeight: 1 = reservoir side (stretched like the bed), 0 = downstream valley (landscape scale).
+   */
+  private sceneY(elev: number, basinWeight?: number): number {
     return elevationToSceneY(
       elev,
       this.options.verticalExaggeration,
       verticalDatumOf(this.data.dem),
       this.options.waterRefLevel ?? null,
-      this.options.basinExaggeration ?? null
+      this.options.basinExaggeration ?? null,
+      basinWeight
     );
   }
 
@@ -294,7 +319,7 @@ export class DamEmbankment {
     const base =
       kind === 'earth' ? [148, 112, 78] :
       kind === 'grass' ? [112, 118, 72] :
-      kind === 'riprap' ? [72, 70, 68] :
+      kind === 'riprap' ? [150, 146, 138] :
       kind === 'asphalt' ? [78, 74, 68] :
       [168, 170, 172];
     ctx.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`;
@@ -386,7 +411,9 @@ export class DamEmbankment {
    */
   private buildProfiledDam() {
     const g = this.damGeom;
-    const sy = (elev: number) => this.sceneY(elev);
+    // Upstream face (role 1) sits on the stretched basin bed; the downstream face and toe (roles 2, 3)
+    // stand on the valley at landscape scale, like the terrain there.
+    const sy = (elev: number, role?: number) => this.sceneY(elev, role === 1 || role === 4 ? 1 : role === 2 || role === 3 ? 0 : undefined);
     const crest = g.topOfDam_m;
     const hw = Math.max(3.5, g.crestWidth_m / 2);
     // Earthfill H:V (ASSUMED): broad shoulders matching Google Earth embankment
@@ -453,11 +480,52 @@ export class DamEmbankment {
     const path = stations.slice(first, last + 1);
     if (path.length < 4) return;
 
+    const insertStationAt = (ch: number) => {
+      if (ch <= path[0].ch || ch >= path[path.length - 1].ch) return;
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = path[i];
+        const b = path[i + 1];
+        if (ch < a.ch || ch > b.ch) continue;
+        if (Math.abs(a.ch - ch) < 0.4 || Math.abs(b.ch - ch) < 0.4) return;
+        const t = (ch - a.ch) / Math.max(1e-3, b.ch - a.ch);
+        const ux = a.ux + (b.ux - a.ux) * t;
+        const uz = a.uz + (b.uz - a.uz) * t;
+        const un = Math.hypot(ux, uz) || 1;
+        path.splice(i + 1, 0, {
+          x: a.x + (b.x - a.x) * t,
+          z: a.z + (b.z - a.z) * t,
+          ch,
+          ux: ux / un,
+          uz: uz / un,
+          found: a.found + (b.found - a.found) * t,
+          h: a.h + (b.h - a.h) * t
+        });
+        return;
+      }
+    };
+    if (this.options.crestGap) {
+      let gCh = path[0].ch;
+      let bd = Infinity;
+      const gx = this.options.crestGap.x;
+      const gz = this.options.crestGap.z;
+      for (const st of path) {
+        const d = Math.hypot(st.x - gx, st.z - gz);
+        if (d < bd) {
+          bd = d;
+          gCh = st.ch;
+        }
+      }
+      insertStationAt(gCh - this.options.crestGap.halfLength_m);
+      insertStationAt(gCh + this.options.crestGap.halfLength_m);
+    }
+
+    const corridorHalf = damCorridorHalfWidthM(g);
     const FACE = 20; // dense crest→toe samples on the spillway face
+    const APRON = 6; // ground-hugging samples beyond the downstream toe
     type Pt = { x: number; z: number; e: number; role: number; d: number };
     // role: 0 crest, 1 US face, 2 DS spillway, 3 toe apron
     type Ring = {
-      ch: number; pts: Pt[]; ux: number; uz: number;
+      ch: number; pts: Pt[]; usApron: Pt[]; ux: number; uz: number;
       dx: number; dz: number; h: number; found: number; dsRun: number;
     };
     const rings: Ring[] = [];
@@ -469,15 +537,16 @@ export class DamEmbankment {
       // Forced broad embankment face (~2H:1V) — never collapse onto crest ridge DEM
       const dsRun = Math.max(hw + dsSlope * h, hw + Math.max(48, h * 1.9));
 
-      const sampleToe = (nx: number, nz: number, dFixed: number) => {
+      const sampleToe = (nx: number, nz: number, dFixed: number, onGround: boolean) => {
         const x = st.x + nx * dFixed;
         const z = st.z + nz * dFixed;
         const gE = engGround(x, z);
-        const e = gE != null ? Math.min(st.found, gE) : st.found;
+        // Downstream toe lands on the valley floor (slightly embedded) so the face meets the ground
+        const e = gE != null ? (onGround ? gE - 0.3 : Math.min(st.found, gE)) : st.found;
         return { x, z, e: Math.min(e, crest - 1.5), d: dFixed };
       };
-      const toeUp = sampleToe(st.ux, st.uz, usRun);
-      const toeDn = sampleToe(-st.ux, -st.uz, dsRun);
+      const toeUp = sampleToe(st.ux, st.uz, usRun, false);
+      const toeDn = sampleToe(-st.ux, -st.uz, dsRun, true);
 
       const pts: Pt[] = [];
       // Upstream face: toe → near crest (role 1)
@@ -503,29 +572,69 @@ export class DamEmbankment {
           d
         });
       }
-      // Downstream apron beyond toe (role 3)
-      pts.push({
-        x: toeDn.x - st.ux * 6,
-        z: toeDn.z - st.uz * 6,
-        e: toeDn.e,
-        role: 3,
-        d: toeDn.d + 6
-      });
+      // Ground apron beyond the toe (role 3): follows the valley floor out past the cleared terrain cells
+      const apronEnd = Math.max(toeDn.d + 8, DAM_DS_CLEAR_M + 48);
+      for (let k = 1; k <= APRON; k++) {
+        const d = toeDn.d + ((apronEnd - toeDn.d) * k) / APRON;
+        const x = st.x - st.ux * d;
+        const z = st.z - st.uz * d;
+        const gE = engGround(x, z);
+        pts.push({ x, z, e: Math.min(crest - 1.5, (gE ?? toeDn.e) + 0.05), role: 3, d });
+      }
+      // Bed apron beyond the upstream toe (role 4): covers the cleared corridor where the dam is low and narrow
+      const usApron: Pt[] = [{ ...pts[0] }];
+      const usEnd = Math.max(toeUp.d + 8, corridorHalf + 48);
+      for (let k = 1; k <= APRON; k++) {
+        const d = toeUp.d + ((usEnd - toeUp.d) * k) / APRON;
+        const x = st.x + st.ux * d;
+        const z = st.z + st.uz * d;
+        const gE = engGround(x, z);
+        usApron.push({ x, z, e: Math.min(crest - 1.5, (gE ?? toeUp.e) + 0.05), role: 4, d });
+      }
       rings.push({
-        ch: st.ch, pts, ux: st.ux, uz: st.uz,
+        ch: st.ch, pts, usApron, ux: st.ux, uz: st.uz,
         dx: -st.ux, dz: -st.uz, h, found: st.found, dsRun
       });
     }
+
+    const gap = this.options.crestGap;
+    let gapCh: number | null = null;
+    if (gap) {
+      let best = Infinity;
+      for (const st of stations) {
+        const d = Math.hypot(st.x - gap.x, st.z - gap.z);
+        if (d < best) {
+          best = d;
+          gapCh = st.ch;
+        }
+      }
+    }
+    const segments: Ring[][] = [];
+    if (gapCh == null || !gap) {
+      segments.push(rings);
+    } else {
+      let cur: Ring[] = [];
+      for (const ring of rings) {
+        if (Math.abs(ring.ch - gapCh) < gap.halfLength_m) {
+          if (cur.length >= 4) segments.push(cur);
+          cur = [];
+        } else {
+          cur.push(ring);
+        }
+      }
+      if (cur.length >= 4) segments.push(cur);
+    }
+    if (!segments.length) return;
 
     // pts: [0..FACE-1]=US, [FACE-1 last US], [FACE]=crestUS, [FACE+1]=crestDS, then FACE DS samples, apron
     const iCrestUS = FACE - 1 + 1; // = FACE after FACE US samples (indices 0..FACE-1)
     const iCrestDS = iCrestUS + 1;
     const iDsStart = iCrestDS;
 
-    // Earth crest road / dry soil US / charcoal riprap DS / earth toe
+    // Earth crest road / dry soil US / grey stone-pitched DS / earth toe
     const earthCrest = [0.52, 0.46, 0.38];
     const earthUS = [0.48, 0.40, 0.30];
-    const riprapDS = [0.30, 0.29, 0.28];
+    const riprapDS = [0.86, 0.83, 0.77];
     const earthToe = [0.40, 0.34, 0.26];
     const roleColor = (role: number) => {
       if (role === 0) return earthCrest;
@@ -534,19 +643,19 @@ export class DamEmbankment {
       return riprapDS;
     };
 
-    const buildStrip = (rowFrom: number, rowCount: number, flip = false) => {
+    const buildStrip = (seg: Ring[], rowFrom: number, rowCount: number, flip = false) => {
       const V: number[] = [];
       const C: number[] = [];
       const UV: number[] = [];
       const I: number[] = [];
-      for (let si = 0; si < rings.length; si++) {
-        const ring = rings[si];
+      for (let si = 0; si < seg.length; si++) {
+        const ring = seg[si];
         const base = V.length / 3;
         for (let r = 0; r < rowCount; r++) {
           const pt = ring.pts[rowFrom + r];
           const col = roleColor(pt.role);
           const yOff = pt.role === 0 ? 0.15 : 0;
-          V.push(pt.x, sy(pt.e) + yOff, pt.z);
+          V.push(pt.x, sy(pt.e, pt.role) + yOff, pt.z);
           // Irregular stone mottling on riprap (not concrete streaks)
           const mottled = pt.role === 2
             ? 0.86 + 0.14 * Math.sin(ring.ch * 0.07 + r * 0.55) * Math.sin(ring.ch * 0.021)
@@ -570,12 +679,65 @@ export class DamEmbankment {
       return { V, C, UV, I };
     };
 
-    // US strip includes US face + crest US edge
-    const usStrip = buildStrip(0, iCrestUS + 1, true);
-    const crestStrip = buildStrip(iCrestUS, 2, false);
-    // DS strip: crest DS edge through spillway + apron (broad face)
-    const dsRows = rings[0].pts.length - iDsStart;
-    const dsStrip = buildStrip(iDsStart, dsRows, false);
+    const mergeStrips = (parts: { V: number[]; C: number[]; UV: number[]; I: number[] }[]) => {
+      const V: number[] = [];
+      const C: number[] = [];
+      const UV: number[] = [];
+      const I: number[] = [];
+      for (const p of parts) {
+        const base = V.length / 3;
+        V.push(...p.V);
+        C.push(...p.C);
+        UV.push(...p.UV);
+        for (const idx of p.I) I.push(idx + base);
+      }
+      return { V, C, UV, I };
+    };
+
+    const usStrip = mergeStrips(segments.map((seg) => buildStrip(seg, 0, iCrestUS + 1, true)));
+    const crestStrip = mergeStrips(segments.map((seg) => buildStrip(seg, iCrestUS, 2, false)));
+    const dsRows = FACE + 1;
+    const dsStrip = mergeStrips(segments.map((seg) => buildStrip(seg, iDsStart, dsRows, false)));
+    // Toe → apron, coloured like the surrounding terrain so it reads as ground, not dam
+    const iToe = iDsStart + FACE;
+    const apronStrip = mergeStrips(segments.map((seg) => buildStrip(seg, iToe, APRON + 1, false)));
+    const usApronStrip = mergeStrips(segments.map((seg) => {
+      const V: number[] = [];
+      const C: number[] = [];
+      const UV: number[] = [];
+      const I: number[] = [];
+      const n = APRON + 1;
+      for (let si = 0; si < seg.length; si++) {
+        const base = V.length / 3;
+        for (const pt of seg[si].usApron) {
+          V.push(pt.x, sy(pt.e, 4), pt.z);
+          C.push(earthUS[0], earthUS[1], earthUS[2]);
+          UV.push(0, 0);
+        }
+        if (si > 0) {
+          const a0 = base - n;
+          for (let r = 0; r < n - 1; r++) I.push(a0 + r, base + r, a0 + r + 1, a0 + r + 1, base + r, base + r + 1);
+        }
+      }
+      return { V, C, UV, I };
+    }));
+    {
+      // one ground mesh for both aprons
+      const off = apronStrip.V.length / 3;
+      apronStrip.V.push(...usApronStrip.V);
+      apronStrip.C.push(...usApronStrip.C);
+      apronStrip.UV.push(...usApronStrip.UV);
+      for (const idx of usApronStrip.I) apronStrip.I.push(idx + off);
+    }
+    const lc = this.data.landcover_colors;
+    for (let v = 0; v < apronStrip.V.length / 3; v++) {
+      const ci = nearestCellIndex(apronStrip.V[v * 3], apronStrip.V[v * 3 + 2]);
+      if (lc && ci >= 0 && lc.length >= ci * 3 + 3) {
+        apronStrip.C[v * 3] = lc[ci * 3];
+        apronStrip.C[v * 3 + 1] = lc[ci * 3 + 1];
+        apronStrip.C[v * 3 + 2] = lc[ci * 3 + 2];
+      }
+    }
 
     // Abutment end walls as lofted quads (no dark underside fan)
     const capV: number[] = [];
@@ -583,12 +745,12 @@ export class DamEmbankment {
     const capUV: number[] = [];
     const capI: number[] = [];
     const addEndWall = (ring: Ring, reverse: boolean) => {
-      const n = ring.pts.length;
+      const n = iDsStart + FACE + 1; // crest section only, not the ground apron
       const base = capV.length / 3;
       for (let p = 0; p < n; p++) {
         const pt = ring.pts[p];
         const col = roleColor(pt.role);
-        capV.push(pt.x, sy(pt.e), pt.z);
+        capV.push(pt.x, sy(pt.e, pt.role), pt.z);
         capC.push(col[0] * 0.92, col[1] * 0.92, col[2] * 0.92);
         capUV.push(p * 0.05, 0);
       }
@@ -599,7 +761,7 @@ export class DamEmbankment {
       for (let p = 0; p < n; p++) {
         const pt = ring.pts[p];
         const col = roleColor(pt.role);
-        capV.push(pt.x + ax, sy(pt.e), pt.z + az);
+        capV.push(pt.x + ax, sy(pt.e, pt.role), pt.z + az);
         capC.push(col[0] * 0.85, col[1] * 0.85, col[2] * 0.85);
         capUV.push(p * 0.05, 1);
       }
@@ -615,8 +777,10 @@ export class DamEmbankment {
         }
       }
     };
-    addEndWall(rings[0], true);
-    addEndWall(rings[rings.length - 1], false);
+    for (const seg of segments) {
+      addEndWall(seg[0], true);
+      addEndWall(seg[seg.length - 1], false);
+    }
 
     const riprapTex = this.makeDamTexture('riprap', 512);
     const earthTex = this.makeDamTexture('earth', 256);
@@ -664,32 +828,80 @@ export class DamEmbankment {
     this.downstreamMesh = mk(dsStrip.V, dsStrip.C, dsStrip.UV, dsStrip.I, 'downstream_riprap_face', 0.97, riprapTex, 1.35);
     this.crestMesh = mk(crestStrip.V, crestStrip.C, crestStrip.UV, crestStrip.I, 'crest_maintenance_road', 0.9, roadTex, 0.28);
     mk(capV, capC, capUV, capI, 'abutment_endwall', 0.93, earthTex, 0.4);
+    if (apronStrip.I.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(apronStrip.V), 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(apronStrip.C), 3));
+      geo.setIndex(apronStrip.I);
+      geo.computeVertexNormals();
+      // Pushed back in depth: where the real terrain exists it wins; the apron shows only in the cleared gap
+      const apron = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        vertexColors: true, roughness: 0.96, metalness: 0.02, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4
+      }));
+      apron.receiveShadow = true;
+      apron.userData = { isDam: true, component: 'downstream_toe_ground' };
+      this.group.add(apron);
+    }
+
+    if (gap && gapCh != null) {
+      const joinV: number[] = [];
+      const joinC: number[] = [];
+      const joinUV: number[] = [];
+      const joinI: number[] = [];
+      const crestY = sy(crest + 0.35);
+      for (const seg of segments) {
+        for (const ring of [seg[0], seg[seg.length - 1]]) {
+          const us = ring.pts[iCrestUS];
+          const ds = ring.pts[iCrestDS];
+          const mx = (us.x + ds.x) * 0.5;
+          const mz = (us.z + ds.z) * 0.5;
+          const vx = gap.x - mx;
+          const vz = gap.z - mz;
+          const dist = Math.hypot(vx, vz);
+          if (dist < 3 || dist > gap.halfLength_m + 30) continue;
+          const nx = vx / dist;
+          const nz = vz / dist;
+          const reach = Math.min(12, Math.max(6, dist * 0.22));
+          const base = joinV.length / 3;
+          const y0 = sy(us.e) + 0.22;
+          joinV.push(us.x, y0, us.z, ds.x, y0, ds.z, us.x + nx * reach, crestY, us.z + nz * reach, ds.x + nx * reach, crestY, ds.z + nz * reach);
+          for (let k = 0; k < 4; k++) joinC.push(earthCrest[0], earthCrest[1], earthCrest[2]);
+          joinUV.push(0, 0, 1, 0, 0, 1, 1, 1);
+          joinI.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+      }
+      mk(joinV, joinC, joinUV, joinI, 'crest_road_join', 0.9, roadTex, 0.28);
+    }
 
     // Low earth kerbs along crest road (not concrete parapets)
-    const kerbUS: THREE.Vector3[] = [];
-    const kerbDS: THREE.Vector3[] = [];
-    for (const ring of rings) {
-      const us = ring.pts[iCrestUS];
-      const ds = ring.pts[iCrestDS];
-      kerbUS.push(new THREE.Vector3(us.x, sy(us.e) + 0.35, us.z));
-      kerbDS.push(new THREE.Vector3(ds.x, sy(ds.e) + 0.35, ds.z));
-    }
     const kerbMat = new THREE.MeshStandardMaterial({ color: 0x6a5a48, roughness: 0.92, metalness: 0 });
-    for (const pts of [kerbUS, kerbDS]) {
-      if (pts.length < 3) continue;
-      const tube = new THREE.Mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.max(32, pts.length), 0.2, 5, false),
-        kerbMat
-      );
-      tube.castShadow = true;
-      tube.userData = { isDam: true, component: 'crest_kerb', provenance: 'ASSUMED' };
-      this.group.add(tube);
+    for (const seg of segments) {
+      const kerbUS: THREE.Vector3[] = [];
+      const kerbDS: THREE.Vector3[] = [];
+      for (const ring of seg) {
+        const us = ring.pts[iCrestUS];
+        const ds = ring.pts[iCrestDS];
+        kerbUS.push(new THREE.Vector3(us.x, sy(us.e) + 0.35, us.z));
+        kerbDS.push(new THREE.Vector3(ds.x, sy(ds.e) + 0.35, ds.z));
+      }
+      for (const pts of [kerbUS, kerbDS]) {
+        if (pts.length < 3) continue;
+        const tube = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.max(32, pts.length), 0.2, 5, false),
+          kerbMat
+        );
+        tube.castShadow = true;
+        tube.userData = { isDam: true, component: 'crest_kerb', provenance: 'ASSUMED' };
+        this.group.add(tube);
+      }
     }
 
     // --- LOCALIZED concrete spillway bay only (ASSUMED) — not the full embankment ---
+    this.spillwayBays = [];
     const spill = g.spillway;
     if (spill && spill.gates > 0) {
-      const gateN = Math.max(4, Math.min(6, spill.gates));
+      const gateN = Math.max(1, Math.min(10, spill.gates));
       const pierW = spill.pierWidth_m || 2.4;
       const fromCh = spill.chainageFrom_m;
       const toCh = spill.chainageTo_m;
@@ -747,8 +959,41 @@ export class DamEmbankment {
           );
           gate.rotation.y = Math.atan2(gr.ux, gr.uz) + Math.PI / 2;
           gate.castShadow = true;
-          gate.userData = { isDam: true, component: 'spillway_gate', provenance: 'ASSUMED' };
+          gate.userData = { isDam: true, component: 'spillway_gate', provenance: 'ASSUMED', gateIndex: i };
           this.group.add(gate);
+
+          const chute: THREE.Vector3[] = [];
+          for (const pt of gr.pts) {
+            if (pt.role !== 2 && pt.role !== 3) continue;
+            chute.push(new THREE.Vector3(pt.x, sy(pt.e, 2) + 0.35, pt.z));
+          }
+          if (chute.length < 4) {
+            const ds = gr.pts[iCrestDS];
+            const toe = gr.pts[gr.pts.length - 1];
+            for (let s = 0; s <= 12; s++) {
+              const t = s / 12;
+              chute.push(new THREE.Vector3(
+                ds.x + (toe.x - ds.x) * t,
+                sy(ds.e + (toe.e - ds.e) * t, 2) + 0.35,
+                ds.z + (toe.z - ds.z) * t
+              ));
+            }
+          }
+          const across = new THREE.Vector3(gr.uz, 0, -gr.ux).normalize();
+          this.spillwayBays.push({
+            id: `spillway_gate_${i + 1}`,
+            label: `G${i + 1}`,
+            index: i,
+            width_m: clear,
+            height_m: gateH,
+            travel_m: gateH * 0.75,
+            crest_m: spillCrest,
+            halfWidth: clear * 0.38,
+            chute,
+            across,
+            gate,
+            closedY: gate.position.y
+          });
         }
       }
 
@@ -809,7 +1054,7 @@ export class DamEmbankment {
       const pz = best.pts[iCrestDS].z + best.dz * out;
       const mat = new THREE.LineBasicMaterial({ color, depthTest: true, transparent: true, opacity: 0.8 });
       const bar = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(px, sy(sec.foundation_m), pz),
+        new THREE.Vector3(px, sy(sec.foundation_m, 2), pz),
         new THREE.Vector3(px, sy(sec.crest_m), pz)
       ]), mat);
       bar.renderOrder = 28;
@@ -819,8 +1064,8 @@ export class DamEmbankment {
       const tzz = best.dx;
       for (const e of [sec.foundation_m, sec.crest_m]) {
         const tick = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(px - txx * 8, sy(e), pz - tzz * 8),
-          new THREE.Vector3(px + txx * 8, sy(e), pz + tzz * 8)
+          new THREE.Vector3(px - txx * 8, sy(e, 2), pz - tzz * 8),
+          new THREE.Vector3(px + txx * 8, sy(e, 2), pz + tzz * 8)
         ]), mat);
         tick.renderOrder = 28;
         this.group.add(tick);
@@ -828,7 +1073,7 @@ export class DamEmbankment {
       }
       const shortName = sec.name.replace(/\s*section\s*/i, '').trim() || sec.name;
       const label = this.heightLabel(`${sec.height_m.toFixed(2)} m`, shortName, true);
-      label.position.set(px, sy((sec.foundation_m + sec.crest_m) / 2) + 6 + si * 2, pz);
+      label.position.set(px, sy((sec.foundation_m + sec.crest_m) / 2, 2) + 6 + si * 2, pz);
       this.group.add(label);
       this.markerObjects.push(label);
     });
@@ -984,7 +1229,9 @@ export class DamEmbankment {
   private groundAt(x: number, z: number): number | null {
     const visual = this.visualGroundFn?.(x, z);
     if (visual !== null && visual !== undefined) return visual;
-    return this.engine.getPresentBedElevation(x, z).elevation;
+    const e = this.engine.getPresentBedElevation(x, z).elevation;
+    // same lowered ground the terrain is drawn with below the dam, so the toe meets it
+    return e == null ? e : displayGroundElevation(e, x, z);
   }
 
   /** Height markers at the check sections (shown in the dam view, hidden elsewhere to keep the scene clear). */
@@ -998,8 +1245,31 @@ export class DamEmbankment {
     this.group.visible = visible;
   }
 
+  /** Hide the box-gate furniture when the simulator GLB occupies the spillway. Bay math stays for release FX. */
+  public setAssumedSpillwayFurnitureVisible(visible: boolean) {
+    this.group.traverse((obj) => {
+      const c = obj.userData?.component;
+      if (c === 'spillway_pier' || c === 'spillway_gate' || c === 'spillway_bridge' || c === 'crest_utility') {
+        obj.visible = visible;
+      }
+    });
+  }
+
   public getGeometry(): DamGeometry {
     return this.damGeom;
+  }
+
+  public getSpillwayBays(): SpillwayBayGeom[] {
+    return this.spillwayBays;
+  }
+
+  /** Lift the visual gate leaf. `openingPct` 0 = seated, 100 = full travel. */
+  public setGateOpeningPct(id: string, openingPct: number) {
+    const bay = this.spillwayBays.find((b) => b.id === id);
+    if (!bay) return;
+    const t = Math.min(100, Math.max(0, openingPct)) / 100;
+    const liftM = t * bay.travel_m;
+    bay.gate.position.y = bay.closedY + (this.sceneY(bay.crest_m + liftM) - this.sceneY(bay.crest_m));
   }
 
   public dispose() {

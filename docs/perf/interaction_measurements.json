@@ -1,0 +1,408 @@
+[
+ {
+  "label": "before_pim_closed",
+  "app": "twin",
+  "gates": "closed",
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A1000 (0x000025B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "drag": {
+   "frames": 64,
+   "fps": 5.7,
+   "p50_ms": 169.9,
+   "p95_ms": 359.9,
+   "max_ms": 510,
+   "longTasks": 1,
+   "longTask_ms": 68,
+   "driftAfterRelease": 597.93,
+   "settle_ms": 1339,
+   "viewDistance": 7024.3
+  },
+  "quickFlick": {
+   "driftAfterRelease": 619.57,
+   "settle_ms": 1282,
+   "viewDistance": 7024.3
+  },
+  "wheel": {
+   "frames": 90,
+   "fps": 4.4,
+   "p50_ms": 229.9,
+   "p95_ms": 459.9,
+   "max_ms": 529.8,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "distBeforeWheel": 7024.3,
+   "driftAfterRelease": 0.25,
+   "settle_ms": 1400,
+   "viewDistance": 1928.6,
+   "distAtWheelEnd": 1928.6
+  },
+  "mainThread_pct": {
+   "script": 5.2,
+   "task": 5.8,
+   "layout": 0,
+   "recalcStyle": 0.1
+  },
+  "render": {
+   "calls": 118,
+   "triangles": 131605302,
+   "geometries": 128,
+   "textures": 45
+  }
+ },
+ {
+  "label": "before_pim_open",
+  "app": "twin",
+  "gates": "open",
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A1000 (0x000025B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "drag": {
+   "frames": 64,
+   "fps": 4.6,
+   "p50_ms": 210,
+   "p95_ms": 459.9,
+   "max_ms": 649.9,
+   "longTasks": 2,
+   "longTask_ms": 136,
+   "driftAfterRelease": 536.1,
+   "settle_ms": 1366,
+   "viewDistance": 7024.3
+  },
+  "quickFlick": {
+   "driftAfterRelease": 619.57,
+   "settle_ms": 1263,
+   "viewDistance": 7024.3
+  },
+  "wheel": {
+   "frames": 90,
+   "fps": 4.2,
+   "p50_ms": 239.9,
+   "p95_ms": 470,
+   "max_ms": 540,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "distBeforeWheel": 7024.3,
+   "driftAfterRelease": 0.29,
+   "settle_ms": 1491,
+   "viewDistance": 1928.6,
+   "distAtWheelEnd": 1928.6
+  },
+  "mainThread_pct": {
+   "script": 5.6,
+   "task": 6.1,
+   "layout": 0,
+   "recalcStyle": 0
+  },
+  "render": {
+   "calls": 535,
+   "triangles": 131641338,
+   "geometries": 131,
+   "textures": 49
+  }
+ },
+ {
+  "label": "final2_pim_closed",
+  "app": "twin",
+  "gates": "closed",
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A1000 (0x000025B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "drag": {
+   "frames": 147,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.1,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "driftAfterRelease": 81.97,
+   "settle_ms": 135,
+   "viewDistance": 7024.3
+  },
+  "quickFlick": {
+   "driftAfterRelease": 330.47,
+   "settle_ms": 138,
+   "viewDistance": 7024.3
+  },
+  "wheel": {
+   "frames": 157,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.1,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "distBeforeWheel": 7024.3,
+   "driftAfterRelease": 0,
+   "settle_ms": 0,
+   "viewDistance": 1928.6,
+   "distAtWheelEnd": 1928.6
+  },
+  "mainThread_pct": {
+   "script": 17.4,
+   "task": 20.5,
+   "layout": 0,
+   "recalcStyle": 0.1
+  },
+  "render": {
+   "calls": 118,
+   "triangles": 1567738,
+   "geometries": 126,
+   "textures": 47
+  },
+  "hover": {
+   "frames": 151,
+   "fps": 98.7,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 30,
+   "longTasks": 0,
+   "longTask_ms": 0
+  }
+ },
+ {
+  "label": "final2_pim_open",
+  "app": "twin",
+  "gates": "open",
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A1000 (0x000025B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "drag": {
+   "frames": 146,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.1,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "driftAfterRelease": 82.23,
+   "settle_ms": 149,
+   "viewDistance": 7024.3
+  },
+  "quickFlick": {
+   "driftAfterRelease": 341.15,
+   "settle_ms": 138,
+   "viewDistance": 7024.3
+  },
+  "wheel": {
+   "frames": 157,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.1,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "distBeforeWheel": 7024.3,
+   "driftAfterRelease": 0,
+   "settle_ms": 0,
+   "viewDistance": 1928.6,
+   "distAtWheelEnd": 1928.6
+  },
+  "mainThread_pct": {
+   "script": 31.8,
+   "task": 34.8,
+   "layout": 0,
+   "recalcStyle": 0.1
+  },
+  "render": {
+   "calls": 537,
+   "triangles": 1603778,
+   "geometries": 129,
+   "textures": 51
+  },
+  "hover": {
+   "frames": 153,
+   "fps": 98.7,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 30.1,
+   "longTasks": 0,
+   "longTask_ms": 0
+  }
+ },
+ {
+  "label": "before_sim_closed",
+  "app": "sim",
+  "gates": "closed",
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A1000 (0x000025B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "drag": {
+   "frames": 135,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.3,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "driftAfterRelease": 22.2,
+   "settle_ms": 849,
+   "viewDistance": 84.4
+  },
+  "quickFlick": {
+   "driftAfterRelease": 53.61,
+   "settle_ms": 891,
+   "viewDistance": 84.4
+  },
+  "wheel": {
+   "frames": 144,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.2,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "driftAfterRelease": 0,
+   "settle_ms": 0,
+   "viewDistance": 84.4
+  },
+  "mainThread_pct": {
+   "script": 23.6,
+   "task": 27.4,
+   "layout": 0.4,
+   "recalcStyle": 0
+  },
+  "render": {
+   "calls": 93,
+   "triangles": 20476,
+   "geometries": 88,
+   "textures": 28
+  }
+ },
+ {
+  "label": "before_sim_open",
+  "app": "sim",
+  "gates": "open",
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A1000 (0x000025B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "drag": {
+   "frames": 135,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.2,
+   "max_ms": 10.2,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "driftAfterRelease": 22.2,
+   "settle_ms": 870,
+   "viewDistance": 84.4
+  },
+  "quickFlick": {
+   "driftAfterRelease": 53.62,
+   "settle_ms": 878,
+   "viewDistance": 84.4
+  },
+  "wheel": {
+   "frames": 145,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.2,
+   "max_ms": 10.3,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "driftAfterRelease": 0,
+   "settle_ms": 0,
+   "viewDistance": 84.4
+  },
+  "mainThread_pct": {
+   "script": 28.7,
+   "task": 32.2,
+   "layout": 0.3,
+   "recalcStyle": 0
+  },
+  "render": {
+   "calls": 513,
+   "triangles": 56518,
+   "geometries": 91,
+   "textures": 32
+  }
+ },
+ {
+  "label": "after_sim_closed",
+  "app": "sim",
+  "gates": "closed",
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A1000 (0x000025B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "drag": {
+   "frames": 146,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.1,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "driftAfterRelease": 1.73,
+   "settle_ms": 136,
+   "viewDistance": 84.4
+  },
+  "quickFlick": {
+   "driftAfterRelease": 6.97,
+   "settle_ms": 139,
+   "viewDistance": 84.4
+  },
+  "wheel": {
+   "frames": 157,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.2,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "distBeforeWheel": 84.4,
+   "driftAfterRelease": 0,
+   "settle_ms": 0,
+   "viewDistance": 13.3,
+   "distAtWheelEnd": 13.3
+  },
+  "mainThread_pct": {
+   "script": 12.9,
+   "task": 16.2,
+   "layout": 0.2,
+   "recalcStyle": 0
+  },
+  "render": {
+   "calls": 49,
+   "triangles": 20058,
+   "geometries": 88,
+   "textures": 28
+  }
+ },
+ {
+  "label": "after_sim_open",
+  "app": "sim",
+  "gates": "open",
+  "gpu": "ANGLE (NVIDIA, NVIDIA RTX A1000 (0x000025B0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "drag": {
+   "frames": 140,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.1,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "driftAfterRelease": 1.73,
+   "settle_ms": 163,
+   "viewDistance": 84.4
+  },
+  "quickFlick": {
+   "driftAfterRelease": 7.7,
+   "settle_ms": 139,
+   "viewDistance": 84.4
+  },
+  "wheel": {
+   "frames": 153,
+   "fps": 100,
+   "p50_ms": 10,
+   "p95_ms": 10.1,
+   "max_ms": 10.1,
+   "longTasks": 0,
+   "longTask_ms": 0,
+   "distBeforeWheel": 84.4,
+   "driftAfterRelease": 0,
+   "settle_ms": 0,
+   "viewDistance": 13.3,
+   "distAtWheelEnd": 13.3
+  },
+  "mainThread_pct": {
+   "script": 25.4,
+   "task": 28.6,
+   "layout": 0.1,
+   "recalcStyle": 0
+  },
+  "render": {
+   "calls": 327,
+   "triangles": 55786,
+   "geometries": 91,
+   "textures": 32
+  }
+ }
+]

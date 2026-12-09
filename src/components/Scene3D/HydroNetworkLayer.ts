@@ -26,6 +26,44 @@ const FULL_FLOW_Q: Record<ReleaseOutlet['kind'], number> = { river_outlet: 30, c
 /** The release is drawn as a time-lapse so a 1 km reach is crossed in seconds. */
 const TIME_LAPSE = 25;
 const NEAR_LABEL_DISTANCE = 3500;
+/** Visual base flow of the river (natural nallah flow) drawn even when the gates release nothing. Not a measured value. */
+const RIVER_BASE_VELOCITY_MPS = 0.5;
+const RIVER_BASE_PARTICLES = 60;
+/** Metres of channel per repeat of the flow-streak texture */
+const STREAK_REPEAT_M = 30;
+
+/** Soft lengthwise streaks; scrolled along the channel to show the current. */
+function makeFlowStreakTexture(): THREE.CanvasTexture {
+  const w = 64;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgb(205,222,235)';
+  ctx.fillRect(0, 0, w, h);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 70; i++) {
+    const x = rnd() * w;
+    const y = rnd() * h;
+    const len = 18 + rnd() * 60;
+    const a = 0.25 + rnd() * 0.45;
+    ctx.strokeStyle = `rgba(255,255,255,${a})`;
+    ctx.lineWidth = 1 + rnd() * 2.5;
+    for (const off of [0, -h, h]) {
+      ctx.beginPath();
+      ctx.moveTo(x, y + off);
+      ctx.lineTo(x + (rnd() - 0.5) * 3, y + len + off);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 interface Channel {
   outlet: ReleaseOutlet;
@@ -38,6 +76,11 @@ interface Channel {
   s: Float32Array;     // particle distance along the channel
   lateral: Float32Array;
   discharge: number;
+  /** SIMULATED hydraulic depth from Q (m) */
+  stage_m: number;
+  /** V = Q / A (m/s), used for particle travel */
+  velocity_mps: number;
+  channelWidth_m: number;
 }
 
 /**
@@ -70,13 +113,16 @@ export class HydroNetworkLayer {
     this.setOutletsVisible(options.outletsVisible);
   }
 
-  private sceneY(elevation: number): number {
+  /** (x, z) keeps the basin stretch inside the reservoir; the valley below the dam stays at landscape scale */
+  private sceneY(elevation: number, x?: number, z?: number): number {
     return elevationToSceneY(
       elevation,
       this.options.verticalExaggeration,
       this.options.verticalDatum,
       this.options.waterRefLevel ?? null,
-      this.options.basinExaggeration ?? null
+      this.options.basinExaggeration ?? null,
+      x,
+      z
     );
   }
 
@@ -200,6 +246,7 @@ export class HydroNetworkLayer {
       let waterMesh: THREE.Mesh | null = null;
       if (o.channel.length >= 2) {
         const wV: number[] = [];
+        const wUV: number[] = [];
         const wI: number[] = [];
         for (let i = 0; i < o.channel.length; i++) {
           const [x, z, e] = o.channel[i];
@@ -218,6 +265,7 @@ export class HydroNetworkLayer {
           // Placeholder Y — applyHeights / placeParticles overwrite with sceneY(elev)
           wV.push(x + nx * halfW * 0.92, e, z + nz * halfW * 0.92);
           wV.push(x - nx * halfW * 0.92, e, z - nz * halfW * 0.92);
+          wUV.push(0, cum[i] / STREAK_REPEAT_M, 1, cum[i] / STREAK_REPEAT_M);
           if (i > 0) {
             const a = (i - 1) * 2;
             const b = i * 2;
@@ -226,9 +274,11 @@ export class HydroNetworkLayer {
         }
         const wGeo = new THREE.BufferGeometry();
         wGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(wV), 3));
+        wGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(wUV), 2));
         wGeo.setIndex(wI);
         wGeo.computeVertexNormals();
         const wMat = new THREE.MeshPhysicalMaterial({
+          map: makeFlowStreakTexture(),
           color: isRiver ? 0x2474ad : 0x3a9fd4,
           roughness: 0.18,
           metalness: 0.03,
@@ -266,8 +316,20 @@ export class HydroNetworkLayer {
         lateral[i] = (Math.random() * 2 - 1) * 0.35;
       }
       this.channels.push({
-        outlet: o, cum, length, halfWidth: halfW, points, waterMesh, s, lateral, discharge: 0
+        outlet: o,
+        cum,
+        length,
+        halfWidth: halfW,
+        points,
+        waterMesh,
+        s,
+        lateral,
+        discharge: 0,
+        stage_m: 0,
+        velocity_mps: isRiver ? RIVER_BASE_VELOCITY_MPS : 0.2,
+        channelWidth_m: widthM
       });
+      if (isRiver) geo.setDrawRange(0, RIVER_BASE_PARTICLES);
     }
 
     this.addRibbonMesh(bankRibbon, 'ReleaseBanks', this.outletGroup, 0.95, -4);
@@ -324,34 +386,47 @@ export class HydroNetworkLayer {
     const ve = this.options.verticalExaggeration;
     for (const { mesh, ground, lift } of this.meshes) {
       const p = mesh.geometry.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < p.count; i++) p.setY(i, this.sceneY(ground[i]) + lift[i] * ve);
+      for (let i = 0; i < p.count; i++) p.setY(i, this.sceneY(ground[i], p.getX(i), p.getZ(i)) + lift[i] * ve);
       p.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
       mesh.geometry.computeBoundingSphere();
     }
-    for (const l of this.labels) l.sprite.position.y = this.sceneY(l.elevation) + l.lift;
+    for (const l of this.labels) l.sprite.position.y = this.sceneY(l.elevation, l.sprite.position.x, l.sprite.position.z) + l.lift;
     for (const ch of this.channels) this.placeParticles(ch);
   }
 
-  /** Discharge (m³/s) for one outlet; 0 keeps base channel water, stops foam particles. */
+  /**
+   * Discharge (m³/s) for one outlet.
+   * Stage uses a SIMULATED rating h ∝ Q^0.6; velocity is V = Q / A with A ≈ width × h.
+   * Q = 0 keeps the GIS base channel and stops extra foam.
+   */
   public setDischarge(outletId: string, discharge: number) {
     const ch = this.channels.find((c) => c.outlet.id === outletId);
     if (!ch) return;
     ch.discharge = Math.max(0, discharge);
-    const share = Math.min(1, ch.discharge / FULL_FLOW_Q[ch.outlet.kind]);
+    const ratingK = ch.outlet.kind === 'river_outlet' ? 55 : 18;
+    ch.stage_m = ch.discharge > 0 ? Math.min(3.2, Math.pow(ch.discharge / ratingK, 0.6)) : 0;
+    const area = Math.max(1.5, ch.channelWidth_m * Math.max(ch.stage_m, 0.35));
+    ch.velocity_mps = ch.discharge > 0 ? ch.discharge / area : 0.18;
+    const share = Math.min(1, ch.discharge / (ch.outlet.kind === 'river_outlet' ? 220 : 40));
     if (ch.waterMesh) {
       ch.waterMesh.visible = true;
       const wm = ch.waterMesh.material as THREE.MeshPhysicalMaterial;
       const base = ch.outlet.kind === 'river_outlet' ? 0.78 : 0.68;
-      wm.opacity = base + 0.14 * share;
+      wm.opacity = base + 0.16 * share;
+      wm.color.set(share > 0.55 ? 0x4aa3c8 : 0x2474ad);
+      wm.roughness = 0.18 - 0.08 * share;
     }
-    // Soft foam flecks only — continuous ribbon carries the main water look
-    const count = ch.discharge > 0 ? Math.max(24, Math.round(120 * Math.sqrt(share))) : 0;
+    const isRiver = ch.outlet.kind === 'river_outlet';
+    if (isRiver) ch.velocity_mps = Math.max(ch.velocity_mps, RIVER_BASE_VELOCITY_MPS);
+    const released = ch.discharge > 0.5 ? Math.max(20, Math.round(180 * Math.sqrt(share))) : 0;
+    // The river (nallah) always carries its base flow; the canal runs only when released
+    const count = isRiver ? Math.max(RIVER_BASE_PARTICLES, released) : released;
     ch.points.geometry.setDrawRange(0, count);
     const mat = ch.points.material as THREE.PointsMaterial;
-    mat.size = 2.5 + 2.5 * share;
-    mat.opacity = 0.35 + 0.25 * share;
-    mat.color.set(0xe8f6ff);
+    mat.size = 2.2 + 4.0 * share;
+    mat.opacity = 0.32 + 0.4 * share;
+    mat.color.set(share > 0.5 ? 0xf5fbff : 0xd9f0ff);
     this.placeParticles(ch);
   }
 
@@ -378,7 +453,7 @@ export class HydroNetworkLayer {
       const x = a[0] + (b[0] - a[0]) * t - dz * off;
       const z = a[1] + (b[1] - a[1]) * t + dx * off;
       const g = a[2] + (b[2] - a[2]) * t;
-      pos.setXYZ(i, x, this.sceneY(g) + 0.8, z);
+      pos.setXYZ(i, x, this.sceneY(g + ch.stage_m, x, z) + 0.8, z);
     }
     pos.needsUpdate = true;
 
@@ -387,7 +462,7 @@ export class HydroNetworkLayer {
       const wp = ch.waterMesh.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pts.length; i++) {
         const e = pts[i][2];
-        const y = this.sceneY(e) + 0.45;
+        const y = this.sceneY(e + ch.stage_m, pts[i][0], pts[i][1]) + 0.45;
         wp.setY(i * 2, y);
         wp.setY(i * 2 + 1, y);
       }
@@ -409,9 +484,14 @@ export class HydroNetworkLayer {
     if (!this.outletGroup.visible) return;
     const step = Math.min(dt, 0.1);
     for (const ch of this.channels) {
-      if (ch.discharge <= 0) continue;
-      // open-channel velocity grows roughly with Q^0.4
-      const v = 0.9 * Math.pow(ch.discharge, 0.4) * TIME_LAPSE;
+      const isRiver = ch.outlet.kind === 'river_outlet';
+      if (ch.waterMesh && (isRiver || ch.discharge > 0)) {
+        const map = (ch.waterMesh.material as THREE.MeshPhysicalMaterial).map;
+        const vs = Math.max(isRiver ? RIVER_BASE_VELOCITY_MPS : 0.4, ch.velocity_mps) * TIME_LAPSE * 0.25;
+        if (map) map.offset.y = (map.offset.y - (vs * step) / STREAK_REPEAT_M) % 1;
+      }
+      if (ch.discharge <= 0 && !isRiver) continue;
+      const v = Math.max(0.4, ch.velocity_mps) * TIME_LAPSE;
       const n = ch.points.geometry.drawRange.count;
       for (let i = 0; i < n; i++) {
         // faster in mid-channel than near the banks
@@ -453,6 +533,7 @@ export class HydroNetworkLayer {
       (ch.points.material as THREE.Material).dispose();
       if (ch.waterMesh) {
         ch.waterMesh.geometry.dispose();
+        (ch.waterMesh.material as THREE.MeshPhysicalMaterial).map?.dispose();
         (ch.waterMesh.material as THREE.Material).dispose();
       }
     }

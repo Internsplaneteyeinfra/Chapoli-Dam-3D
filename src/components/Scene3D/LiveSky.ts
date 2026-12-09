@@ -97,7 +97,7 @@ export class LiveSky {
     u.horizonColor.value.setRGB(...palette.horizon);
     u.sunColor.value.setRGB(...palette.sunColor);
     u.sunVisible.value = palette.sunVisible;
-    u.cloudCover.value = palette.cloudCover;
+    u.cloudCover.value = 0;
     u.cloudColor.value.setRGB(...palette.cloudColor);
     // Scene axes: +X east, +Y up, +Z south
     const e = THREE.MathUtils.degToRad(sun.elevationDeg);

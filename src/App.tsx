@@ -17,6 +17,7 @@ import {
 } from './utils/liveWeather';
 import { ReservoirOverviewAndInspectorPanel } from './components/Dashboard/ReservoirOverviewAndInspectorPanel';
 import { RightVerticalToolbar, RightToolbarTab } from './components/Dashboard/RightVerticalToolbar';
+import { computeGateDischarge, liftFromOpeningPct } from './simulator/discharge';
 import { SiltTimelineControl } from './components/Dashboard/SiltTimelineControl';
 import { CrossSectionModal } from './components/Dashboard/CrossSectionModal';
 import { SedimentVolumeModal } from './components/Dashboard/SedimentVolumeCard';
@@ -28,6 +29,7 @@ import chapoliLogo from './assets/chapoli-logo.png';
 import { VegetationPayload } from './types/vegetation';
 import { OsmFeaturesPayload } from './types/osm';
 import { HydroControls } from './components/Dashboard/OutletDischargeControl';
+import { PimpalgaonSceneLoader, PimpalgaonLoadPhase } from './components/Dashboard/PimpalgaonSceneLoader';
 
 const chapoliSiltData = (rawSiltData as unknown) as SiltSeriesPayload;
 const varthurSiltData = (rawVarthurSiltData as unknown) as SiltSeriesPayload;
@@ -81,7 +83,9 @@ const getWeatherEmoji = (weather: LiveWeather | null): string => {
 export const App: React.FC = () => {
   const [siteId, setSiteId] = useState<SiteId>('chapoli');
   const [pimpalgaon, setPimpalgaon] = useState<PimpalgaonBundle | null>(null);
-  const [siteLoading, setSiteLoading] = useState<boolean>(false);
+  const urlSite = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('site') : null;
+  const [siteLoading, setSiteLoading] = useState<boolean>(urlSite === 'pimpalgaon');
+  const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(urlSite === 'pimpalgaon' ? 'data' : 'scene');
   const siteDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): ChapoliData =>
     id === 'pimpalgaon' && bundle ? bundle.data : ((id === 'varthur' ? rawVarthur : rawData) as unknown) as ChapoliData;
   const siltDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): SiltSeriesPayload =>
@@ -125,7 +129,7 @@ export const App: React.FC = () => {
   // 83% full ≈ 195.3 MCM on the storage curve → ~685.25 m MSL (Sentinel depth max 24.07 m)
   const PIMPALGAON_OPERATING_LEVEL_M = 685.25;
   const PIMPALGAON_HILLS_EXAGGERATION = 1.45;
-  const PIMPALGAON_BASIN_EXAGGERATION_DEFAULT = 6;
+  const PIMPALGAON_BASIN_EXAGGERATION_DEFAULT = 50; // editable in Layers (1–80×) and the bottom bar
   const [pimpalgaonBasinExaggeration, setPimpalgaonBasinExaggeration] = useState<number>(
     PIMPALGAON_BASIN_EXAGGERATION_DEFAULT
   );
@@ -142,6 +146,8 @@ export const App: React.FC = () => {
   const [outletsVisible, setOutletsVisible] = useState<boolean>(true); // release outlets and channels
   // Release scenario per outlet (m³/s). No measured discharge exists, so every outlet starts closed.
   const [outletDischarge, setOutletDischarge] = useState<Record<string, number>>({});
+  /** Spillway gate opening %, keyed by spillway_gate_N. Starts closed. */
+  const [spillwayOpening, setSpillwayOpening] = useState<Record<string, number>>({});
   const [contoursVisible, setContoursVisible] = useState<boolean>(false); // Turn off contours by default so terrain is not a wireframe mesh
   const [wireframe, setWireframe] = useState<boolean>(false);
   const [hillshade, setHillshade] = useState<boolean>(true);
@@ -169,20 +175,29 @@ export const App: React.FC = () => {
   });
   const [activePresetName, setActivePresetName] = useState<string>('Longitudinal Thalweg (Inflow to Dam)');
 
-  const selectSite = async (nextId: SiteId) => {
-    if (nextId === siteId || siteLoading) return;
+  // fromUrl: the ?site= link starts with the loader already up (siteLoading true), so it must not be blocked by it
+  const selectSite = async (nextId: SiteId, fromUrl = false) => {
+    if (nextId === siteId || (siteLoading && !fromUrl)) return;
     let bundle = pimpalgaon;
-    if (nextId === 'pimpalgaon' && !bundle) {
+    if (nextId === 'pimpalgaon') {
       setSiteLoading(true);
+      setLoadPhase('data');
       try {
-        bundle = await loadPimpalgaon();
-        setPimpalgaon(bundle);
+        if (!bundle) {
+          bundle = await loadPimpalgaon();
+          setPimpalgaon(bundle);
+        }
+        setLoadPhase('scene');
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
       } catch (err) {
         console.error('Could not load Pimpalgaon Joga data', err);
-        return;
-      } finally {
         setSiteLoading(false);
+        return;
       }
+    } else {
+      setSiteLoading(false);
     }
     const next = siteDataFor(nextId, bundle);
     const nextSilt = siltDataFor(nextId, bundle);
@@ -205,6 +220,7 @@ export const App: React.FC = () => {
     setTributariesVisible(nextId !== 'pimpalgaon');
     setOutletsVisible(true);
     setOutletDischarge({});
+    setSpillwayOpening({});
     setSiltVisible(false);
     setSiltMonth(nextSilt.activeDefaultMonth);
     setSiltVisualMode('classification');
@@ -231,9 +247,15 @@ export const App: React.FC = () => {
   // ?site=varthur | pimpalgaon opens that site directly
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('site');
-    if (requested === 'varthur' || requested === 'pimpalgaon') void selectSite(requested);
+    if (requested === 'varthur' || requested === 'pimpalgaon') void selectSite(requested, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!siteLoading) return;
+    const t = window.setTimeout(() => setSiteLoading(false), 90000);
+    return () => window.clearTimeout(t);
+  }, [siteLoading]);
 
   // Modals
   const [isDamProfileOpen, setIsDamProfileOpen] = useState<boolean>(false);
@@ -243,6 +265,7 @@ export const App: React.FC = () => {
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isDepthBathymetryOpen, setIsDepthBathymetryOpen] = useState<boolean>(false);
   const [isDepthChartOpen, setIsDepthChartOpen] = useState<boolean>(false);
+  const [isDamSimulatorOpen, setIsDamSimulatorOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const handleBathymetryMessage = (event: MessageEvent) => {
@@ -271,19 +294,78 @@ export const App: React.FC = () => {
   const waterStorage = useMemo(() => engine.calculateWaterStorage(waterLevel), [engine, waterLevel]);
 
   const siteOsm = siteId === 'pimpalgaon' ? pimpalgaon?.osm ?? null : null;
+  const spillwayGateState = useMemo(() => {
+    const spill = data.dam_geometry?.spillway;
+    if (siteId !== 'pimpalgaon' || !spill?.gates) return [];
+    const n = Math.max(1, Math.min(10, spill.gates));
+    const pier = spill.pierWidth_m || 2.4;
+    const span = Math.max(40, Math.min(180, spill.chainageTo_m - spill.chainageFrom_m));
+    const width = Math.max(5, (span - pier * (n + 1)) / n);
+    const crest = spill.crest_m;
+    const sill = crest - 2;
+    const travel = Math.min(7, Math.max(3.5, (data.dam_geometry?.topOfDam_m ?? crest + 5) - crest)) * 0.75;
+    const ds = data.dam_geometry?.minDrawdownLevel_m ?? sill - 8;
+    return Array.from({ length: n }, (_, i) => {
+      const id = `spillway_gate_${i + 1}`;
+      const openingPct = spillwayOpening[id] ?? 0;
+      const opening_m = liftFromOpeningPct(openingPct, travel);
+      const r = computeGateDischarge({
+        opening_m,
+        width_m: width,
+        sillElevation_m: sill,
+        upstreamWaterLevel_m: waterLevel,
+        downstreamWaterLevel_m: ds,
+        Cd: 0.6,
+        g_m_s2: 9.80665,
+        minOpening_m: 0.04,
+        submergenceLimit: 0.7
+      });
+      return { id, label: `G${i + 1}`, openingPct, q_m3s: r.Q_m3s, opening_m };
+    });
+  }, [siteId, data.dam_geometry, spillwayOpening, waterLevel, data.baseline_specs]);
+
+  const spillwayDischarge = useMemo(() => {
+    const out: Record<string, { q_m3s: number; opening_m: number }> = {};
+    for (const g of spillwayGateState) out[g.id] = { q_m3s: g.q_m3s, opening_m: g.opening_m };
+    return out;
+  }, [spillwayGateState]);
+
   const hydroControls = useMemo<HydroControls | undefined>(() => {
-    if (!siteOsm || (!siteOsm.tributaries?.length && !siteOsm.outlets?.length)) return undefined;
+    const hasOsm = Boolean(siteOsm && ((siteOsm.tributaries?.length ?? 0) > 0 || (siteOsm.outlets?.length ?? 0) > 0));
+    if (!hasOsm && spillwayGateState.length === 0) return undefined;
     return {
       tributariesVisible,
       setTributariesVisible,
       outletsVisible,
       setOutletsVisible,
-      outlets: siteOsm.outlets ?? [],
+      outlets: siteOsm?.outlets ?? [],
       discharge: outletDischarge,
       setDischarge: (id: string, q: number) => setOutletDischarge((prev) => ({ ...prev, [id]: q })),
-      drainageSource: siteOsm.drainageSource
+      drainageSource: siteOsm?.drainageSource,
+      spillwayGates: spillwayGateState.map(({ id, label, openingPct, q_m3s }) => ({
+        id, label, openingPct, q_m3s
+      })),
+      setSpillwayOpening: (id: string, pct: number) =>
+        setSpillwayOpening((prev) => ({ ...prev, [id]: Math.min(100, Math.max(0, pct)) }))
     };
-  }, [siteOsm, tributariesVisible, outletsVisible, outletDischarge]);
+  }, [siteOsm, tributariesVisible, outletsVisible, outletDischarge, spillwayGateState]);
+
+  useEffect(() => {
+    (window as unknown as { __pimpalgaonWater?: unknown }).__pimpalgaonWater = {
+      setAll: (pct: number) => {
+        const next: Record<string, number> = {};
+        const n = spillwayGateState.length || 6;
+        for (let i = 1; i <= n; i++) next[`spillway_gate_${i}`] = pct;
+        setSpillwayOpening(next);
+      },
+      setOne: (index: number, pct: number) => {
+        setSpillwayOpening((prev) => ({ ...prev, [`spillway_gate_${index}`]: pct }));
+      },
+      get: () => spillwayGateState,
+      setWater: (m: number) => setWaterLevel(m)
+    };
+  }, [spillwayGateState]);
+
   const sedimentStats = useMemo(() => engine.computeSedimentStats(sampleMode), [engine, sampleMode]);
 
   // Handle custom interactive transect drawn on 3D canvas
@@ -365,6 +447,7 @@ export const App: React.FC = () => {
       data-site={siteId}
       style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
     >
+      {siteLoading && <PimpalgaonSceneLoader phase={loadPhase} />}
       {isDepthBathymetryOpen && (
         <div
           style={{
@@ -381,6 +464,28 @@ export const App: React.FC = () => {
             src={SITE_BATHYMETRY[siteId].src}
             style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
           />
+        </div>
+      )}
+      {isDamSimulatorOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: '#0b111a', animation: 'depthBathymetryEnter 220ms cubic-bezier(0.2, 0.75, 0.25, 1) both' }}>
+          <style>{'@keyframes depthBathymetryEnter { from { opacity: 0; transform: translateY(8px) scale(0.995); } to { opacity: 1; transform: translateY(0) scale(1); } }'}</style>
+          <iframe
+            title="Pimpalgaon Joge Dam 3D Engineering Simulator"
+            src="/pimpalgaon-dam-simulator.html"
+            style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
+          />
+          <button
+            onClick={() => setIsDamSimulatorOpen(false)}
+            title="Close the dam simulator and return to the digital twin"
+            style={{
+              position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 1,
+              height: 34, padding: '0 14px', fontSize: 12, fontWeight: 600, borderRadius: 8,
+              border: '1px solid rgba(56, 189, 248, 0.4)', background: 'rgba(8, 14, 28, 0.88)', color: '#e0f2fe',
+              cursor: 'pointer', backdropFilter: 'blur(12px)', boxShadow: '0 4px 18px rgba(0, 0, 0, 0.45)'
+            }}
+          >
+            ✕ Back to twin
+          </button>
         </div>
       )}
       {/* Main Workspace: 3D Viewport + Engineering Sidebars */}
@@ -434,16 +539,21 @@ export const App: React.FC = () => {
             tributariesVisible={tributariesVisible}
             outletsVisible={outletsVisible}
             outletDischarge={outletDischarge}
+            spillwayDischarge={spillwayDischarge}
             onDamFocus={
               siteId === 'pimpalgaon'
                 ? () => {
+                    // The gate panel takes the right-hand side in the dam view; close the drawer.
                     setOutletsVisible(true);
-                    // SIMULATED release so Dam mode shows Pushpavati + canal flowing from their GIS outlets
-                    setOutletDischarge({ river_outlet: 32, canal_head: 8 });
+                    setActiveRightTab(null);
                   }
                 : undefined
             }
             hudLayout={siteId === 'pimpalgaon' ? 'pimpalgaon' : 'default'}
+            onOpenDamSimulator={siteId === 'pimpalgaon' ? () => setIsDamSimulatorOpen(true) : undefined}
+            onSceneReady={() => {
+              if (siteId === 'pimpalgaon') setSiteLoading(false);
+            }}
           />
 
           <img
@@ -543,7 +653,7 @@ export const App: React.FC = () => {
                       ? setPimpalgaonBasinExaggeration
                       : undefined
                 }
-                depthScalePresets={siteId === 'pimpalgaon' ? [1, 5, 15, 38, 80] : [1, 2, 3, 5]}
+                depthScalePresets={siteId === 'pimpalgaon' ? [1, 5, 15, 50, 80] : [1, 2, 3, 5]}
                 depthScaleLabel={siteId === 'pimpalgaon' ? 'Bed ↓' : 'Depth'}
                 areaHa={siteId === 'pimpalgaon' && waterDepthData ? waterDepthData.water.waterAreaHa : data.tank.area_ha}
                 docked

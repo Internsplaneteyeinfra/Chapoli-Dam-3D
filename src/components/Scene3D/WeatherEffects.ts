@@ -68,7 +68,6 @@ export class WeatherEffects {
   private activeRainDrops = 0;
   private rainSpeedMultiplier = 1;
   private surface: SurfaceSampler | null = null;
-  private cloudSignature = '';
 
   constructor() {
     this.group = new THREE.Group();
@@ -144,13 +143,8 @@ export class WeatherEffects {
     this.activeRainDrops = intensity === 'light' ? 1200 : intensity === 'moderate' ? 2800 : intensity === 'heavy' ? RAIN_DROPS : 0;
     this.rainSpeedMultiplier = intensity === 'light' ? 0.65 : intensity === 'moderate' ? 1 : 1.5;
     this.rain.geometry.setDrawRange(0, this.activeRainDrops * 2);
-    const cloud = w.cloudCover / 100;
-    const count = rain ? 9 : Math.round(5 + cloud * 22);
-    const signature = `${count}-${rain}`;
-    if (signature !== this.cloudSignature) {
-      this.cloudSignature = signature;
-      this.buildClouds(count, rain);
-    }
+    this.clouds.visible = false;
+    if (this.clouds.children.length) this.clouds.clear();
 
     if (rain !== this.raining) {
       this.raining = rain;

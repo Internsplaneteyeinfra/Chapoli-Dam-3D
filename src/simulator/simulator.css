@@ -1,0 +1,336 @@
+:root {
+  --dds-navy: #0b2a4a;
+  --dds-navy-2: #123a63;
+  --dds-panel: #f4f6f8;
+  --dds-card: #ffffff;
+  --dds-accent: #1d4ed8;
+  --dds-text: #0f172a;
+  --dds-muted: #64748b;
+  --dds-border: #d8dee6;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: var(--dds-text);
+  background: #0a1624;
+}
+
+.dds-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 100dvh;
+}
+
+.dds-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 1.1rem;
+  background: linear-gradient(90deg, var(--dds-navy), var(--dds-navy-2));
+  color: #fff;
+}
+
+.dds-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.dds-brand h1 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.dds-wave {
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 30% 40%, #7dd3fc 0 28%, transparent 30%),
+    radial-gradient(circle at 70% 55%, #38bdf8 0 24%, transparent 26%),
+    #0369a1;
+}
+
+.dds-badge {
+  margin: 0;
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+
+.dds-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr min(360px, 34vw);
+  min-height: 0;
+}
+
+.dds-viewport {
+  position: relative;
+  min-height: 280px;
+  background: #62b4ea;
+}
+
+.dds-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.dds-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 0.5rem;
+  padding: 1.5rem;
+  background: rgba(8, 24, 40, 0.55);
+  color: #fff;
+  text-align: center;
+}
+
+.dds-error { background: rgba(80, 20, 20, 0.72); }
+.dds-error code { background: rgba(0,0,0,0.35); padding: 0.15rem 0.4rem; border-radius: 4px; }
+
+.dds-sim-tag {
+  position: absolute;
+  left: 0.85rem;
+  bottom: 0.85rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  font-size: 0.75rem;
+}
+
+.dds-cam-presets {
+  position: absolute;
+  right: 0.75rem;
+  top: 0.75rem;
+  display: flex;
+  gap: 0.35rem;
+}
+
+.dds-cam-presets button {
+  border: 0;
+  border-radius: 6px;
+  padding: 0.35rem 0.55rem;
+  background: rgba(255,255,255,0.85);
+  color: var(--dds-navy);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.dds-panel {
+  background: var(--dds-panel);
+  border-left: 1px solid var(--dds-border);
+  padding: 1rem 1rem 1.25rem;
+  overflow: auto;
+}
+
+.dds-panel h2 {
+  margin: 0 0 0.9rem;
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--dds-navy);
+}
+
+.dds-panel h3 {
+  margin: 1.1rem 0 0.75rem;
+  font-size: 0.95rem;
+  color: var(--dds-muted);
+  font-weight: 600;
+}
+
+.dds-field {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.85rem;
+  font-size: 0.82rem;
+  color: var(--dds-muted);
+}
+
+.dds-field select,
+.dds-field input[type="range"] {
+  width: 100%;
+}
+
+.dds-field select {
+  border: 1px solid var(--dds-border);
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+  background: #fff;
+  color: var(--dds-text);
+  font: inherit;
+}
+
+.dds-slider-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.dds-pct {
+  min-width: 3.2rem;
+  text-align: center;
+  padding: 0.35rem 0.45rem;
+  border-radius: 8px;
+  background: #e8eefc;
+  color: var(--dds-accent);
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.dds-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55rem;
+  margin-bottom: 0.9rem;
+}
+
+.dds-btn {
+  border: 0;
+  border-radius: 8px;
+  padding: 0.55rem 0.75rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dds-btn.ghost {
+  background: #e8edf3;
+  color: var(--dds-text);
+}
+
+.dds-btn.primary {
+  background: var(--dds-accent);
+  color: #fff;
+}
+
+.dds-cards {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.dds-card {
+  background: var(--dds-card);
+  border: 1px solid var(--dds-border);
+  border-radius: 12px;
+  padding: 0.75rem 0.85rem;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.dds-card-label { font-size: 0.75rem; color: var(--dds-muted); }
+.dds-card strong { font-size: 1.15rem; }
+.dds-card small { color: var(--dds-muted); font-size: 0.7rem; }
+
+.dds-status-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.dds-status-btn {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.55rem;
+  align-items: center;
+  border: 1px solid var(--dds-border);
+  border-radius: 10px;
+  padding: 0.55rem 0.65rem;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dds-status-list li.active .dds-status-btn {
+  border-color: #93c5fd;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.dds-num {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: var(--dds-navy);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.dds-status-main { display: grid; gap: 0.1rem; }
+.dds-status-main strong { font-size: 0.85rem; }
+.dds-status-main em { font-style: normal; font-size: 0.72rem; color: var(--dds-muted); }
+.dds-q { font-size: 0.78rem; font-weight: 650; color: var(--dds-accent); }
+.dds-warn { margin: 0.25rem 0 0; font-size: 0.7rem; color: #b45309; }
+
+.dds-total {
+  margin-top: 0.9rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  background: #0b2a4a;
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.dds-total strong { font-size: 1.15rem; }
+
+.dds-levels {
+  margin-top: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+}
+
+.dds-levels div {
+  background: #fff;
+  border: 1px solid var(--dds-border);
+  border-radius: 10px;
+  padding: 0.5rem;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.dds-levels span { font-size: 0.68rem; color: var(--dds-muted); }
+.dds-levels strong { font-size: 0.85rem; }
+.dds-sim-label {
+  font-size: 0.62rem;
+  font-style: normal;
+  color: var(--dds-muted);
+  letter-spacing: 0.04em;
+}
+
+.dds-note {
+  margin: 0.9rem 0 0;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: var(--dds-muted);
+}
+
+@media (max-width: 900px) {
+  .dds-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(45vh, 1fr) auto;
+  }
+  .dds-panel {
+    border-left: 0;
+    border-top: 1px solid var(--dds-border);
+    max-height: 50vh;
+  }
+}

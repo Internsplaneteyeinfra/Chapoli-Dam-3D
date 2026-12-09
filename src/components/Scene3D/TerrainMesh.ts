@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { buildDepthRaster, GridSampler, makeGridSampler, paintDepthRaster } from '../../utils/depthClasses';
 import { ChapoliData, DtmSurfaceMode } from '../../types/reservoir';
-import { elevationToSceneY, verticalDatumOf } from '../../utils/coordinates';
+import { DAM_DS_CLEAR_M, damCorridorHalfWidthM, elevationToSceneY, signedDistanceToDamAxis, verticalDatumOf } from '../../utils/coordinates';
 
 export interface TerrainMeshOptions {
   verticalExaggeration: number;
@@ -21,6 +21,8 @@ export interface TerrainMeshOptions {
   waterRefLevel?: number | null;
   /** Underwater-only vertical scale (e.g. 5). Land uses verticalExaggeration only. */
   basinExaggeration?: number | null;
+  /** Gated section in the earthfill: downstream terrain is kept under it (the model stands on it) */
+  damCrestGap?: { x: number; z: number; halfLength_m: number } | null;
 }
 
 /**
@@ -169,13 +171,13 @@ export class TerrainMesh {
     const scaledVertices = new Float32Array(activeBase.length);
     for (let i = 0; i < activeBase.length; i += 3) {
       scaledVertices[i] = activeBase[i];
-      scaledVertices[i + 1] = this.toSceneY(activeBase[i + 1]);
+      scaledVertices[i + 1] = this.toSceneY(activeBase[i + 1], undefined, activeBase[i], activeBase[i + 2]);
       scaledVertices[i + 2] = activeBase[i + 2];
     }
     const scaledBedVertices = new Float32Array(activeBase.length);
     for (let i = 0, vi = 0; i < activeBase.length; i += 3, vi++) {
       scaledBedVertices[i] = activeBase[i];
-      scaledBedVertices[i + 1] = this.toSceneY(this.visualBedElevation(vi));
+      scaledBedVertices[i + 1] = this.toSceneY(this.visualBedElevation(vi), undefined, activeBase[i], activeBase[i + 2]);
       scaledBedVertices[i + 2] = activeBase[i + 2];
     }
 
@@ -185,6 +187,47 @@ export class TerrainMesh {
     const h = this.data.dem.height;
     const terrainIndices: number[] = [];
     const bedIndices: number[] = [];
+    const cl = this.embankedCentreline();
+    const gap = this.options.damCrestGap ?? null;
+    let gapTx = 0;
+    let gapTz = 0;
+    if (gap && cl && cl.length >= 2) {
+      let bi = 0;
+      let bd = Infinity;
+      for (let k = 0; k < cl.length; k++) {
+        const d = Math.hypot(cl[k][0] - gap.x, cl[k][1] - gap.z);
+        if (d < bd) { bd = d; bi = k; }
+      }
+      const a = cl[Math.max(0, bi - 1)];
+      const b = cl[Math.min(cl.length - 1, bi + 1)];
+      const n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      gapTx = (b[0] - a[0]) / n;
+      gapTz = (b[1] - a[1]) / n;
+    }
+    const damHalf = this.data.dam_geometry ? damCorridorHalfWidthM(this.data.dam_geometry) : 0;
+    const onDam = new Uint8Array(activeBase.length / 3);
+    if (cl && cl.length >= 2 && damHalf > 0) {
+      // Upstream: clear the whole corridor (the face runs down to the stretched basin bed).
+      // Downstream: clear only under the upper face; further out the ground stays and the face meets it,
+      // and the dam's toe apron fills the jagged edge of the cleared cells.
+      const dsInner = Math.min(damHalf, DAM_DS_CLEAR_M);
+      const cellM = Math.abs(this.data.dem.dx ?? 30);
+      const endA = [cl[1][0] - cl[0][0], cl[1][1] - cl[0][1]];
+      const endB = [cl[cl.length - 1][0] - cl[cl.length - 2][0], cl[cl.length - 1][1] - cl[cl.length - 2][1]];
+      for (let i = 0; i < onDam.length; i++) {
+        const vx = activeBase[i * 3];
+        const vz = activeBase[i * 3 + 2];
+        const sd = signedDistanceToDamAxis(vx, vz, cl);
+        // Under the gated section the model stands on the ground/bed itself: keep the terrain on both sides.
+        // One extra cell (cells are dropped whole when any corner is cut) so no gap opens at the joints.
+        if (gap && Math.abs((vx - gap.x) * gapTx + (vz - gap.z) * gapTz) < gap.halfLength_m + cellM + 6) continue;
+        // Past either end of the embankment there is no dam to fill a cut
+        if ((vx - cl[0][0]) * endA[0] + (vz - cl[0][1]) * endA[1] < 0) continue;
+        if ((vx - cl[cl.length - 1][0]) * endB[0] + (vz - cl[cl.length - 1][1]) * endB[1] > 0) continue;
+        if (sd >= 0 ? sd < damHalf : -sd < dsInner) onDam[i] = 1;
+      }
+    }
+    const damCovered = (i: number) => onDam[i] === 1;
 
     for (let r = 0; r < h - 1; r++) {
       for (let c = 0; c < w - 1; c++) {
@@ -199,6 +242,7 @@ export class TerrainMesh {
         const c11 = this.data.cells[i11];
 
         if (c00 && c10 && c01 && c11 && c00.isValid && c10.isValid && c01.isValid && c11.isValid) {
+          if (damCovered(i00) || damCovered(i10) || damCovered(i01) || damCovered(i11)) continue;
           const tankCount =
             (c00.inTank ? 1 : 0) + (c10.inTank ? 1 : 0) + (c01.inTank ? 1 : 0) + (c11.inTank ? 1 : 0);
           if (tankCount === 0) {
@@ -285,14 +329,45 @@ export class TerrainMesh {
     // (Chapoli historically drew AuthoritativeShoreline; that stroke reads as an artificial outline.)
   }
 
+  /**
+   * Dam axis trimmed to where the embankment stands at least 3 m above its foundation profile —
+   * the same stations DamEmbankment builds — so no terrain is cut where there is no dam to fill it.
+   */
+  private embankedCentreline(): [number, number][] | undefined {
+    const g = this.data.dam_geometry;
+    const cl = g?.centreline_local;
+    if (!g || !cl || cl.length < 2) return cl;
+    const prof = g.foundationProfile;
+    if (!prof?.length) return cl;
+    let chain = 0;
+    const h: number[] = [];
+    for (let i = 0; i < cl.length; i++) {
+      if (i > 0) chain += Math.hypot(cl[i][0] - cl[i - 1][0], cl[i][1] - cl[i - 1][1]);
+      let best = prof[0][1];
+      let bd = Infinity;
+      for (const [c, e] of prof) {
+        const d = Math.abs(c - chain);
+        if (d < bd) { bd = d; best = e; }
+      }
+      h.push(g.topOfDam_m - best);
+    }
+    let first = 0;
+    while (first < cl.length - 2 && h[first] < 3) first++;
+    let last = cl.length - 1;
+    while (last > first + 1 && h[last] < 3) last--;
+    return cl.slice(first, last + 1);
+  }
+
   /** Hills + bed share one transform (landscape above water, basin stretch below). */
-  private toSceneY(elevation: number, exaggeration = this.options.verticalExaggeration): number {
+  private toSceneY(elevation: number, exaggeration = this.options.verticalExaggeration, x?: number, z?: number): number {
     return elevationToSceneY(
       elevation,
       exaggeration,
       verticalDatumOf(this.data.dem),
       this.options.waterRefLevel ?? null,
-      this.options.basinExaggeration ?? null
+      this.options.basinExaggeration ?? null,
+      x,
+      z
     );
   }
 
@@ -395,7 +470,7 @@ export class TerrainMesh {
     const posAttrTerrain = this.terrainGeometry.attributes.position;
     const count = posAttrTerrain.count;
     for (let i = 0; i < count; i++) {
-      posAttrTerrain.setY(i, this.toSceneY(this.basePositions[i * 3 + 1], exaggeration));
+      posAttrTerrain.setY(i, this.toSceneY(this.basePositions[i * 3 + 1], exaggeration, this.basePositions[i * 3], this.basePositions[i * 3 + 2]));
     }
     posAttrTerrain.needsUpdate = true;
     this.terrainGeometry.computeVertexNormals();
@@ -544,7 +619,7 @@ export class TerrainMesh {
       posAttrBed.setXYZ(
         i,
         this.basePositions[i * 3],
-        this.toSceneY(this.visualBedElevation(i)),
+        this.toSceneY(this.visualBedElevation(i), undefined, this.basePositions[i * 3], this.basePositions[i * 3 + 2]),
         this.basePositions[i * 3 + 2]
       );
     }
@@ -659,7 +734,7 @@ export class TerrainMesh {
     const count = posAttrTerrain.count;
 
     for (let i = 0; i < count; i++) {
-      const y = this.toSceneY(activeBase[i * 3 + 1]);
+      const y = this.toSceneY(activeBase[i * 3 + 1], undefined, activeBase[i * 3], activeBase[i * 3 + 2]);
       posAttrTerrain.setXYZ(i, activeBase[i * 3], y, activeBase[i * 3 + 2]);
     }
 

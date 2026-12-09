@@ -1,0 +1,116 @@
+{
+  "meta": {
+    "name": "Demo Gravity Dam",
+    "version": "2.0.0",
+    "units": "metres",
+    "elevationDatum": "local MSL (demo)",
+    "note": "Fictional prototype dimensions inspired by a gated spillway gravity dam. Hydraulic values are SIMULATED estimates.",
+    "glbCacheKey": "v2.5.0-river-rise"
+  },
+  "geometry": {
+    "crestElevation_m": 100,
+    "sillElevation_m": 82,
+    "foundationElevation_m": 70,
+    "crestLength_m": 120,
+    "crestWidth_m": 10,
+    "upstreamFaceRun_m": 14,
+    "downstreamFaceRun_m": 36,
+    "pierThickness_m": 3.8,
+    "abutmentWidth_m": 28,
+    "deckClearance_m": 1.2,
+    "chuteLength_m": 36,
+    "chuteDrop_m": 6,
+    "tailwaterElevation_m": 76,
+    "reservoirElevation_m": 96,
+    "bankHeight_m": 32,
+    "riverLength_m": 95,
+    "reservoirLength_m": 120
+  },
+  "gates": [
+    {
+      "id": "Gate_01",
+      "label": "Gate 1",
+      "bayIndex": 0,
+      "width_m": 8,
+      "height_m": 10,
+      "travel_m": 8,
+      "thickness_m": 0.45,
+      "defaultOpening_pct": 0
+    },
+    {
+      "id": "Gate_02",
+      "label": "Gate 2",
+      "bayIndex": 1,
+      "width_m": 8,
+      "height_m": 10,
+      "travel_m": 8,
+      "thickness_m": 0.45,
+      "defaultOpening_pct": 50
+    },
+    {
+      "id": "Gate_03",
+      "label": "Gate 3",
+      "bayIndex": 2,
+      "width_m": 8,
+      "height_m": 10,
+      "travel_m": 8,
+      "thickness_m": 0.45,
+      "defaultOpening_pct": 85
+    }
+  ],
+  "hydraulics": {
+    "mode": "free_flow_sluice_demo",
+    "assumptions": [
+      "Free-flow orifice / sluice approximation for demo only",
+      "Discharge Q = Cd * b * a * sqrt(2 * g * H1) when submerged ratio allows free flow",
+      "Unsupported fully-submerged conditions are flagged in the UI",
+      "Coefficients are configurable placeholders — not a rated curve"
+    ],
+    "g_m_s2": 9.80665,
+    "Cd": 0.6,
+    "upstreamWaterLevel_m": 96,
+    "downstreamWaterLevel_m": 76,
+    "minOpening_m": 0.02,
+    "submergenceLimit": 0.7,
+    "ratingCurveHook": "Replace computeGateDischarge() with per-gate validated rating tables when available",
+    "pool": {
+      "bedElevation_m": 76,
+      "minElevation_m": 76,
+      "maxElevation_m": 83.5,
+      "surfaceArea_m2": 3200,
+      "outflowK": 115,
+      "timeScale": 3.2
+    },
+    "sheet": {
+      "visualScale": 0.16,
+      "minThickness_m": 0.05,
+      "maxThickness_m": 1.85,
+      "wettedWidthFactor": 0.72
+    }
+  },
+  "animation": {
+    "gateTravelSpeed_pct_per_s": 18,
+    "foamFade_s": 3.4
+  },
+  "camera": {
+    "position": [0, 96, 92],
+    "target": [0, 88, 8],
+    "presets": {
+      "front": { "position": [0, 96, 92], "target": [0, 88, 8] },
+      "side": { "position": [14, 82.5, 56], "target": [2, 79.2, 20] },
+      "waterDown": { "position": [6, 81.8, 52], "target": [3, 78.8, 24] },
+      "riverLevel": { "position": [18.5, 80.6, 62], "target": [6.5, 78.2, 28] },
+      "overview": { "position": [18, 150, 90], "target": [0, 88, 8] },
+      "reset": { "position": [0, 96, 92], "target": [0, 88, 8] }
+    }
+  },
+  "nodes": {
+    "structure": "DamStructure",
+    "gates": ["Gate_01", "Gate_02", "Gate_03"],
+    "outlets": ["Outlet_01", "Outlet_02", "Outlet_03"],
+    "chuteStarts": ["ChuteStart_01", "ChuteStart_02", "ChuteStart_03"],
+    "chuteEnds": ["ChuteEnd_01", "ChuteEnd_02", "ChuteEnd_03"],
+    "reservoir": "ReservoirSurface",
+    "tailwater": "TailwaterSurface"
+  }
+}

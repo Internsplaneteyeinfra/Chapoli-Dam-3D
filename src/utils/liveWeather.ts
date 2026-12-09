@@ -175,9 +175,8 @@ export const skyPaletteFor = (weather: LiveWeather, sun: SunPosition): SkyPalett
     top,
     horizon,
     sunColor: mix(hex('#ffd59a'), hex('#fff6e0'), clamp01(e / 30)),
-    sunVisible: clamp01((e + 1) / 3) * (1 - 0.6 * cloud),
-    // Always a few clouds, even when sunny
-    cloudCover: Math.max(0.15, cloud * 0.55),
+    sunVisible: clamp01((e + 1) / 3),
+    cloudCover: 0,
     cloudColor: mix(hex('#dfe8f2'), hex('#ffffff'), dayT)
   };
 };

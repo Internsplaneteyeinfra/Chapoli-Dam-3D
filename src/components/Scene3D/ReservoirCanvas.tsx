@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as THREE from 'three';
 import { Thermometer, Wind, ArrowUp, Droplets, CloudSun, CloudMoon } from 'lucide-react';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ChapoliData, InspectionResult, DataProvenance, DtmSurfaceMode } from '../../types/reservoir';
-import { GeoTransform, elevationToSceneY, sceneYToElevation, verticalDatumOf } from '../../utils/coordinates';
+import { GeoTransform, damCorridorHalfWidthM, elevationToSceneY, sceneYToElevation, setBasinFieldFromCells, setDownstreamClearField, verticalDatumOf } from '../../utils/coordinates';
 import { SedimentAnalysisEngine } from '../../utils/sedimentAnalysis';
 import { TerrainMesh } from './TerrainMesh';
 import { DEPTH_CLASSES, DRY_FOOTPRINT_COLOR } from '../../utils/depthClasses';
@@ -26,12 +26,24 @@ import {
   fetchLiveWeather, solarPosition, skyPaletteFor, describeWeather, describeForecastSky, rainIntensityFor, LiveWeather, compassLabel
 } from '../../utils/liveWeather';
 import { ScaleBar } from './ScaleBar';
+import { createValueStore, useStoreValue, ValueStore } from '../../utils/valueStore';
 import rawVegetationData from '../../data/vegetation.json';
 import { VegetationLayer } from './VegetationLayer';
 import { VegetationPayload } from '../../types/vegetation';
 import { OsmFeaturesLayer } from './OsmFeaturesLayer';
 import { HydroNetworkLayer } from './HydroNetworkLayer';
+import { SpillwayReleaseLayer } from './SpillwayReleaseLayer';
+import { SimulatorDamAnchor, simulatorCrestGap } from './SimulatorDamAnchor';
+import { DamSimulatorPanel } from '../Dashboard/DamSimulatorPanel';
 import { OsmFeaturesPayload } from '../../types/osm';
+import type { GateRuntimeState } from '../../simulator/types';
+
+/** OrbitControls damping: enough to soften the stop, small enough that the camera does not trail the mouse */
+const CAMERA_DAMPING = 0.25;
+/** Pointer travel (px) beyond which a mouse-up ends a drag rather than making a click */
+const DRAG_CLICK_TOLERANCE_PX = 5;
+/** Hover picking waits until the pointer has rested this long */
+const HOVER_REST_MS = 70;
 
 export interface ReservoirCanvasProps {
   data: ChapoliData;
@@ -95,10 +107,16 @@ export interface ReservoirCanvasProps {
   outletsVisible?: boolean;
   /** Discharge per outlet id, m³/s; 0 stops that release animation */
   outletDischarge?: Record<string, number>;
+  /** Calculated spillway-gate discharge used by the nappe layer */
+  spillwayDischarge?: Record<string, { q_m3s: number; opening_m: number }>;
   /** Called when Dam view is selected — parent can enable outlet release demo flow */
   onDamFocus?: () => void;
+  /** When set, the Dam view button opens this instead of moving the camera (Pimpalgaon dam simulator page) */
+  onOpenDamSimulator?: () => void;
   /** Site-specific HUD placement only (does not change the 3D scene). */
   hudLayout?: 'default' | 'pimpalgaon';
+  /** Fires once after the first WebGL frame for this scene mount. */
+  onSceneReady?: () => void;
 }
 
 // Home view shown on load, by Perspective and by Reset: elevated from the west,
@@ -183,6 +201,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   viewPresetTrigger,
   navigationRightOffset = 70,
   hudLayout = 'default',
+  onSceneReady,
   onWeatherLoaded,
   catchmentTrees = true,
   vegetationData = null,
@@ -192,7 +211,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   tributariesVisible = true,
   outletsVisible = true,
   outletDischarge,
-  onDamFocus
+  spillwayDischarge,
+  onDamFocus,
+  onOpenDamSimulator
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -204,10 +225,16 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const vegetationRef = useRef<VegetationLayer | null>(null);
   const osmRef = useRef<OsmFeaturesLayer | null>(null);
   const hydroRef = useRef<HydroNetworkLayer | null>(null);
+  const spillwayRef = useRef<SpillwayReleaseLayer | null>(null);
   const outletDischargeRef = useRef(outletDischarge);
   outletDischargeRef.current = outletDischarge;
+  const spillwayDischargeRef = useRef(spillwayDischarge);
+  spillwayDischargeRef.current = spillwayDischarge;
+  const damVisibleRef = useRef(damVisible);
+  damVisibleRef.current = damVisible;
   const waterRef = useRef<WaterSurface | null>(null);
   const damRef = useRef<DamEmbankment | null>(null);
+  const simulatorDamRef = useRef<SimulatorDamAnchor | null>(null);
   const contoursRef = useRef<ContourLines | null>(null);
   const sedimentRef = useRef<SedimentLayer | null>(null);
   const siltRef = useRef<SiltLayer | null>(null);
@@ -230,16 +257,38 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const geoRef = useRef<GeoTransform>(new GeoTransform(data.origin));
 
   const [activePreset, setActivePreset] = useState<'perspective' | 'top' | 'depth' | 'side' | 'dam'>('perspective');
+  const activePresetRef = useRef(activePreset);
+  activePresetRef.current = activePreset;
+  const setDamViewRef = useRef<() => void>(() => {});
   const [damViewMode, setDamViewMode] = useState<'front' | 'upstream' | 'downstream' | 'side' | 'top' | 'orbit'>('downstream');
+  const [simStates, setSimStates] = useState<GateRuntimeState[]>([]);
+  const [simTotalQ, setSimTotalQ] = useState(0);
+  const [simGate, setSimGate] = useState(0);
+  const [simSlider, setSimSlider] = useState(0); // gates start closed
+  const simHudPushRef = useRef<(s: GateRuntimeState[], q: number) => void>(() => {});
+  const simHudSigRef = useRef('');
+  simHudPushRef.current = (s, q) => {
+    // re-render the gate panel only when an opening or discharge actually changed
+    const sig = s.map((g) => `${g.currentOpening_pct.toFixed(1)}:${g.discharge_m3s.toFixed(2)}`).join('|') + `|${q.toFixed(2)}`;
+    if (sig === simHudSigRef.current) return;
+    simHudSigRef.current = sig;
+    setSimStates(s);
+    setSimTotalQ(q);
+  };
+  const onSceneReadyRef = useRef(onSceneReady);
+  onSceneReadyRef.current = onSceneReady;
   // Depth / Transparent so the exaggerated underwater DTM reads clearly (Chapoli keeps Normal)
   const [waterMode, setWaterMode] = useState<'normal' | 'transparent' | 'depth' | 'cutaway'>(
     waterDepthData ? 'normal' : 'depth'
   );
   const [orbiting, setOrbiting] = useState(false);
   const stopOrbitRef = useRef<() => void>(() => {});
-  const [cameraDistance, setCameraDistance] = useState<number>(1400);
-  const [cameraRotationY, setCameraRotationY] = useState<number>(0);
+  // Camera HUD values live outside React state so camera motion re-renders only the compass and
+  // scale bar, never this whole component
+  const cameraDistanceStore = useMemo(() => createValueStore(1400), []);
+  const cameraRotationStore = useMemo(() => createValueStore(0), []);
   const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; text: string } | null>(null);
+  const pointerBusyRef = useRef(false);
 
   // Smooth cinematic camera transition state
   const cameraTransitionRef = useRef<{
@@ -294,7 +343,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     // 3. Renderer with local clipping enabled for Section Cuts
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, largeBasin ? 1.25 : 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.localClippingEnabled = true;
@@ -304,15 +353,32 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     // 4. OrbitControls centered on reservoir basin
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.05;
+    // Damping only smooths the stop: at 0.25 the camera settles ~0.25 s after release at 60 fps
+    // (the previous 0.05 carried a flick on for 1.5 s / several hundred metres).
+    controls.dampingFactor = CAMERA_DAMPING;
     controls.maxPolarAngle = Math.PI / 2 - 0.03; // Keep above ground plane
-    controls.minDistance = 50;
     controls.maxDistance = home ? home.maxDistance : MAX_ZOOM_OUT_DISTANCE;
+    if (largeBasin) {
+      controls.rotateSpeed = 0.62;
+      controls.zoomSpeed = 0.7;
+      controls.panSpeed = 0.55;
+      controls.minDistance = 120;
+      controls.screenSpacePanning = true;
+    } else {
+      controls.rotateSpeed = 0.7;
+      controls.zoomSpeed = 0.85;
+      controls.panSpeed = 0.7;
+      controls.minDistance = 50;
+    }
     controls.addEventListener('start', () => {
+      pointerBusyRef.current = true;
       if (controls.autoRotate) {
         controls.autoRotate = false;
         stopOrbitRef.current();
       }
+    });
+    controls.addEventListener('end', () => {
+      pointerBusyRef.current = false;
     });
     controls.target.copy(home ? home.target : HOME_CAMERA_TARGET);
     controlsRef.current = controls;
@@ -337,7 +403,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     if (largeBasin) {
       dirLight.position.set(span * 0.5, span * 0.9, span * 0.45);
       dirLight.shadow.camera.far = span * 3;
-      dirLight.shadow.mapSize.set(4096, 4096);
+      dirLight.shadow.mapSize.set(2048, 2048);
     }
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
@@ -348,6 +414,16 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     // 6. Build Layers — hills scale + underwater bed stretch (unlocked dual controls).
     const waterRefLevel = waterRefOf(data) != null ? waterLevel : null;
     const basinEx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
+    // The underwater stretch applies inside the reservoir mask only: the valley below the dam,
+    // the river and the dam's downstream face keep the landscape scale.
+    setBasinFieldFromCells(data.cells, data.dem.width, data.dem.height);
+    // Pull the DEM's leftover embankment bulge below the dam down to foundation level (display only)
+    setDownstreamClearField(
+      data.dam_geometry?.centreline_local,
+      data.dam_geometry?.foundationProfile,
+      data.dam_geometry?.topOfDam_m,
+      hudLayout === 'pimpalgaon' ? simulatorCrestGap(osmData?.outlets, data.dam_geometry?.centreline_local) : null
+    );
     const terrain = new TerrainMesh(data, {
       verticalExaggeration,
       wireframe,
@@ -356,7 +432,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       underwaterDepthScale: 1,
       underwaterRefLevel: waterLevel,
       waterRefLevel,
-      basinExaggeration: basinEx
+      basinExaggeration: basinEx,
+      damCrestGap: simulatorCrestGap(osmData?.outlets, data.dam_geometry?.centreline_local)
     });
     scene.add(terrain.group);
     terrainRef.current = terrain;
@@ -376,10 +453,43 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       verticalExaggeration,
       visible: damVisible,
       waterRefLevel,
-      basinExaggeration: basinEx
+      basinExaggeration: basinEx,
+      crestGap: simulatorCrestGap(osmData?.outlets, data.dam_geometry?.centreline_local)
     }, engineRef.current);
     scene.add(dam.group);
     damRef.current = dam;
+    const spillwayFx = new SpillwayReleaseLayer(dam.getSpillwayBays());
+    scene.add(spillwayFx.group);
+    spillwayRef.current = spillwayFx;
+    if (spillwayDischargeRef.current) spillwayFx.setDischarges(spillwayDischargeRef.current);
+
+    const simDam = new SimulatorDamAnchor();
+    scene.add(simDam.group);
+    simulatorDamRef.current = simDam;
+    if (import.meta.env.DEV) {
+      // dev-only handles for performance measurement scripts (stripped from production builds)
+      (window as unknown as { __twinDebug?: unknown }).__twinDebug = { camera, controls, renderer, simDam, scene, get vegetation() { return vegetationRef.current; } };
+    }
+    let simHudAt = 0;
+    simDam.onFrame = (s, q) => {
+      const now = performance.now();
+      if (now - simHudAt < 120) return;
+      simHudAt = now;
+      simHudPushRef.current(s, q);
+    };
+    if (data.dam_geometry && (data.dem.minElevation ?? 0) > 400) {
+      dam.setAssumedSpillwayFurnitureVisible(false);
+      void simDam
+        .load(data, verticalExaggeration, waterRefLevel, basinEx, osmData?.outlets)
+        .then(() => {
+          simDam.setVisible(damVisibleRef.current);
+          if (activePresetRef.current === 'dam') setDamViewRef.current();
+        })
+        .catch((err) => {
+          console.warn('[simulator dam] GLB load failed', err);
+          dam.setAssumedSpillwayFurnitureVisible(true);
+        });
+    }
 
     const contours = new ContourLines(data, {
       verticalExaggeration,
@@ -447,7 +557,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         scaleMultiplier: treeScale,
         verticalDatum: verticalDatumOf(data.dem),
         waterRefLevel,
-        basinExaggeration: basinEx
+        basinExaggeration: basinEx,
+        damCentreline: data.dam_geometry?.centreline_local,
+        damHalfWidth_m: data.dam_geometry ? damCorridorHalfWidthM(data.dam_geometry) : undefined
       });
       scene.add(vegetation.group);
       vegetationRef.current = vegetation;
@@ -508,6 +620,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     // 7. Animation Loop
     const clock = new THREE.Clock();
     let animId: number;
+    let sceneReadySent = false;
+    let hudAt = 0;
+    let hudDist = -1;
+    let hudRot = 0;
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
@@ -535,16 +651,37 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       weatherFx.update(clock.elapsedTime - lastElapsed);
       hydroRef.current?.animate(clock.elapsedTime - lastElapsed);
       hydroRef.current?.updateLabels(camera);
+      const frameDt = clock.elapsedTime - lastElapsed;
+      spillwayRef.current?.animate(frameDt);
+      simulatorDamRef.current?.tick(frameDt);
       lastElapsed = clock.elapsedTime;
       water.animate(clock);
       permanentWaterRef.current?.animate(clock);
       marker.animate(clock);
 
-      const dist = camera.position.distanceTo(controls.target);
-      setCameraDistance(dist);
-      setCameraRotationY(controls.getAzimuthalAngle());
+      // Trees: detailed GLBs near the camera, low-poly proxies beyond (re-bucketed only on movement)
+      vegetationRef.current?.updateLod(camera);
+
+      // Compass / scale bar: hand the camera to React at most 10x per second and only on change,
+      // instead of re-rendering this whole component every frame
+      const nowMs = performance.now();
+      if (nowMs - hudAt > 100) {
+        const dist = camera.position.distanceTo(controls.target);
+        const rot = controls.getAzimuthalAngle();
+        if (Math.abs(dist - hudDist) > hudDist * 0.002 || Math.abs(rot - hudRot) > 0.002) {
+          hudDist = dist;
+          hudRot = rot;
+          cameraDistanceStore.set(dist);
+          cameraRotationStore.set(rot);
+        }
+        hudAt = nowMs;
+      }
 
       renderer.render(scene, camera);
+      if (!sceneReadySent) {
+        sceneReadySent = true;
+        onSceneReadyRef.current?.();
+      }
     };
     animate();
 
@@ -573,9 +710,13 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       vegetation?.dispose();
       osm?.dispose();
       hydro?.dispose();
+      spillwayFx.dispose();
+      simDam.dispose();
       vegetationRef.current = null;
       osmRef.current = null;
       hydroRef.current = null;
+      spillwayRef.current = null;
+      simulatorDamRef.current = null;
       sectionCap.dispose();
       sky.dispose();
       weatherFx.dispose();
@@ -600,7 +741,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     vegetationRef.current?.setVerticalExaggeration(verticalExaggeration);
     osmRef.current?.setVerticalExaggeration(verticalExaggeration);
     hydroRef.current?.setVerticalExaggeration(verticalExaggeration);
-  }, [verticalExaggeration]);
+    const wr = waterRefOf(data) != null ? waterLevel : null;
+    const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
+    simulatorDamRef.current?.place(data, verticalExaggeration, wr, bx, osmData?.outlets);
+  }, [verticalExaggeration, data, waterLevel, basinExaggeration, osmData]);
 
   useEffect(() => {
     const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
@@ -616,11 +760,12 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     });
     osmRef.current?.setBasinExaggeration(bx);
     hydroRef.current?.setBasinExaggeration(bx);
+    simulatorDamRef.current?.place(data, verticalExaggeration, wr, bx, osmData?.outlets);
     if (controlsRef.current) {
       const home = framedHome(data, verticalExaggeration, wr, bx);
       if (home) controlsRef.current.maxDistance = home.maxDistance;
     }
-  }, [basinExaggeration, data, verticalExaggeration, waterLevel]);
+  }, [basinExaggeration, data, verticalExaggeration, waterLevel, osmData]);
 
   useEffect(() => {
     hydroRef.current?.setTributariesVisible(tributariesVisible);
@@ -631,8 +776,26 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   }, [outletsVisible]);
 
   useEffect(() => {
-    for (const [id, q] of Object.entries(outletDischarge ?? {})) hydroRef.current?.setDischarge(id, q);
-  }, [outletDischarge]);
+    const hydro = hydroRef.current;
+    const spillQ = Object.values(spillwayDischarge ?? {}).reduce((s, g) => s + g.q_m3s, 0);
+    const riverId = osmData?.outlets?.find((o) => o.kind === 'river_outlet')?.id;
+    const applied = new Set<string>();
+    for (const [id, q] of Object.entries(outletDischarge ?? {})) {
+      const extra = id === riverId ? spillQ : 0;
+      hydro?.setDischarge(id, q + extra);
+      applied.add(id);
+    }
+    if (hydro && riverId && !applied.has(riverId)) hydro.setDischarge(riverId, spillQ);
+    spillwayRef.current?.setDischarges(spillwayDischarge ?? {});
+    const dam = damRef.current;
+    if (dam && spillwayDischarge) {
+      for (const bay of dam.getSpillwayBays()) {
+        const opening = spillwayDischarge[bay.id]?.opening_m ?? 0;
+        const pct = bay.travel_m > 0 ? (opening / bay.travel_m) * 100 : 0;
+        dam.setGateOpeningPct(bay.id, pct);
+      }
+    }
+  }, [outletDischarge, spillwayDischarge, osmData]);
 
   const cutaway = waterMode === 'cutaway' && !waterDepthData;
   useEffect(() => {
@@ -676,6 +839,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
   useEffect(() => {
     damRef.current?.setVisible(damVisible);
+    simulatorDamRef.current?.setVisible(damVisible);
   }, [damVisible]);
 
   useEffect(() => {
@@ -685,8 +849,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       terrainRef.current?.setWaterRefLevel(waterLevel);
       waterRef.current?.setWaterRefLevel(waterLevel);
       damRef.current?.setWaterRefLevel(waterLevel);
+      const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
+      simulatorDamRef.current?.place(data, verticalExaggeration, waterLevel, bx, osmData?.outlets);
     }
-  }, [waterLevel, data]);
+  }, [waterLevel, data, basinExaggeration, verticalExaggeration, osmData]);
 
   // Basin Depth view (sites without the satellite water-depth layer): see-through water and the
   // bed coloured by each vertex's own depth below the current water level.
@@ -895,6 +1061,18 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   }, [transectPoints, verticalExaggeration]);
 
   // Satellite water plane is bbox-sized; only count hits on its non-transparent water pixels
+  const pointerDownAtRef = useRef<{ x: number; y: number } | null>(null);
+  const pickRoots = useCallback((): THREE.Object3D[] => {
+    const roots: THREE.Object3D[] = [];
+    if (terrainRef.current) roots.push(terrainRef.current.group);
+    if (waterRef.current) roots.push(waterRef.current.group);
+    if (damRef.current) roots.push(damRef.current.group);
+    if (simulatorDamRef.current) roots.push(simulatorDamRef.current.group);
+    if (siltRef.current) roots.push(siltRef.current.group);
+    if (permanentWaterRef.current) roots.push(permanentWaterRef.current.group);
+    return roots;
+  }, []);
+
   const isPickable = useCallback((hit: THREE.Intersection) => {
     const ud = hit.object.userData;
     if (ud?.isPermanentWater) {
@@ -907,6 +1085,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   // Click Raycaster: Point Inspection & Interactive Transect Drawing
   const handleCanvasClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!containerRef.current || !cameraRef.current || !sceneRef.current) return;
+    // A click that ends a camera drag is not a pick: skip the raycast (and the inspector) for it
+    const down = pointerDownAtRef.current;
+    if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_CLICK_TOLERANCE_PX) return;
     const rect = containerRef.current.getBoundingClientRect();
     const mouse = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -917,7 +1098,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     raycaster.setFromCamera(mouse, cameraRef.current);
 
     // Intersect with terrain, water surface, dam structure, or silt layer
-    const intersects = raycaster.intersectObjects(sceneRef.current.children, true);
+    const roots = pickRoots();
+    const intersects = intersectVisible(raycaster, roots.length ? roots : sceneRef.current.children);
     const bedHit = cutaway ? intersects.find((hit) => hit.object.userData?.surface === 'bed') : undefined;
     const validHit = bedHit ?? (siltVisible
       ? intersects.find(hit => hit.object.userData?.isSiltLayer) || intersects.find(isPickable)
@@ -931,6 +1113,19 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       // Preserve the actual clicked surface elevation for dam geometry while
       // continuing through the same coordinate-based inspection pipeline.
       const clickedDam = Boolean(validHit.object.userData?.isDam);
+      // Pimpalgaon: clicking the dam (earthfill or gated section) opens the gate operations view
+      if (
+        hudLayout === 'pimpalgaon' &&
+        clickedDam &&
+        validHit.object.userData?.component !== 'downstream_toe_ground' &&
+        activeTool !== 'transect' &&
+        activeTool !== 'measure' &&
+        activePresetRef.current !== 'dam' &&
+        simulatorDamRef.current?.getFrame()
+      ) {
+        setDamViewRef.current();
+        return;
+      }
       const datum = verticalDatumOf(data.dem);
       const clickedSurfaceElevation = sceneYToElevation(
         hitPt.y,
@@ -1115,20 +1310,22 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
       onPointInspected(inspection);
     }
-  }, [activeTool, waterLevel, verticalExaggeration, sampleMode, siltVisible, onPointInspected, onTransectDrawn, siltData, siltMonth, isPickable, waterDepthData, cutaway]);
+  }, [activeTool, waterLevel, verticalExaggeration, sampleMode, siltVisible, onPointInspected, onTransectDrawn, siltData, siltMonth, isPickable, waterDepthData, cutaway, pickRoots, hudLayout]);
 
   // Hover Raycaster for Quick Tooltip
-  const handleMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+  const pickHover = useCallback((clientX: number, clientY: number) => {
+    if (pointerBusyRef.current) return;
     if (!containerRef.current || !cameraRef.current || !sceneRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const mouse = new THREE.Vector2(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
     );
 
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(mouse, cameraRef.current);
-    const intersects = raycaster.intersectObjects(sceneRef.current.children, true);
+    const roots = pickRoots();
+    const intersects = intersectVisible(raycaster, roots.length ? roots : sceneRef.current.children);
     const validHit = intersects.find(isPickable);
 
     if (validHit) {
@@ -1137,7 +1334,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       const [lon, lat] = geoRef.current.localToWGS84(localX, localZ);
 
       let tooltipText = '';
-      if (validHit.object.userData?.isDam) {
+      if (validHit.object.userData?.isDam && hudLayout === 'pimpalgaon' && data.dam_geometry) {
+        const dg = data.dam_geometry;
+        tooltipText = `${dg.name} | Crest ${dg.topOfDam_m.toFixed(2)} m | ${activePresetRef.current === 'dam' ? 'Gate controls open' : 'Click for gate operations'}`;
+      } else if (validHit.object.userData?.isDam) {
         const isCrest = validHit.object.userData?.component === 'crest';
         tooltipText = `Chapoli Dam Embankment | Elev: ${isCrest ? '41.00m (Crest Road)' : (validHit.point.y / verticalExaggeration).toFixed(1) + 'm (Slope)'} | 760m Axis`;
       } else if (validHit.object.userData?.isPermanentWater && waterDepthData) {
@@ -1151,14 +1351,31 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       }
 
       setHoverInfo({
-        x: event.clientX - rect.left,
-        y: event.clientY - rect.top,
+        x: clientX - rect.left,
+        y: clientY - rect.top,
         text: tooltipText
       });
     } else {
       setHoverInfo(null);
     }
-  }, [isPickable, waterDepthData, siltMonth, verticalExaggeration]);
+  }, [isPickable, waterDepthData, siltMonth, verticalExaggeration, pickRoots, hudLayout, data]);
+
+  // Hover tooltip: picking costs a raycast against the terrain mesh, so it runs once the pointer
+  // has rested for HOVER_REST_MS rather than on every mouse move, and never during a camera drag.
+  const hoverTimerRef = useRef<number | null>(null);
+  const handleMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    if (pointerBusyRef.current) {
+      setHoverInfo(null);
+      return;
+    }
+    const { clientX, clientY } = event;
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      pickHover(clientX, clientY);
+    }, HOVER_REST_MS);
+  }, [pickHover]);
 
   // Smooth View Preset Transitions
   const smoothTransitionTo = useCallback((targetPos: THREE.Vector3, targetLookAt: THREE.Vector3, duration = 1000) => {
@@ -1238,7 +1455,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
     const crestY = elevationToSceneY(dg.topOfDam_m, verticalExaggeration, datum, wr, bx);
     const footing = dg.foundationLevel_m ?? dg.topOfDam_m - dg.structuralHeight_m;
-    const footY = elevationToSceneY(footing, verticalExaggeration, datum, wr, bx);
+    const footY = elevationToSceneY(footing, verticalExaggeration, datum, wr, bx, 0);
     const fy = (crestY + footY) / 2;
     // ASSUMED slopes × OBSERVED height → expected base half-width for framing thickness
     const baseHalf =
@@ -1248,6 +1465,47 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   }, [data, verticalExaggeration, waterLevel, basinExaggeration]);
 
   const setDamInspectionView = useCallback((mode: 'front' | 'upstream' | 'downstream' | 'side' | 'top' | 'orbit') => {
+    const sim = simulatorDamRef.current?.getFrame();
+    if (sim && hudLayout === 'pimpalgaon') {
+      const dist = Math.max(220, sim.scale * 95);
+      const { x, z, crestY, dx, dz, ax, az } = sim;
+      const fy = crestY - 18;
+      const tgt = new THREE.Vector3(x + dx * 12, fy + 6, z + dz * 12);
+      let cam: THREE.Vector3;
+      switch (mode) {
+        case 'front':
+        case 'downstream':
+          cam = new THREE.Vector3(x + dx * dist, fy + dist * 0.28, z + dz * dist);
+          break;
+        case 'upstream':
+          cam = new THREE.Vector3(x - dx * dist * 0.85, fy + dist * 0.32, z - dz * dist * 0.85);
+          break;
+        case 'side':
+          cam = new THREE.Vector3(x + ax * dist * 0.7 + dx * dist * 0.25, fy + dist * 0.12, z + az * dist * 0.7 + dz * dist * 0.25);
+          break;
+        case 'top':
+          cam = new THREE.Vector3(x + dx * 20, crestY + dist * 0.85, z + dz * 20);
+          break;
+        default:
+          cam = new THREE.Vector3(x + dx * dist * 0.7 + ax * dist * 0.35, fy + dist * 0.34, z + dz * dist * 0.7 + az * dist * 0.35);
+          break;
+      }
+      smoothTransitionTo(cam, tgt, 1100);
+      setDamViewMode(mode);
+      setActivePreset('dam');
+      if (mode === 'orbit') {
+        setOrbiting(true);
+        window.setTimeout(() => {
+          if (controlsRef.current && !cameraTransitionRef.current?.isTransitioning) {
+            controlsRef.current.autoRotateSpeed = 1.6;
+            controlsRef.current.autoRotate = true;
+          }
+        }, 1150);
+      } else {
+        stopOrbit();
+      }
+      return;
+    }
     const f = damFrame();
     if (!f) return;
     const { mx, mz, len, ax, az, ux, uz, dx, dz, crestY, fy, baseHalf } = f;
@@ -1307,13 +1565,14 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     } else {
       stopOrbit();
     }
-  }, [damFrame, smoothTransitionTo, stopOrbit]);
+  }, [damFrame, smoothTransitionTo, stopOrbit, hudLayout]);
 
-  /** Default Dam view: broad earthfill+riprap face, localized gates, reservoir + outlets. */
+  /** Default Dam view: canal-head simulator dam + gate panel. */
   const setDamView = useCallback(() => {
     onDamFocus?.();
     setDamInspectionView('downstream');
   }, [setDamInspectionView, onDamFocus]);
+  setDamViewRef.current = setDamView;
 
   const toggle360 = useCallback(() => {
     const controls = controlsRef.current;
@@ -1456,6 +1715,11 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     }
   }, [viewPresetTrigger, setPerspectiveView, setTopView, setLowObliqueView, setSideView, resetNorth, setSectionView]);
 
+  // Pimpalgaon dam view: the gate panel sits on the right (where the drawer opens), so the
+  // compass / zoom stack moves left of it. Hidden while a right-hand drawer is open.
+  const damPanelOnRight = activePreset === 'dam' && hudLayout === 'pimpalgaon' && simStates.length > 0 && navigationRightOffset <= 100;
+  const navRight = damPanelOnRight ? 420 : navigationRightOffset;
+
   return (
     <div
       ref={containerRef}
@@ -1465,9 +1729,14 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         position: 'relative',
         cursor: activeTool === 'inspect' ? 'crosshair' : activeTool === 'transect' ? 'copy' : 'default'
       }}
+      onPointerDown={(e) => { pointerDownAtRef.current = { x: e.clientX, y: e.clientY }; }}
       onClick={handleCanvasClick}
       onMouseMove={handleMouseMove}
-      onMouseLeave={() => setHoverInfo(null)}
+      onMouseLeave={() => {
+        if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+        setHoverInfo(null);
+      }}
     >
       {/* 3D Navigation Controls Stack (Compass + Zoom) */}
       <div
@@ -1475,7 +1744,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         style={{
           position: 'absolute',
           top: 20,
-          right: navigationRightOffset,
+          right: navRight,
           transition: 'right 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
           display: 'flex',
           flexDirection: 'column',
@@ -1484,7 +1753,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
           zIndex: 45
         }}
       >
-        <CompassWidget rotationY={cameraRotationY} onResetNorth={resetNorth} />
+        <LiveCompass store={cameraRotationStore} onResetNorth={resetNorth} />
 
         {/* Zoom Controls */}
         <div
@@ -1563,7 +1832,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       </div>
 
       {/* Dynamic Metric Scale Bar */}
-      <ScaleBar cameraDistance={cameraDistance} />
+      <LiveScaleBar store={cameraDistanceStore} />
 
       {/* Live sky and rain forecast chip (Open-Meteo model) */}
       {liveWeather && (
@@ -1720,6 +1989,36 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         </div>
       ) : null}
 
+      {damPanelOnRight ? (
+        <div
+          className="dam-sim-panel-right"
+          style={{
+            position: 'absolute',
+            top: 110,
+            right: 64,
+            maxHeight: 'calc(100% - 130px)',
+            overflowY: 'auto',
+            zIndex: 46,
+            pointerEvents: 'auto'
+          }}
+        >
+          <DamSimulatorPanel
+            states={simStates}
+            totalQ={simTotalQ}
+            selected={simGate}
+            slider={simSlider}
+            onSelect={(i) => {
+              setSimGate(i);
+              setSimSlider(Math.round(simStates[i]?.currentOpening_pct ?? 0));
+            }}
+            onSlider={(pct) => {
+              setSimSlider(pct);
+              simulatorDamRef.current?.setTarget(simGate, pct);
+            }}
+          />
+        </div>
+      ) : null}
+
       {/* Viewport Presets Control HUD — below logo + site selector */}
       <div
         className="view-preset-controls"
@@ -1746,7 +2045,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
           { id: 'depth' as const, label: 'Basin Depth', action: setLowObliqueView, title: 'Low Oblique View (Inspecting Basin Depth)' },
           { id: 'side' as const, label: 'Side Profile', action: setSideView, title: 'Side Profile View (Dam Embankment)' },
           ...(data.dam_geometry
-            ? [{ id: 'dam' as const, label: 'Dam', action: setDamView, title: 'Inspect earthfill embankment, riprap face and localized spillway' }]
+            ? [onOpenDamSimulator
+              ? { id: 'dam' as const, label: 'Dam', action: onOpenDamSimulator, title: 'Open the Pimpalgaon Joge dam 3D engineering & spillway simulator' }
+              : { id: 'dam' as const, label: 'Dam', action: setDamView, title: 'Inspect earthfill embankment, riprap face and localized spillway' }]
             : [])
         ].map((preset) => {
           const isActive = activePreset === preset.id;
@@ -1850,3 +2151,24 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     </div>
   );
 };
+
+/** Compass that subscribes to the camera azimuth store (re-renders on its own). */
+const LiveCompass: React.FC<{ store: ValueStore<number>; onResetNorth: () => void }> = ({ store, onResetNorth }) => (
+  <CompassWidget rotationY={useStoreValue(store)} onResetNorth={onResetNorth} />
+);
+
+/** Scale bar that subscribes to the camera distance store (re-renders on its own). */
+const LiveScaleBar: React.FC<{ store: ValueStore<number> }> = ({ store }) => (
+  <ScaleBar cameraDistance={useStoreValue(store)} />
+);
+
+/** Raycast only meshes that are actually drawn: hidden layers (silt, permanent water, ...) are skipped. */
+function intersectVisible(raycaster: THREE.Raycaster, roots: THREE.Object3D[]): THREE.Intersection[] {
+  const meshes: THREE.Object3D[] = [];
+  for (const root of roots) {
+    root.traverseVisible((o) => {
+      if ((o as THREE.Mesh).isMesh || (o as THREE.Points).isPoints) meshes.push(o);
+    });
+  }
+  return raycaster.intersectObjects(meshes, false);
+}

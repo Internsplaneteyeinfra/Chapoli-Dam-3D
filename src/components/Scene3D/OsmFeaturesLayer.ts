@@ -93,13 +93,16 @@ export class OsmFeaturesLayer {
     return this.ready;
   }
 
-  private sceneY(elevation: number): number {
+  /** (x, z) keeps the basin stretch inside the reservoir; the valley below the dam stays at landscape scale */
+  private sceneY(elevation: number, x?: number, z?: number): number {
     return elevationToSceneY(
       elevation,
       this.options.verticalExaggeration,
       this.options.verticalDatum,
       this.options.waterRefLevel ?? null,
-      this.options.basinExaggeration ?? null
+      this.options.basinExaggeration ?? null,
+      x,
+      z
     );
   }
 
@@ -232,7 +235,7 @@ export class OsmFeaturesLayer {
       if (!mesh) continue;
       for (let i = 0; i < list.length; i++) {
         const inst = list[i];
-        this.dummy.position.set(inst.x, this.sceneY(inst.base), inst.z);
+        this.dummy.position.set(inst.x, this.sceneY(inst.base, inst.x, inst.z), inst.z);
         this.dummy.rotation.set(0, inst.yaw, 0);
         this.dummy.scale.set(inst.scaleX, inst.scaleY, inst.scaleZ);
         this.dummy.updateMatrix();
@@ -440,7 +443,7 @@ export class OsmFeaturesLayer {
   }
 
   private placeLabel(l: { sprite: THREE.Sprite; elevation: number; lift: number }) {
-    l.sprite.position.y = this.sceneY(l.elevation) + l.lift;
+    l.sprite.position.y = this.sceneY(l.elevation, l.sprite.position.x, l.sprite.position.z) + l.lift;
   }
 
   private applyHeights() {
@@ -448,7 +451,7 @@ export class OsmFeaturesLayer {
     for (const { mesh, ground, lift, liftIsScaled } of this.meshes) {
       const p = mesh.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < p.count; i++) {
-        p.setY(i, this.sceneY(ground[i]) + (liftIsScaled ? lift[i] * ve : lift[i]));
+        p.setY(i, this.sceneY(ground[i], p.getX(i), p.getZ(i)) + (liftIsScaled ? lift[i] * ve : lift[i]));
       }
       p.needsUpdate = true;
       mesh.geometry.computeVertexNormals();

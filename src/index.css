@@ -1190,6 +1190,114 @@ input[type="range"]::-webkit-slider-thumb:hover {
   }
 }
 
+.pj-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 42%, rgba(14, 116, 184, 0.22), transparent 58%),
+    linear-gradient(180deg, #07101c 0%, #05080f 100%);
+  animation: pjLoaderIn 280ms ease-out both;
+}
+
+.pj-loader-glow {
+  position: absolute;
+  width: min(70vw, 720px);
+  height: min(70vw, 720px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.16), transparent 68%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.pj-loader-card {
+  position: relative;
+  width: min(92vw, 520px);
+  text-align: center;
+  padding: 40px 36px 36px;
+}
+
+.pj-loader-logo {
+  height: 72px;
+  width: auto;
+  object-fit: contain;
+  margin: 0 auto 18px;
+  filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.55));
+}
+
+.pj-loader-ring {
+  width: 72px;
+  height: 72px;
+  margin: 8px auto 22px;
+  border-radius: 50%;
+  border: 3px solid rgba(56, 189, 248, 0.18);
+  border-top-color: #38bdf8;
+  border-right-color: #7dd3fc;
+  animation: pjSpin 0.9s linear infinite;
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.25);
+}
+
+.pj-loader-title {
+  font-family: var(--font-heading);
+  font-size: clamp(1.6rem, 4vw, 2.15rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #f8fafc;
+  margin: 0 0 6px;
+}
+
+.pj-loader-kicker {
+  margin: 0 0 22px;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.pj-loader-bar {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+  margin: 0 auto 16px;
+  max-width: 360px;
+}
+
+.pj-loader-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #0284c7, #38bdf8, #e0f2fe);
+  transition: width 0.6s ease;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+}
+
+.pj-loader-step {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #e2e8f0;
+  min-height: 1.4em;
+}
+
+.pj-loader-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+
+@keyframes pjSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes pjLoaderIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* Tooltip styles */
 [data-tooltip] {
   position: relative;
