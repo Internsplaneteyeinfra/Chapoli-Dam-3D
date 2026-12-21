@@ -247,8 +247,8 @@ export const PimpalgaonHydrograph: React.FC<Props> = ({
     const rains = series.map((p) => p.rain);
     const sMin = Math.min(...stages, watch_m) - 0.35;
     const sMax = Math.max(...stages, danger_m, warning_m) + 0.45;
-    const qMax = Math.max(1, ...qs, ...series.map((p) => p.qHi)) * 1.12;
-    const rainMax = Math.max(2, ...rains) * 1.08;
+    const qMax = Math.max(0.5, ...qs, ...series.map((p) => p.qHi)) * 1.15;
+    const rainMax = Math.max(0.8, ...rains, 0.4) * 1.08;
     let peakI = 0;
     for (let i = 1; i < series.length; i++) if (series[i].q > series[peakI].q) peakI = i;
     let stageI = 0;

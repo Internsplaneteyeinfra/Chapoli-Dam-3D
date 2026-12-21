@@ -44,6 +44,12 @@ export interface GlofasReach {
   q24Along?: number[];
   q72Along?: number[];
   peakAlong?: number[];
+  stageAlong?: number[];
+  depthAlong?: number[];
+  dangerAlong?: number[];
+  widthAlong?: number[];
+  velAlong?: number[];
+  marginAlong?: number[];
 }
 
 function sumSlice(arr: number[], from: number, to: number): number {
@@ -380,7 +386,13 @@ export async function fetchNadiTwinReach(): Promise<GlofasReach> {
     qAlong,
     q24Along,
     q72Along,
-    peakAlong
+    peakAlong,
+    stageAlong: numList(st.stage),
+    depthAlong: numList(st.depth_m),
+    dangerAlong: numList(st.danger_level),
+    widthAlong: numList(st.width_m),
+    velAlong: numList(st.velocity_ms),
+    marginAlong: numList(st.margin_m)
   };
   nadiCache = { at: Date.now(), value };
   return value;

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { formatChainage, type ChainageStation } from '../../utils/chainageProfile';
+import { formatChainage, formatChainageKm, type ChainageStation } from '../../utils/chainageProfile';
 import { ChartHoverTip, ChartPanel, PlotFrame, fmtTick, niceScale, usePlotSize } from './ChartPanel';
 
 interface ChartBox {
@@ -111,11 +111,29 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
   const qMax = Math.max(0.4, ...qVals, ...q24s, ...q72s) * 1.12;
   const rainMax = Math.max(0.2, rainNowMmH * 2, 0.2);
 
-  const beds = stations.map((s) => s.bed_m).filter((e): e is number => e != null);
-  const banks = stations.map((s) => s.danger_m).filter((e): e is number => e != null);
   const stages = stations.map((s) => s.stage_m).filter((e): e is number => e != null);
-  const zMax = Math.max(...banks, ...stages, waterLevel) + 1.6;
-  const zMin = Math.min(...beds, ...stages, waterLevel - 8) - 1.2;
+  const depths = stations.map((s) => s.depth_m).filter((e): e is number => e != null);
+  const beds = stations
+    .map((s) =>
+      s.stage_m != null && s.depth_m != null ? s.stage_m - s.depth_m : s.bed_m
+    )
+    .filter((e): e is number => e != null && Number.isFinite(e));
+  const banks = stations
+    .map((s) => s.bank_m ?? (s.danger_m != null ? s.danger_m + 0.8 : null))
+    .filter((e): e is number => e != null);
+  const stageLo = stages.length ? Math.min(...stages) : waterLevel;
+  const stageHi = stages.length ? Math.max(...stages) : waterLevel;
+  const nadiBeds = beds.filter((e) => e >= stageLo - 45 && e <= stageHi + 8);
+  const bedLo = (nadiBeds.length ? nadiBeds : beds).length
+    ? Math.min(...(nadiBeds.length ? nadiBeds : beds))
+    : stageLo - 25;
+  const zMax = Math.max(stageHi, ...(banks.length ? banks : [stageHi])) + 4;
+  const zMin = Math.min(bedLo, stageLo) - 5;
+  const weakest = stations.reduce<ChainageStation | null>((best, s) => {
+    if (s.margin_m == null) return best;
+    if (!best || (best.margin_m ?? Infinity) > s.margin_m) return s;
+    return best;
+  }, null);
 
   const markCh = hoverCh ?? cursorM;
   const hover = useMemo(() => {
@@ -147,13 +165,17 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
 
   const qScale = niceScale(0, qMax, 4);
   const zScale = niceScale(zMin, zMax, 4);
-  const chTicks = ticks(ch0, ch1, 5);
+  const chTicks = ticks(ch0, ch1, 6);
 
   const bed = hover?.bed_m;
   const stage = hover?.stage_m ?? waterLevel;
   const depth = hover?.depth_m ?? 0;
-  const bank = hover?.danger_m;
-  const freeboard = bank != null ? bank - stage : null;
+  const bank = hover?.bank_m ?? (hover?.danger_m != null ? hover.danger_m + 0.8 : undefined);
+  const danger = hover?.danger_m;
+  const freeboard = danger != null ? danger - stage : null;
+  const depthLo = depths.length ? Math.min(...depths) : depth;
+  const depthHi = depths.length ? Math.max(...depths) : depth;
+  const weak = weakest ?? hover;
 
   return (
     <div className="nt-charts">
@@ -180,7 +202,7 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
             Rain {rainNowMmH.toFixed(2)} mm/h
           </ChartHoverTip>
         ) : null}
-        <PlotFrame yLeft="Discharge (m³/s)" xLabel="Chainage (km + m)">
+        <PlotFrame yLeft="Discharge (m³/s)" xLabel="Chainage (km)">
           <ChainSvg
             onPick={(px, box, client) => pickCh(px, box, 'q', client)}
             onLeave={() => {
@@ -223,7 +245,7 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
                       className="nt-axis"
                       textAnchor={i === 0 ? 'start' : i === chTicks.length - 1 ? 'end' : 'middle'}
                     >
-                      {formatChainage(ch)}
+                      {formatChainageKm(ch)}
                     </text>
                   ))}
                   {hover ? (
@@ -241,10 +263,40 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
 
       <ChartPanel
         title="River stage (water level)"
-        subtitle={`All locations (dam → NH61) · CH ${formatChainage(hover?.chainage_m ?? cursorM ?? 0)}`}
+        subtitle={`All locations · ${formatChainageKm(ch0)}–${formatChainageKm(ch1)} km`}
       >
+        <div className="nt-stage-stats">
+          <div>
+            <span>River stage now</span>
+            <b>{(weak?.stage_m ?? stage).toFixed(2)} m WSE</b>
+          </div>
+          <div>
+            <span>Water depth</span>
+            <b>{(weak?.depth_m ?? depth).toFixed(2)} m</b>
+          </div>
+          <div>
+            <span>Danger level</span>
+            <b>{(weak?.danger_m ?? danger ?? 0).toFixed(2)} m WSE</b>
+          </div>
+          <div>
+            <span>Water can rise before danger</span>
+            <b>{(weak?.margin_m ?? freeboard ?? 0).toFixed(2)} m</b>
+          </div>
+          <div>
+            <span>Stage range in this stretch</span>
+            <b>
+              {stageLo.toFixed(2)} – {stageHi.toFixed(2)} m WSE
+            </b>
+          </div>
+          <div>
+            <span>Depth range in this stretch</span>
+            <b>
+              {depthLo.toFixed(2)} – {depthHi.toFixed(2)} m
+            </b>
+          </div>
+        </div>
         <div className="nt-legend">
-          <i className="lg-wl" /> Water level now
+          <i className="lg-wl" /> River stage now
           <i className="lg-bed" /> River bed
           <i className="lg-watch" /> Watch
           <i className="lg-warn" /> Warning
@@ -253,26 +305,19 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
         </div>
         {hoverSrc === 'stage' && hoverCh != null && hover && hoverPos ? (
           <ChartHoverTip x={hoverPos.x} y={hoverPos.y}>
-            <b>CH {formatChainage(hover.chainage_m)}</b>
-            Water level {stage.toFixed(2)} m
+            <b>{formatChainageKm(hover.chainage_m)} km</b>
+            Stage {stage.toFixed(2)} m WSE
             <br />
-            River bed {bed != null ? `${bed.toFixed(2)} m` : '—'}
+            Bed {bed != null ? `${bed.toFixed(2)} m` : '—'}
             <br />
             Depth {depth.toFixed(2)} m
             <br />
-            Bank {bank != null ? `${bank.toFixed(2)} m` : '—'}
+            Danger {danger != null ? `${danger.toFixed(2)} m` : '—'}
             <br />
-            Freeboard {freeboard != null ? `${freeboard.toFixed(2)} m` : '—'}
+            Margin {freeboard != null ? `${freeboard.toFixed(2)} m` : '—'}
           </ChartHoverTip>
         ) : null}
-        <p className="nt-at">
-          At CH {formatChainage(hover?.chainage_m ?? cursorM ?? 0)}:{' '}
-          <b className="c-wl">Water level {stage.toFixed(2)} m</b>{' '}
-          <b className="c-bed">River bed {bed != null ? `${bed.toFixed(2)} m` : '—'}</b>{' '}
-          <b className="c-bank">Bank crest {bank != null ? `${bank.toFixed(2)} m` : '—'}</b>{' '}
-          freeboard {freeboard != null ? `${freeboard.toFixed(2)} m` : '—'}
-        </p>
-        <PlotFrame yLeft="Level (m MSL)" xLabel="Chainage (km + m)">
+        <PlotFrame yLeft="Level (m WSE)" xLabel="Chainage (km)">
           <ChainSvg
             onPick={(px, box, client) => pickCh(px, box, 'stage', client)}
             onLeave={() => {
@@ -283,12 +328,22 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
             onClick={() => hover && onCursor?.(hover.chainage_m)}
           >
             {({ H, box }) => {
-              const bedP = poly(stations, box, ch0, ch1, (s) => s.bed_m, zScale.min, zScale.max);
+              const bedP = poly(
+                stations,
+                box,
+                ch0,
+                ch1,
+                (s) =>
+                  s.stage_m != null && s.depth_m != null ? s.stage_m - s.depth_m : s.bed_m,
+                zScale.min,
+                zScale.max,
+                2
+              );
               const waterP = poly(stations, box, ch0, ch1, (s) => s.stage_m ?? waterLevel, zScale.min, zScale.max);
-              const watchP = poly(stations, box, ch0, ch1, (s) => (s.danger_m ?? 0) - 2.2, zScale.min, zScale.max);
-              const warnP = poly(stations, box, ch0, ch1, (s) => (s.danger_m ?? 0) - 1.2, zScale.min, zScale.max);
-              const dangP = poly(stations, box, ch0, ch1, (s) => (s.danger_m ?? 0) - 0.45, zScale.min, zScale.max);
-              const bankP = poly(stations, box, ch0, ch1, (s) => s.danger_m, zScale.min, zScale.max);
+              const watchP = poly(stations, box, ch0, ch1, (s) => s.watch_m ?? (s.danger_m != null ? s.danger_m - 1.7 : null), zScale.min, zScale.max);
+              const warnP = poly(stations, box, ch0, ch1, (s) => s.warn_m ?? (s.danger_m != null ? s.danger_m - 0.7 : null), zScale.min, zScale.max);
+              const dangP = poly(stations, box, ch0, ch1, (s) => s.danger_m, zScale.min, zScale.max);
+              const bankP = poly(stations, box, ch0, ch1, (s) => s.bank_m ?? (s.danger_m != null ? s.danger_m + 0.8 : null), zScale.min, zScale.max);
               const bedFill = bedP
                 ? `${bedP} L${xOf(ch1, ch0, ch1, box).toFixed(1)},${yOf(zScale.min, zScale.min, zScale.max, box).toFixed(1)} L${xOf(ch0, ch0, ch1, box).toFixed(1)},${yOf(zScale.min, zScale.min, zScale.max, box).toFixed(1)} Z`
                 : '';
@@ -318,7 +373,7 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
                       className="nt-axis"
                       textAnchor={i === 0 ? 'start' : i === chTicks.length - 1 ? 'end' : 'middle'}
                     >
-                      {formatChainage(ch)}
+                      {formatChainageKm(ch)}
                     </text>
                   ))}
                   {hover ? (

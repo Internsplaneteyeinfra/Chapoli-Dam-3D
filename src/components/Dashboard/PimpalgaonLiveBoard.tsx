@@ -124,8 +124,27 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
           const q24i = glofas?.q24Along?.[best];
           const q72i = glofas?.q72Along?.[best];
           const pki = glofas?.peakAlong?.[best];
+          const stage = glofas?.stageAlong?.[best];
+          const depth = glofas?.depthAlong?.[best];
+          const danger = glofas?.dangerAlong?.[best];
+          const width = glofas?.widthAlong?.[best];
+          const vel = glofas?.velAlong?.[best];
+          const margin = glofas?.marginAlong?.[best];
           return decorateReachStation(
-            { ...s, q_m3s: along[best] ?? s.q_m3s },
+            {
+              ...s,
+              q_m3s: along[best] ?? s.q_m3s,
+              stage_m: Number.isFinite(stage) ? stage : undefined,
+              depth_m: Number.isFinite(depth) ? depth : undefined,
+              danger_m: Number.isFinite(danger) ? danger : undefined,
+              bed_m:
+                Number.isFinite(stage) && Number.isFinite(depth)
+                  ? (stage as number) - (depth as number)
+                  : s.bed_m,
+              width_m: Number.isFinite(width) ? width : s.width_m,
+              velocity_ms: Number.isFinite(vel) ? vel : undefined,
+              margin_m: Number.isFinite(margin) ? margin : undefined
+            },
             waterLevel,
             data.baseline_specs.frl_m,
             Number.isFinite(q24i) ? (q24i as number) : q24,
@@ -159,14 +178,22 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
   useEffect(() => {
     let cancelled = false;
     const q0 = Math.max(0, glofas?.qNow ?? 0);
+    const liveStages = stations.map((s) => s.stage_m).filter((v): v is number => v != null);
+    const liveDepths = stations.map((s) => s.depth_m).filter((v): v is number => v != null);
+    const meanStage = liveStages.length
+      ? liveStages.reduce((a, b) => a + b, 0) / liveStages.length
+      : waterLevel;
+    const meanDepth = liveDepths.length
+      ? liveDepths.reduce((a, b) => a + b, 0) / liveDepths.length
+      : 8;
     void fetchHydroSeries({
       lat: riverLat,
       lon: riverLon,
-      waterLevel,
+      waterLevel: meanStage,
       qNow: q0,
       window: hydroWin,
       asOf: mode === 'historic' ? histDate : undefined,
-      bed: here?.bed_m,
+      bed: meanStage - meanDepth,
       width: here?.width_m
     }).then((rows) => {
       if (!cancelled) setHydro(rows);
@@ -183,8 +210,9 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
     hydroWin,
     mode,
     histDate,
-    here?.bed_m,
-    here?.width_m
+    here?.width_m,
+    glofas?.stageAlong,
+    glofas?.depthAlong
   ]);
 
   const wrdAt = liveTelemetry?.lastObservation;
@@ -354,9 +382,18 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
           minCh={minCh}
           maxCh={maxCh}
           nStations={stations.length}
-          watch_m={(here?.danger_m ?? waterLevel + 4) - 2.2}
-          warning_m={(here?.danger_m ?? waterLevel + 4) - 1.2}
-          danger_m={(here?.danger_m ?? waterLevel + 4) - 0.45}
+          watch_m={
+            (stations.reduce((a, s) => a + (s.watch_m ?? 0), 0) / Math.max(1, stations.filter((s) => s.watch_m != null).length) ||
+              waterLevel + 2)
+          }
+          warning_m={
+            stations.reduce((a, s) => a + (s.warn_m ?? 0), 0) / Math.max(1, stations.filter((s) => s.warn_m != null).length) ||
+            waterLevel + 3
+          }
+          danger_m={
+            stations.reduce((a, s) => a + (s.danger_m ?? 0), 0) /
+              Math.max(1, stations.filter((s) => s.danger_m != null).length) || waterLevel + 4
+          }
           window={hydroWin}
           windows={HYDRO_WINDOWS}
           onWindow={setHydroId}

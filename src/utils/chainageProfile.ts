@@ -17,8 +17,15 @@ export interface ChainageStation {
   depth_m?: number;
   stage_m?: number;
   danger_m?: number;
+  watch_m?: number;
+  warn_m?: number;
+  bank_m?: number;
   margin_m?: number;
   zone?: 'SAFE' | 'WATCH' | 'WARNING' | 'DANGER';
+}
+
+export function formatChainageKm(m: number): string {
+  return `${(m / 1000).toFixed(3)}`;
 }
 
 export function formatChainage(m: number): string {
@@ -227,6 +234,32 @@ export function decorateReachStation(
   q72: number,
   peak72: number
 ): ChainageStation {
+  const live = s.stage_m != null && Number.isFinite(s.stage_m) && s.danger_m != null;
+  if (live) {
+    const stage = s.stage_m as number;
+    const danger = s.danger_m as number;
+    const depth = s.depth_m ?? 0;
+    const bed = stage - depth;
+    const margin = s.margin_m ?? danger - stage;
+    const zone: ChainageStation['zone'] =
+      s.zone ??
+      (margin <= 0 ? 'DANGER' : margin <= 0.7 ? 'WARNING' : margin <= 1.7 ? 'WATCH' : 'SAFE');
+    return {
+      ...s,
+      q24_m3s: q24,
+      q72_m3s: q72,
+      peak72_m3s: peak72,
+      bed_m: bed,
+      depth_m: depth,
+      stage_m: stage,
+      danger_m: danger,
+      watch_m: danger - 1.7,
+      warn_m: danger - 0.7,
+      bank_m: danger + 0.8,
+      margin_m: margin,
+      zone
+    };
+  }
   const bed = s.bed_m;
   const inPool = s.inTank && bed != null && bed < waterLevel;
   const depth = bed == null ? 0 : Math.max(0, (inPool ? waterLevel : Math.min(waterLevel, bed + 2.4)) - bed);
@@ -249,6 +282,9 @@ export function decorateReachStation(
     depth_m: depth,
     stage_m: stage,
     danger_m: danger,
+    watch_m: danger - 1.7,
+    warn_m: danger - 0.7,
+    bank_m: danger + 0.8,
     margin_m: margin,
     zone
   };
