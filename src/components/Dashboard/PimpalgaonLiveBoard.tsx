@@ -11,10 +11,11 @@ import {
 } from '../../utils/chainageProfile';
 import {
   fetchBasinClimate,
-  fetchBasinClimateHistoric,
   fetchHydroSeries,
+  fetchNadiHydroSeries,
   fetchNadiTwinReach,
   fmtClock,
+  nadiAtIso,
   HYDRO_WINDOWS,
   PIMPALGAON_RIVER,
   type BasinClimate,
@@ -78,17 +79,16 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
     return () => window.clearInterval(t);
   }, []);
 
+  const twinAt = mode === 'historic' ? nadiAtIso(histDate, histTime) : undefined;
+
   useEffect(() => {
     let cancelled = false;
     const pull = async () => {
-      const nadi = await fetchNadiTwinReach();
-      const wx =
-        mode === 'live'
-          ? nadi.climate ?? (await fetchBasinClimate(lat, lon))
-          : await fetchBasinClimateHistoric(lat, lon, histDate, Number(histTime.slice(0, 2)));
+      const nadi = await fetchNadiTwinReach({ at: twinAt });
+      const wx = nadi.climate ?? (mode === 'live' ? await fetchBasinClimate(lat, lon) : null);
       if (!cancelled) {
         setGlofas(nadi);
-        setClimate(wx);
+        if (wx) setClimate(wx);
       }
     };
     void pull();
@@ -97,7 +97,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
       cancelled = true;
       if (t) window.clearInterval(t);
     };
-  }, [mode, histDate, histTime, lat, lon, riverLat, riverLon]);
+  }, [mode, twinAt, lat, lon]);
 
   const hydroWin = HYDRO_WINDOWS.find((w) => w.id === hydroId) ?? HYDRO_WINDOWS[0];
 
@@ -186,18 +186,29 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
     const meanDepth = liveDepths.length
       ? liveDepths.reduce((a, b) => a + b, 0) / liveDepths.length
       : 8;
-    void fetchHydroSeries({
-      lat: riverLat,
-      lon: riverLon,
-      waterLevel: meanStage,
-      qNow: q0,
-      window: hydroWin,
-      asOf: mode === 'historic' ? histDate : undefined,
-      bed: meanStage - meanDepth,
-      width: here?.width_m
-    }).then((rows) => {
+    const i1 = Math.max(0, (glofas?.chainageM?.length ?? stations.length) - 1);
+    void (async () => {
+      const nadiRows = await fetchNadiHydroSeries({
+        window: hydroWin,
+        at: twinAt,
+        i0: 0,
+        i1
+      });
+      const rows =
+        nadiRows.length > 0
+          ? nadiRows
+          : await fetchHydroSeries({
+              lat: riverLat,
+              lon: riverLon,
+              waterLevel: meanStage,
+              qNow: q0,
+              window: hydroWin,
+              asOf: mode === 'historic' ? histDate : undefined,
+              bed: meanStage - meanDepth,
+              width: here?.width_m
+            });
       if (!cancelled) setHydro(rows);
-    });
+    })();
     return () => {
       cancelled = true;
     };
@@ -212,7 +223,10 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
     histDate,
     here?.width_m,
     glofas?.stageAlong,
-    glofas?.depthAlong
+    glofas?.depthAlong,
+    twinAt,
+    glofas?.chainageM?.length,
+    stations.length
   ]);
 
   const wrdAt = liveTelemetry?.lastObservation;
@@ -290,13 +304,13 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
               <select value={histTime} onChange={(e) => setHistTime(e.target.value)}>
                 {Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`).map((t) => (
                   <option key={t} value={t}>
-                    {t} IST
+                    {t} twin hour
                   </option>
                 ))}
               </select>
             </label>
             <span className="nt-hist-pill">
-              {histDate.replace(/-/g, '/')} {histTime} IST
+              {histDate.replace(/-/g, '/')} {histTime} twin hour
             </span>
             <span className="nt-step">
               STEP 1 h
@@ -343,7 +357,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
       </p>
       {mode === 'historic' ? (
         <p className="nt-hist-banner">
-          Selected IST: {histDate} {histTime} IST · Coverage: 2021-01-01 → {twinDate} · Stretch: dam → NH61 · Hydro range:{' '}
+          Selected: {histDate} {histTime} twin hour · Coverage: 2021-01-01 → {twinDate} · Stretch: dam → NH61 · Hydro range:{' '}
           {hydroWin.label}
         </p>
       ) : null}
@@ -399,11 +413,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
           onWindow={setHydroId}
           selectedT={selHydroT}
           onSelectT={setSelHydroT}
-          asOfT={
-            mode === 'historic'
-              ? Date.parse(`${histDate}T${histTime}:00+05:30`)
-              : undefined
-          }
+          asOfT={mode === 'historic' && twinAt ? Date.parse(twinAt) : undefined}
         />
       </div>
       {panel === 'margin' ? (

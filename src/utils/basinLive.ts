@@ -7,8 +7,15 @@ const NADITWIN_RIVER = encodeURIComponent('Pimpalgaon Joga Dam');
 const NADITWIN_HOST = 'https://naditwin-production.up.railway.app';
 const NADITWIN_PATHS = {
   live: `/api/live?river=${NADITWIN_RIVER}`,
-  stations: `/api/stations?river=${NADITWIN_RIVER}`
+  stations: `/api/stations?river=${NADITWIN_RIVER}`,
+  hydrograph: `/api/hydrograph?river=${NADITWIN_RIVER}`
 };
+
+/** Same clock NADITWIN uses: picker date + hour as UTC (`…T11:00:00Z`). */
+export function nadiAtIso(dateYmd: string, hourHmm: string): string {
+  const hh = hourHmm.slice(0, 2).padStart(2, '0');
+  return `${dateYmd}T${hh}:00:00Z`;
+}
 
 export interface BasinClimate {
   ok: boolean;
@@ -280,12 +287,16 @@ async function nadiJson(path: string): Promise<unknown | null> {
   return null;
 }
 
-function climateFromNadi(w: Record<string, unknown> | null | undefined, stamp: string): BasinClimate | null {
+function climateFromNadi(
+  w: Record<string, unknown> | null | undefined,
+  stamp: string,
+  mode: BasinClimate['mode'] = 'live'
+): BasinClimate | null {
   if (!w) return null;
   return {
     ok: true,
     fetchedAt: stamp,
-    mode: 'live',
+    mode,
     date: stamp.slice(0, 10),
     temperatureC: asQ(w.temperature_c),
     humidityPct: asQ(w.humidity_pct),
@@ -298,7 +309,7 @@ function climateFromNadi(w: Record<string, unknown> | null | undefined, stamp: s
   };
 }
 
-let nadiCache: { at: number; value: GlofasReach } | null = null;
+let nadiCache: { at: number; key: string; value: GlofasReach } | null = null;
 
 export function qAtChainage(feed: GlofasReach | null | undefined, chainageM: number): number {
   const qs = feed?.qAlong;
@@ -319,12 +330,14 @@ export function qAtChainage(feed: GlofasReach | null | undefined, chainageM: num
   return Number.isFinite(feed?.qNow) ? (feed?.qNow as number) : 0;
 }
 
-/** Live Q / weather / 10 m chainage from NADITWIN — whatever they publish. */
-export async function fetchNadiTwinReach(): Promise<GlofasReach> {
-  if (nadiCache && Date.now() - nadiCache.at < 20_000 && nadiCache.value.ok) {
+/** Live or historic Q / weather / 10 m chainage from NADITWIN (`at` = their historic clock). */
+export async function fetchNadiTwinReach(opts?: { at?: string }): Promise<GlofasReach> {
+  const at = opts?.at;
+  const cacheKey = at ?? 'live';
+  if (nadiCache && nadiCache.key === cacheKey && Date.now() - nadiCache.at < 20_000 && nadiCache.value.ok) {
     return nadiCache.value;
   }
-  const stamp = new Date().toISOString();
+  const stamp = at ?? new Date().toISOString();
   const empty: GlofasReach = {
     ok: false,
     fetchedAt: stamp,
@@ -339,9 +352,10 @@ export async function fetchNadiTwinReach(): Promise<GlofasReach> {
     members: 0,
     source: 'offline'
   };
+  const atQ = at ? `&at=${encodeURIComponent(at)}` : '';
   const [live, stations] = await Promise.all([
-    nadiJson(NADITWIN_PATHS.live),
-    nadiJson(NADITWIN_PATHS.stations)
+    nadiJson(`${NADITWIN_PATHS.live}${atQ}`),
+    nadiJson(`${NADITWIN_PATHS.stations}${atQ}`)
   ]);
   const json = (live ?? {}) as Record<string, unknown>;
   const st = (stations ?? {}) as Record<string, unknown>;
@@ -362,7 +376,7 @@ export async function fetchNadiTwinReach(): Promise<GlofasReach> {
     asQ(first?.q_now) ??
     asQ((json.outlet_check as { model_outlet_m3s?: number } | undefined)?.model_outlet_m3s);
   if (qNow == null) {
-    if (nadiCache?.value.ok) return nadiCache.value;
+    if (nadiCache?.key === cacheKey && nadiCache.value.ok) return nadiCache.value;
     return empty;
   }
   const f24 = first?.forecast?.['24'] ?? last?.forecast?.['24'];
@@ -381,7 +395,7 @@ export async function fetchNadiTwinReach(): Promise<GlofasReach> {
     p90_72: asQ(f72?.p90),
     members: 51,
     source: 'live',
-    climate: climateFromNadi(json.weather as Record<string, unknown> | undefined, stamp),
+    climate: climateFromNadi(json.weather as Record<string, unknown> | undefined, stamp, at ? 'historic' : 'live'),
     chainageM,
     qAlong,
     q24Along,
@@ -394,7 +408,7 @@ export async function fetchNadiTwinReach(): Promise<GlofasReach> {
     velAlong: numList(st.velocity_ms),
     marginAlong: numList(st.margin_m)
   };
-  nadiCache = { at: Date.now(), value };
+  nadiCache = { at: Date.now(), key: cacheKey, value };
   return value;
 }
 
@@ -489,6 +503,111 @@ function downsample<T>(rows: T[], max = 420): T[] {
   const out: T[] = [];
   for (let i = 0; i < max; i++) out.push(rows[Math.min(rows.length - 1, Math.round(i * step))]);
   return out;
+}
+
+function parseNadiTime(s: string): number {
+  const t = Date.parse(s.endsWith('Z') || s.includes('+') ? s.replace('Z', 'Z') : `${s}Z`);
+  return Number.isFinite(t) ? t : Date.parse(s);
+}
+
+function nadiHydroQuery(w: HydroWindow): { hours?: string; year?: number; fh: number; agg?: string } {
+  const fh = Math.max(0, Math.round((w.forecastDays ?? 0) * 24)) || (w.year ? 0 : 72);
+  if (w.year) return { year: w.year, fh };
+  if (w.since || w.id === 'all') return { hours: 'all', fh: 72 };
+  const hours = Math.max(24, Math.round((w.pastDays ?? 3) * 24));
+  const agg = hours >= 72 && hours <= 720 ? 'daily' : undefined;
+  return { hours: String(hours), fh: w.id === '1d' ? 24 : fh, agg };
+}
+
+function hydroPointsFromNadi(json: Record<string, unknown>, window: HydroWindow): HydroPoint[] {
+  const times = Array.isArray(json.times) ? json.times.map(String) : [];
+  const obsS = numList(json.observed);
+  const obsQ = numList(json.observed_q);
+  const obsR = numList(json.observed_rain);
+  const fc = (json.forecast ?? {}) as Record<string, unknown>;
+  const fcTimes = Array.isArray(fc.times) ? fc.times.map(String) : [];
+  const fcS = numList(fc.median);
+  const fcSlo = numList(fc.p10);
+  const fcShi = numList(fc.p90);
+  const fcQ = numList(fc.q_median);
+  const fcQlo = numList(fc.q_p10);
+  const fcQhi = numList(fc.q_p90);
+  const fcR = numList(fc.rain);
+  const days = (window.pastDays ?? 3) + (window.forecastDays ?? 0);
+  const labelOf = (ms: number) =>
+    new Date(ms).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      year: days > 40 ? '2-digit' : undefined,
+      hour: days <= 14 ? '2-digit' : undefined,
+      minute: days <= 14 ? '2-digit' : undefined,
+      hour12: false
+    });
+
+  const out: HydroPoint[] = [];
+  for (let i = 0; i < times.length; i++) {
+    const t = parseNadiTime(times[i]);
+    if (!Number.isFinite(t)) continue;
+    const q = obsQ[i] ?? 0;
+    const s = obsS[i] ?? 0;
+    out.push({
+      t,
+      label: labelOf(t),
+      rain: obsR[i] ?? 0,
+      q,
+      qLo: q,
+      qHi: q,
+      stage: s,
+      stageLo: s,
+      stageHi: s,
+      forecast: false
+    });
+  }
+  for (let i = 0; i < fcTimes.length; i++) {
+    const t = parseNadiTime(fcTimes[i]);
+    if (!Number.isFinite(t)) continue;
+    const q = fcQ[i] ?? 0;
+    const s = fcS[i] ?? 0;
+    out.push({
+      t,
+      label: labelOf(t),
+      rain: fcR[i] ?? 0,
+      q,
+      qLo: fcQlo[i] ?? q,
+      qHi: fcQhi[i] ?? q,
+      stage: s,
+      stageLo: fcSlo[i] ?? s,
+      stageHi: fcShi[i] ?? s,
+      forecast: true
+    });
+  }
+  out.sort((a, b) => a.t - b.t);
+  return downsample(out, days <= 4 ? 96 : days <= 40 ? 280 : 420);
+}
+
+export async function fetchNadiHydroSeries(opts: {
+  window: HydroWindow;
+  at?: string;
+  i0?: number;
+  i1?: number;
+}): Promise<HydroPoint[]> {
+  const q = nadiHydroQuery(opts.window);
+  const tz = -new Date().getTimezoneOffset();
+  const parts = [
+    NADITWIN_PATHS.hydrograph,
+    `i0=${opts.i0 ?? 0}`,
+    `i1=${opts.i1 ?? 1984}`,
+    `fh=${q.fh}`,
+    q.year != null ? `year=${q.year}` : `hours=${q.hours}`,
+    q.agg ? `agg=${q.agg}` : '',
+    `tz=${tz}`,
+    opts.at ? `at=${encodeURIComponent(opts.at)}` : ''
+  ].filter(Boolean);
+  const path = parts[0] + '&' + parts.slice(1).join('&').replace(/&&+/g, '&');
+  const json = (await nadiJson(path)) as Record<string, unknown> | null;
+  if (!json || (!Array.isArray(json.times) && !json.forecast)) return [];
+  return hydroPointsFromNadi(json, opts.window);
 }
 
 export async function fetchHydroSeries(opts: {
