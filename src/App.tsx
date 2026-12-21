@@ -103,6 +103,7 @@ export const App: React.FC = () => {
   const urlSite = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('site') : null;
   const [siteLoading, setSiteLoading] = useState<boolean>(urlSite === 'pimpalgaon');
   const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(urlSite === 'pimpalgaon' ? 'data' : 'scene');
+  const [sceneReady, setSceneReady] = useState<boolean>(false);
   const siteDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): ChapoliData =>
     id === 'pimpalgaon' && bundle ? bundle.data : ((id === 'varthur' ? rawVarthur : rawData) as unknown) as ChapoliData;
   const siltDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): SiltSeriesPayload =>
@@ -142,7 +143,7 @@ export const App: React.FC = () => {
     };
 
     const pull = () => {
-      void fetchWrdPimpalgaonRow()
+      void fetchWrdPimpalgaonRow({ refresh: true })
         .then((row) => {
           if (cancelled) return;
           applyRow(row);
@@ -254,6 +255,7 @@ export const App: React.FC = () => {
     let bundle = pimpalgaon;
     if (nextId === 'pimpalgaon') {
       setSiteLoading(true);
+      setSceneReady(false);
       setLoadPhase('data');
       try {
         if (!bundle) {
@@ -567,7 +569,13 @@ export const App: React.FC = () => {
       data-site={siteId}
       style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
     >
-      {siteLoading && <PimpalgaonSceneLoader phase={loadPhase} />}
+      {siteLoading && (
+        <PimpalgaonSceneLoader
+          phase={loadPhase}
+          sceneReady={sceneReady}
+          onDone={() => setSiteLoading(false)}
+        />
+      )}
       {isDepthBathymetryOpen && (
         <div
           style={{
@@ -675,7 +683,7 @@ export const App: React.FC = () => {
             hudLayout={siteId === 'pimpalgaon' ? 'pimpalgaon' : 'default'}
             onOpenDamSimulator={siteId === 'pimpalgaon' ? () => setIsDamSimulatorOpen(true) : undefined}
             onSceneReady={() => {
-              if (siteId === 'pimpalgaon') setSiteLoading(false);
+              if (siteId === 'pimpalgaon') setSceneReady(true);
             }}
           />
 
@@ -705,17 +713,11 @@ export const App: React.FC = () => {
               }
             />
             {siteId === 'pimpalgaon' ? (
-              <>
-                <div className="pj-brand-copy">
-                  <div className="pj-brand-name">Pimpalgaon Joga</div>
-                  <div className="pj-brand-sub">3D Digital Twin</div>
-                </div>
-                <div className="pj-q-now" title="Live discharge at this chainage">
-                  <span className="pj-q-now-lab">Discharge now</span>
-                  <b>{nadiReach?.ok ? liveChainageQ.toFixed(2) : '—'}</b>
-                  <span className="pj-q-now-unit">m³/s</span>
-                </div>
-              </>
+              <div className="pj-q-now" title="Live discharge at this chainage">
+                <span className="pj-q-now-lab">Discharge now</span>
+                <b>{nadiReach?.ok ? liveChainageQ.toFixed(2) : '—'}</b>
+                <span className="pj-q-now-unit">m³/s</span>
+              </div>
             ) : null}
           </div>
 

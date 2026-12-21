@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import pimpalgaonLogo from '../../assets/pimpalgaon-logo.png';
+import loaderVideo from '../../assets/pimpalgaon-loading.mp4';
 
 export type PimpalgaonLoadPhase = 'data' | 'scene';
 
@@ -18,11 +19,25 @@ const SCENE_STEPS = [
 
 interface PimpalgaonSceneLoaderProps {
   phase: PimpalgaonLoadPhase;
+  sceneReady?: boolean;
+  onDone?: () => void;
 }
 
-export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({ phase }) => {
+export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
+  phase,
+  sceneReady = false,
+  onDone
+}) => {
   const steps = phase === 'data' ? DATA_STEPS : SCENE_STEPS;
   const [step, setStep] = useState(0);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const playedOnceRef = useRef(false);
+  const doneRef = useRef(false);
+  const sceneReadyRef = useRef(sceneReady);
+  const onDoneRef = useRef(onDone);
+
+  sceneReadyRef.current = sceneReady;
+  onDoneRef.current = onDone;
 
   useEffect(() => {
     setStep(0);
@@ -32,60 +47,109 @@ export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({ ph
     return () => window.clearInterval(id);
   }, [phase, steps.length]);
 
+  useEffect(() => {
+    if (doneRef.current) return;
+    if (sceneReady && playedOnceRef.current) {
+      doneRef.current = true;
+      onDoneRef.current?.();
+    }
+  }, [sceneReady]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+
+    el.muted = true;
+    el.defaultMuted = true;
+    el.loop = false;
+    el.playsInline = true;
+
+    const finishIfReady = () => {
+      playedOnceRef.current = true;
+      if (doneRef.current) return;
+      if (!sceneReadyRef.current) return;
+      doneRef.current = true;
+      onDoneRef.current?.();
+    };
+
+    const play = () => {
+      if (doneRef.current) return;
+      el.muted = true;
+      const run = el.play();
+      if (run) void run.catch(() => undefined);
+    };
+
+    const onEnded = () => {
+      finishIfReady();
+      if (!doneRef.current) {
+        el.currentTime = 0;
+        play();
+      }
+    };
+
+    const onPause = () => {
+      if (doneRef.current) return;
+      if (el.ended || (el.duration > 0 && el.currentTime >= el.duration - 0.05)) return;
+      play();
+    };
+
+    play();
+    el.addEventListener('canplay', play);
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('pause', onPause);
+    el.addEventListener('stalled', play);
+    document.addEventListener('visibilitychange', play);
+    window.addEventListener('focus', play);
+
+    const keep = window.setInterval(() => {
+      if (doneRef.current) return;
+      if (el.ended) {
+        onEnded();
+        return;
+      }
+      if (el.paused) play();
+    }, 400);
+
+    return () => {
+      window.clearInterval(keep);
+      el.removeEventListener('canplay', play);
+      el.removeEventListener('ended', onEnded);
+      el.removeEventListener('pause', onPause);
+      el.removeEventListener('stalled', play);
+      document.removeEventListener('visibilitychange', play);
+      window.removeEventListener('focus', play);
+    };
+  }, []);
+
   const base = phase === 'data' ? 18 : 52;
-  const progress = Math.min(96, base + ((step + 1) / steps.length) * (phase === 'data' ? 28 : 42));
-  const waterY = 112 - (progress / 100) * 70;
+  const progress = sceneReady
+    ? 100
+    : Math.min(96, base + ((step + 1) / steps.length) * (phase === 'data' ? 28 : 42));
 
   return (
     <div className="pj-loader" role="status" aria-live="polite" aria-busy="true">
-      <div className="pj-loader-sky" aria-hidden />
-      <div className="pj-loader-ridge" aria-hidden />
+      <video
+        ref={videoRef}
+        className="pj-loader-video"
+        src={loaderVideo}
+        autoPlay
+        muted
+        playsInline
+        preload="auto"
+        disablePictureInPicture
+        aria-hidden
+      />
+      <div className="pj-loader-veil" aria-hidden />
       <div className="pj-loader-card">
         <img className="pj-loader-mark" src={pimpalgaonLogo} alt="" />
-        <svg className="pj-loader-basin" viewBox="0 0 320 168" aria-hidden>
-          <defs>
-            <linearGradient id="pjWater" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#b8ecff" />
-              <stop offset="55%" stopColor="#2b9fd0" />
-              <stop offset="100%" stopColor="#0b4a66" />
-            </linearGradient>
-            <linearGradient id="pjWall" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#9a8060" />
-              <stop offset="50%" stopColor="#e7d7b8" />
-              <stop offset="100%" stopColor="#7d6548" />
-            </linearGradient>
-            <clipPath id="pjPool">
-              <path d="M36 36 C92 28 228 28 284 36 L248 118 H72 Z" />
-            </clipPath>
-          </defs>
-          <path d="M0 70 C48 18 92 22 128 52 L72 118 H0 Z" fill="#1c3d2a" />
-          <path d="M320 70 C272 16 226 22 192 52 L248 118 H320 Z" fill="#234833" />
-          <g clipPath="url(#pjPool)">
-            <rect className="pj-loader-water" x="30" y={waterY} width="260" height="100" fill="url(#pjWater)" />
-            <ellipse className="pj-loader-ripple" cx="160" cy={waterY + 6} rx="70" ry="8" />
-            <ellipse className="pj-loader-ripple pj-loader-ripple-2" cx="160" cy={waterY + 6} rx="70" ry="8" />
-          </g>
-          <path d="M72 102 L88 154 H232 L248 102 Z" fill="url(#pjWall)" />
-          <path d="M68 98 H252 L244 106 H76 Z" fill="#f3ead6" />
-          <path d="M112 112 v28 M160 110 v32 M208 112 v28" stroke="rgba(70,48,24,0.28)" strokeWidth="2" />
-          <path d="M160 102 v-10" stroke="#f8fafc" strokeWidth="1.5" strokeLinecap="round" opacity="0.45" />
-        </svg>
         <h1 className="pj-loader-title">Pimpalgaon Joga Dam</h1>
-        <p className="pj-loader-kicker">Junnar reservoir, Kukadi basin</p>
+        <p className="pj-loader-kicker">{sceneReady ? 'Opening the basin' : steps[step]}</p>
         <div className="pj-loader-meter">
           <div className="pj-loader-bar">
             <div className="pj-loader-bar-fill" style={{ width: `${progress}%` }} />
           </div>
           <span className="pj-loader-pct">{Math.round(progress)}%</span>
         </div>
-        <ol className="pj-loader-steps">
-          {steps.map((label, i) => (
-            <li key={label} className={i === step ? 'is-now' : i < step ? 'is-done' : undefined}>
-              {label}
-            </li>
-          ))}
-        </ol>
-        <p className="pj-loader-hint">The scene stays covered until the dam and basin are ready.</p>
       </div>
     </div>
   );

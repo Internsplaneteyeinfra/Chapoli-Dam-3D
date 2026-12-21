@@ -33,13 +33,15 @@ function wrdDateToIso(d: string): string {
 const DISK_CACHE = path.join(process.cwd(), 'node_modules', '.cache', 'wrd-pimpalgaon.json');
 let inflight: Promise<string> | null = null;
 
+function isTodayReport(date: string): boolean {
+  return wrdDateToIso(date) === istDateKey();
+}
+
 function shouldUseCache(force: boolean): boolean {
   if (force || !cache) return false;
-  const today = istDateKey();
   const age = Date.now() - cache.at;
-  const reportIso = wrdDateToIso(cache.reportDate);
-  if (reportIso === today) return age < 2 * 3600 * 1000;
-  return age < 10 * 60 * 1000;
+  if (!isTodayReport(cache.reportDate)) return false;
+  return age < 2 * 3600 * 1000;
 }
 
 function downloadPdf(url = WRD_DAILY_REPORT_URL, hops = 0): Promise<Buffer> {
@@ -48,7 +50,11 @@ function downloadPdf(url = WRD_DAILY_REPORT_URL, hops = 0): Promise<Buffer> {
       url,
       {
         rejectUnauthorized: false,
-        headers: { 'User-Agent': 'PimpalgaonJogaDigitalTwin/1.0' }
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'application/pdf,*/*'
+        }
       },
       (res) => {
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
@@ -72,7 +78,7 @@ function downloadPdf(url = WRD_DAILY_REPORT_URL, hops = 0): Promise<Buffer> {
       }
     );
     req.on('error', reject);
-    req.setTimeout(20000, () => {
+    req.setTimeout(45000, () => {
       req.destroy();
       reject(new Error('WRD PDF timed out'));
     });
@@ -97,10 +103,18 @@ export function parsePimpalgaonFromTokens(tokens: Token[], fetchTimestamp: strin
   const name = tokens.find((tok) => DAM_RE.test(tok.t));
   if (!name) throw new Error('Pimpalgaon Joga / Joge not found in the WRD PDF');
   const found = tokens
-    .filter((tok) => tok.page === name.page && Math.abs(tok.y - name.y) < 3)
+    .filter((tok) => tok.page === name.page && Math.abs(tok.y - name.y) < 6)
     .sort((a, b) => a.x - b.x);
   const line = found.map((t) => t.t).join(' ');
-  const date = line.match(DATE_RE)?.[1] ?? '';
+  const dates = [...line.matchAll(new RegExp(DATE_RE, 'g'))].map((m) => m[1]);
+  const date =
+    dates.sort((a, b) => wrdDateToIso(b).localeCompare(wrdDateToIso(a)))[0] ??
+    tokens
+      .filter((tok) => tok.page === name.page)
+      .map((tok) => tok.t)
+      .join(' ')
+      .match(DATE_RE)?.[1] ??
+    '';
   const time = line.match(TIME_RE)?.[1]?.replace(/\s+/g, ' ') ?? '';
   const vols = numsIn(line);
   const pcts = pctsIn(line);
@@ -218,13 +232,8 @@ async function serveReport(res: ServerResponse, force: boolean) {
       jsonOk(res, cache!.body);
       return;
     }
-    if (cache?.body && !force) {
-      jsonOk(res, cache.body, wrdDateToIso(cache.reportDate) !== istDateKey());
-      void refreshReport().catch(() => undefined);
-      return;
-    }
     const body = await refreshReport();
-    jsonOk(res, body);
+    jsonOk(res, body, !isTodayReport(JSON.parse(body).date ?? ''));
   } catch (err) {
     if (cache?.body) {
       jsonOk(res, cache.body, true);
