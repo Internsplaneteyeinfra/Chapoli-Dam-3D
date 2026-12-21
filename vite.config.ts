@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
+import { wrdDailyReportPlugin } from './vite-plugin-wrd-report';
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), wrdDailyReportPlugin()],
   resolve: {
     alias: {
       '@dam-config': path.resolve(__dirname, 'config/dam.json')
@@ -21,6 +22,13 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
+    proxy: {
+      '/naditwin': {
+        target: 'https://naditwin-production.up.railway.app',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/naditwin/, '')
+      }
+    },
     fs: {
       allow: ['.']
     },

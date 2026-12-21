@@ -7,7 +7,14 @@ import rawWaterDepthData from './data/water_depth.json';
 import { WaterDepthPayload } from './types/waterDepth';
 // Lazy-loaded with the Pimpalgaon bundle (Sentinel-2 depth 0.5–24.07 m at 83% full)
 import { WaterToggleControl } from './components/Dashboard/WaterToggleControl';
-import { ChapoliData, InspectionResult, ImportedSurvey, DtmSurfaceMode } from './types/reservoir';
+import { ChapoliData, InspectionResult, ImportedSurvey, DtmSurfaceMode, LiveTelemetry } from './types/reservoir';
+import {
+  fetchWrdPimpalgaonRow,
+  wrdPollIntervalMs,
+  wrdReportDateIso,
+  wrdRowToTelemetry,
+  wrdTodayIso
+} from './utils/wrdDailyReport';
 import { SiltSeriesPayload, SiltVisualMode } from './types/silt';
 import { SedimentAnalysisEngine } from './utils/sedimentAnalysis';
 import { ReservoirCanvas } from './components/Scene3D/ReservoirCanvas';
@@ -26,10 +33,16 @@ import { ExportReportModal } from './components/Dashboard/ExportReportModal';
 import { DamElevationProfileModal } from './components/Dashboard/DamElevationProfileModal';
 import { DepthChartModal } from './components/Dashboard/DepthChartModal';
 import chapoliLogo from './assets/chapoli-logo.png';
+import pimpalgaonLogo from './assets/pimpalgaon-logo.png';
 import { VegetationPayload } from './types/vegetation';
 import { OsmFeaturesPayload } from './types/osm';
+import type { ChainagePayload } from './types/chainage';
 import { HydroControls } from './components/Dashboard/OutletDischargeControl';
 import { PimpalgaonSceneLoader, PimpalgaonLoadPhase } from './components/Dashboard/PimpalgaonSceneLoader';
+import { PimpalgaonTwinGlassBox, TwinCenterLogo } from './components/Dashboard/PimpalgaonTwinGlass';
+import { ChainageNavigator } from './components/Dashboard/ChainageNavigator';
+import { buildChainageLandmarks, landmarkNear } from './utils/chainageProfile';
+import { fetchNadiTwinReach, qAtChainage, type GlofasReach } from './utils/basinLive';
 
 const chapoliSiltData = (rawSiltData as unknown) as SiltSeriesPayload;
 const varthurSiltData = (rawVarthurSiltData as unknown) as SiltSeriesPayload;
@@ -49,22 +62,25 @@ interface PimpalgaonBundle {
   vegetation: VegetationPayload;
   osm: OsmFeaturesPayload;
   waterDepth: WaterDepthPayload;
+  chainage: ChainagePayload;
 }
 
 const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
-  const [data, silt, vegetation, osm, waterDepth] = await Promise.all([
+  const [data, silt, vegetation, osm, waterDepth, chainage] = await Promise.all([
     import('./data/pimpalgaon_data.json'),
     import('./data/pimpalgaon_silt_series.json'),
     import('./data/pimpalgaon_vegetation.json'),
     import('./data/pimpalgaon_osm.json'),
-    import('./data/pimpalgaon_water_depth.json')
+    import('./data/pimpalgaon_water_depth.json'),
+    import('./data/pimpalgaon_chainage.json')
   ]);
   return {
     data: (data.default as unknown) as ChapoliData,
     silt: (silt.default as unknown) as SiltSeriesPayload,
     vegetation: (vegetation.default as unknown) as VegetationPayload,
     osm: (osm.default as unknown) as OsmFeaturesPayload,
-    waterDepth: (waterDepth.default as unknown) as WaterDepthPayload
+    waterDepth: (waterDepth.default as unknown) as WaterDepthPayload,
+    chainage: (chainage.default as unknown) as ChainagePayload
   };
 };
 
@@ -83,6 +99,7 @@ const getWeatherEmoji = (weather: LiveWeather | null): string => {
 export const App: React.FC = () => {
   const [siteId, setSiteId] = useState<SiteId>('chapoli');
   const [pimpalgaon, setPimpalgaon] = useState<PimpalgaonBundle | null>(null);
+  const [wrdLive, setWrdLive] = useState<LiveTelemetry | null>(null);
   const urlSite = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('site') : null;
   const [siteLoading, setSiteLoading] = useState<boolean>(urlSite === 'pimpalgaon');
   const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(urlSite === 'pimpalgaon' ? 'data' : 'scene');
@@ -91,6 +108,7 @@ export const App: React.FC = () => {
   const siltDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): SiltSeriesPayload =>
     id === 'pimpalgaon' && bundle ? bundle.silt : id === 'varthur' ? varthurSiltData : chapoliSiltData;
   const data = siteDataFor(siteId);
+  const liveTelemetry = siteId === 'pimpalgaon' ? wrdLive ?? data.live_telemetry : data.live_telemetry;
   const siltData = siltDataFor(siteId);
   const chapoliWaterDepthData = (rawWaterDepthData as unknown) as WaterDepthPayload;
   const waterDepthData: WaterDepthPayload | undefined =
@@ -98,10 +116,65 @@ export const App: React.FC = () => {
   const engine = useMemo(() => new SedimentAnalysisEngine(data), [data]);
   const [liveWeather, setLiveWeather] = useState<LiveWeather | null>(null);
   const [isMobileWeatherOpen, setIsMobileWeatherOpen] = useState<boolean>(false);
+  const [chainageM, setChainageM] = useState(0);
+  const [nadiReach, setNadiReach] = useState<GlofasReach | null>(null);
 
   useEffect(() => {
     fetchLiveWeather(data.origin.lat, data.origin.lon).then(w => setLiveWeather(w)).catch(() => {});
   }, [data.origin.lat, data.origin.lon]);
+
+  useEffect(() => {
+    if (siteId !== 'pimpalgaon' || !pimpalgaon) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastKey = '';
+    let quickRetry = true;
+
+    const applyRow = (row: Awaited<ReturnType<typeof fetchWrdPimpalgaonRow>>) => {
+      const tel = wrdRowToTelemetry(row, pimpalgaon.data.storage_curve, pimpalgaon.data.live_telemetry);
+      const key = `${tel.lastObservation}|${tel.reportedStorage_MCM}|${tel.liveStorage_MCM}`;
+      setWrdLive(tel);
+      if (key !== lastKey) {
+        lastKey = key;
+        setWaterLevel(tel.reportedLevel_m);
+      }
+      return row;
+    };
+
+    const pull = () => {
+      void fetchWrdPimpalgaonRow()
+        .then((row) => {
+          if (cancelled) return;
+          applyRow(row);
+          schedule(row);
+        })
+        .catch((err) => {
+          console.warn('[WRD] daily report unavailable', err);
+          if (!cancelled) schedule(null);
+        });
+    };
+
+    const schedule = (row: Awaited<ReturnType<typeof fetchWrdPimpalgaonRow>> | null) => {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      const today = !!row && wrdReportDateIso(row.date) === wrdTodayIso();
+      const wait = !today && quickRetry ? 12_000 : wrdPollIntervalMs(row);
+      if (!today && quickRetry) quickRetry = false;
+      timer = setTimeout(pull, wait);
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') pull();
+    };
+
+    pull();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [siteId, pimpalgaon]);
 
   // Operational Simulation State
   const [waterLevel, setWaterLevel] = useState<number>(38.25); // Default to FRL (38.25m)
@@ -202,10 +275,13 @@ export const App: React.FC = () => {
     const next = siteDataFor(nextId, bundle);
     const nextSilt = siltDataFor(nextId, bundle);
     setSiteId(nextId);
+    if (nextId !== 'pimpalgaon') setTwinGlassOpen(false);
     setWaterLevel(
-      nextId === 'chapoli' ? 38.25
-        : nextId === 'pimpalgaon' ? PIMPALGAON_OPERATING_LEVEL_M
-        : (next.live_telemetry?.reportedLevel_m ?? next.baseline_specs.frl_m)
+      nextId === 'chapoli'
+        ? 38.25
+        : wrdLive?.reportedLevel_m ??
+          next.live_telemetry?.reportedLevel_m ??
+          (nextId === 'pimpalgaon' ? PIMPALGAON_OPERATING_LEVEL_M : next.baseline_specs.frl_m)
     );
     setVerticalExaggeration(nextId === 'pimpalgaon' ? PIMPALGAON_HILLS_EXAGGERATION : 4.0);
     setPimpalgaonBasinExaggeration(PIMPALGAON_BASIN_EXAGGERATION_DEFAULT);
@@ -266,6 +342,7 @@ export const App: React.FC = () => {
   const [isDepthBathymetryOpen, setIsDepthBathymetryOpen] = useState<boolean>(false);
   const [isDepthChartOpen, setIsDepthChartOpen] = useState<boolean>(false);
   const [isDamSimulatorOpen, setIsDamSimulatorOpen] = useState<boolean>(false);
+  const [twinGlassOpen, setTwinGlassOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const handleBathymetryMessage = (event: MessageEvent) => {
@@ -294,6 +371,25 @@ export const App: React.FC = () => {
   const waterStorage = useMemo(() => engine.calculateWaterStorage(waterLevel), [engine, waterLevel]);
 
   const siteOsm = siteId === 'pimpalgaon' ? pimpalgaon?.osm ?? null : null;
+  const chainagePayload = siteId === 'pimpalgaon' ? pimpalgaon?.chainage ?? null : null;
+  const chainageLandmarks = useMemo(
+    () =>
+      chainagePayload
+        ? buildChainageLandmarks(chainagePayload, siteOsm, data.dam_geometry)
+        : [],
+    [chainagePayload, siteOsm, data.dam_geometry]
+  );
+  const chainageNearby = useMemo(
+    () => (chainageLandmarks.length ? landmarkNear(chainageLandmarks, chainageM) : null),
+    [chainageLandmarks, chainageM]
+  );
+
+  useEffect(() => {
+    if (!pimpalgaon?.chainage) return;
+    const marks = buildChainageLandmarks(pimpalgaon.chainage, pimpalgaon.osm, pimpalgaon.data.dam_geometry);
+    const dam = marks.find((m) => m.id === 'dam');
+    setChainageM(dam?.chainage_m ?? 0);
+  }, [pimpalgaon]);
   const spillwayGateState = useMemo(() => {
     const spill = data.dam_geometry?.spillway;
     if (siteId !== 'pimpalgaon' || !spill?.gates) return [];
@@ -329,6 +425,30 @@ export const App: React.FC = () => {
     for (const g of spillwayGateState) out[g.id] = { q_m3s: g.q_m3s, opening_m: g.opening_m };
     return out;
   }, [spillwayGateState]);
+
+  const totalDischargeM3s = useMemo(() => {
+    const spill = spillwayGateState.reduce((s, g) => s + g.q_m3s, 0);
+    const outlets = Object.values(outletDischarge).reduce((s, q) => s + q, 0);
+    const wrd = liveTelemetry?.discharge_cumecs ?? 0;
+    return spill + outlets + wrd;
+  }, [spillwayGateState, outletDischarge, liveTelemetry]);
+
+  useEffect(() => {
+    if (siteId !== 'pimpalgaon') return;
+    let cancelled = false;
+    const pull = async () => {
+      const g = await fetchNadiTwinReach();
+      if (!cancelled && g.ok) setNadiReach(g);
+    };
+    void pull();
+    const t = window.setInterval(pull, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [siteId]);
+
+  const liveChainageQ = qAtChainage(nadiReach, chainageM);
 
   const hydroControls = useMemo<HydroControls | undefined>(() => {
     const hasOsm = Boolean(siteOsm && ((siteOsm.tributaries?.length ?? 0) > 0 || (siteOsm.outlets?.length ?? 0) > 0));
@@ -535,6 +655,9 @@ export const App: React.FC = () => {
             vegetationData={siteId === 'pimpalgaon' ? pimpalgaon?.vegetation ?? null : null}
             treeScale={siteId === 'pimpalgaon' ? 3 : 1}
             osmData={siteId === 'pimpalgaon' ? pimpalgaon?.osm ?? null : null}
+            chainageData={chainagePayload}
+            followChainageM={chainagePayload ? chainageM : null}
+            followChainageLabel={chainageNearby?.name ?? null}
             osmVisible={osmVisible}
             tributariesVisible={tributariesVisible}
             outletsVisible={outletsVisible}
@@ -556,21 +679,91 @@ export const App: React.FC = () => {
             }}
           />
 
-          <img
-            className="app-logo"
-            src={chapoliLogo}
-            alt="Chapoli 3D Sediment Measurement Digital Twin"
-            style={{
-              position: 'absolute',
-              top: 8,
-              left: 18,
-              width: 128,
-              height: 64,
-              objectFit: 'contain',
-              zIndex: 48,
-              pointerEvents: 'none',
-              filter: 'drop-shadow(0 2px 8px rgba(0, 0, 0, 0.65))'
-            }}
+          <div className={siteId === 'pimpalgaon' ? 'pj-brand' : undefined}>
+            <img
+              className="app-logo"
+              src={siteId === 'pimpalgaon' ? pimpalgaonLogo : chapoliLogo}
+              alt={
+                siteId === 'pimpalgaon'
+                  ? 'Pimpalgaon Joga Dam'
+                  : 'Chapoli 3D Sediment Measurement Digital Twin'
+              }
+              style={
+                siteId === 'pimpalgaon'
+                  ? undefined
+                  : {
+                      position: 'absolute',
+                      top: 8,
+                      left: 18,
+                      width: 128,
+                      height: 64,
+                      objectFit: 'contain',
+                      zIndex: 48,
+                      pointerEvents: 'none',
+                      filter: 'drop-shadow(0 2px 8px rgba(0, 0, 0, 0.65))'
+                    }
+              }
+            />
+            {siteId === 'pimpalgaon' ? (
+              <>
+                <div className="pj-brand-copy">
+                  <div className="pj-brand-name">Pimpalgaon Joga</div>
+                  <div className="pj-brand-sub">3D Digital Twin</div>
+                </div>
+                <div className="pj-q-now" title="Live discharge at this chainage">
+                  <span className="pj-q-now-lab">Discharge now</span>
+                  <b>{nadiReach?.ok ? liveChainageQ.toFixed(2) : '—'}</b>
+                  <span className="pj-q-now-unit">m³/s</span>
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          {siteId === 'pimpalgaon' ? (
+            <TwinCenterLogo markVisible={!twinGlassOpen}
+              onOpen={() => {
+                setTwinGlassOpen(true);
+                handleSelectViewPreset('perspective');
+              }}
+            >
+              {chainagePayload ? (
+                <ChainageNavigator
+                  payload={chainagePayload}
+                  value={chainageM}
+                  onChange={setChainageM}
+                  landmarks={chainageLandmarks}
+                  nearbyName={chainageNearby?.name}
+                  part="top"
+                />
+              ) : null}
+            </TwinCenterLogo>
+          ) : null}
+
+          {siteId === 'pimpalgaon' && chainagePayload ? (
+            <ChainageNavigator
+              payload={chainagePayload}
+              value={chainageM}
+              onChange={setChainageM}
+              landmarks={chainageLandmarks}
+              nearbyName={chainageNearby?.name}
+              part="rail"
+            />
+          ) : null}
+
+          <PimpalgaonTwinGlassBox
+            open={twinGlassOpen && siteId === 'pimpalgaon'}
+            onClose={() => setTwinGlassOpen(false)}
+            loading={siteId !== 'pimpalgaon' || siteLoading}
+            waterLevel={waterLevel}
+            liveTelemetry={liveTelemetry}
+            storageMCM={waterStorage.volumeMCM}
+            data={siteId === 'pimpalgaon' ? data : pimpalgaon?.data ?? null}
+            chainage={pimpalgaon?.chainage ?? null}
+            outlets={pimpalgaon?.osm?.outlets}
+            totalQ={totalDischargeM3s}
+            outletQ={outletDischarge}
+            chainageM={chainageM}
+            onChainageChange={setChainageM}
           />
 
           <div
@@ -684,7 +877,7 @@ export const App: React.FC = () => {
             waterLevel={waterLevel}
             submergedAreaHa={waterStorage.areaHa}
             submergedVolumeMCM={waterStorage.volumeMCM}
-            liveTelemetry={data.live_telemetry}
+            liveTelemetry={liveTelemetry}
             onOpenDamProfile={() => setIsDamProfileOpen(true)}
             onOpenCrossSection={() => setIsCrossSectionOpen(true)}
             siltVisible={siltVisible}
@@ -975,7 +1168,7 @@ export const App: React.FC = () => {
           setWaterLevel={setWaterLevel}
           submergedAreaHa={waterStorage.areaHa}
           submergedVolumeMCM={waterStorage.volumeMCM}
-          liveTelemetry={data.live_telemetry}
+          liveTelemetry={liveTelemetry}
           sampleMode={sampleMode}
           setSampleMode={setSampleMode}
           sedimentStats={sedimentStats}

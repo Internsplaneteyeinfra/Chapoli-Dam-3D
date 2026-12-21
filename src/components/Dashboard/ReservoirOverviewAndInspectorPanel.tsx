@@ -513,7 +513,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                       <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: 5 }}>
                         <Radio size={12} color="#34d399" />
-                        {liveTelemetry.levelNote ? `WRD report ${liveTelemetry.lastObservation.slice(0, 10)}:` : 'Live SCADA Level:'}
+                        {liveTelemetry.levelNote ? `Today's level ${liveTelemetry.lastObservation.slice(0, 10)}:` : 'Live level:'}
                       </span>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
                         <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: '#34d399' }}>
@@ -527,6 +527,15 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                     <div style={{ textAlign: 'right', fontSize: 11, fontFamily: 'var(--font-mono)', color: '#a7f3d0', marginTop: -8 }}>
                       {toFeet(liveTelemetry.reportedLevel_m).toFixed(1)} ft
                       {liveTelemetry.livePercent !== undefined && ` · live ${liveTelemetry.livePercent.toFixed(2)}% full`}
+                    </div>
+                  )}
+                  {liveTelemetry?.status === 'WRD_DAILY_REPORT' && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 12, color: '#bbf7d0' }}>
+                      <span>Today</span>
+                      <span style={{ fontFamily: 'var(--font-mono)' }}>
+                        Gross {liveTelemetry.reportedStorage_MCM.toFixed(2)} Mcum
+                        {liveTelemetry.liveStorage_MCM != null ? ` · live ${liveTelemetry.liveStorage_MCM.toFixed(2)} Mcum` : ''}
+                      </span>
                     </div>
                   )}
 

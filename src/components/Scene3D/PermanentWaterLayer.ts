@@ -321,8 +321,11 @@ export class PermanentWaterLayer {
 
   public setWaterLevel(level: number) {
     if (this.options.waterLevel === level) return;
+    const prevY = this.sceneY(this.options.waterLevel);
     this.options.waterLevel = level;
-    this.rebuild();
+    const nextY = this.sceneY(level);
+    this.surface.position.y += nextY - prevY;
+    if (this.bodyVisible) this.rebuild();
   }
 
   public setDepthScale(scale: number) {

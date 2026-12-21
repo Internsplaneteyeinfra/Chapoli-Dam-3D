@@ -1,0 +1,98 @@
+import type { LiveTelemetry, StoragePoint } from '../types/reservoir';
+
+export const WRD_DAILY_REPORT_URL = 'https://mwrdpravah.in/damsafety/control/pdfLatestReportEng';
+export const WRD_API_PATH = '/api/wrd-daily-report';
+
+export interface WrdPimpalgaonRow {
+  damName: string;
+  district: string;
+  srNo: number;
+  date: string;
+  time: string;
+  designedDead_mcm: number;
+  designedLive_mcm: number;
+  designedGross_mcm: number;
+  todayLive_mcm: number;
+  todayGross_mcm: number;
+  todayLivePercent: number;
+  lastYearLivePercent: number;
+  sourceUrl: string;
+  fetchTimestamp: string;
+}
+
+export function levelFromGrossMcm(curve: StoragePoint[] | undefined, grossMcm: number): number | null {
+  if (!curve?.length || !Number.isFinite(grossMcm)) return null;
+  const pts = [...curve].sort((a, b) => a.volume_mcm - b.volume_mcm);
+  if (grossMcm <= pts[0].volume_mcm) return pts[0].elevation;
+  const last = pts[pts.length - 1];
+  if (grossMcm >= last.volume_mcm) return last.elevation;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (grossMcm >= a.volume_mcm && grossMcm <= b.volume_mcm) {
+      const t = (grossMcm - a.volume_mcm) / Math.max(1e-9, b.volume_mcm - a.volume_mcm);
+      return a.elevation + t * (b.elevation - a.elevation);
+    }
+  }
+  return last.elevation;
+}
+
+export function wrdRowToTelemetry(
+  row: WrdPimpalgaonRow,
+  curve: StoragePoint[] | undefined,
+  fallback: LiveTelemetry | undefined
+): LiveTelemetry {
+  const level =
+    levelFromGrossMcm(curve, row.todayGross_mcm) ??
+    fallback?.reportedLevel_m ??
+    0;
+  return {
+    damId: 'pimpalgaon',
+    reportedLevel_m: Math.round(level * 100) / 100,
+    reportedStorage_Hamts: Math.round(row.todayGross_mcm * 10000) / 100,
+    reportedStorage_MCM: row.todayGross_mcm,
+    liveStorage_MCM: row.todayLive_mcm,
+    livePercent: row.todayLivePercent,
+    lastYearLivePercent: row.lastYearLivePercent,
+    deadLevel_m: fallback?.deadLevel_m ?? 0,
+    fullLevel_m: fallback?.fullLevel_m ?? 0,
+    maxStorage_Hamts: Math.round(row.designedGross_mcm * 10000) / 100,
+    discharge_cumecs: fallback?.discharge_cumecs ?? 0,
+    lastObservation: `${row.date} ${row.time} IST`,
+    source: 'Maharashtra WRD daily reservoir storage report (pdfLatestReportEng)',
+    status: 'WRD_DAILY_REPORT',
+    levelNote: `Gross ${row.todayGross_mcm} Mcum and live ${row.todayLive_mcm} Mcum from WRD; level from the model storage curve`,
+    fetchTimestamp: row.fetchTimestamp
+  };
+}
+
+export async function fetchWrdPimpalgaonRow(opts?: { refresh?: boolean }): Promise<WrdPimpalgaonRow> {
+  const q = opts?.refresh ? '?refresh=1' : '';
+  const res = await fetch(`${WRD_API_PATH}${q}`, { cache: 'no-store' });
+  if (!res.ok) {
+    const msg = await res.text().catch(() => res.statusText);
+    throw new Error(`WRD daily report ${res.status}: ${msg.slice(0, 180)}`);
+  }
+  return res.json() as Promise<WrdPimpalgaonRow>;
+}
+
+export function wrdReportDateIso(date: string): string {
+  const m = date.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m) return '';
+  return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+}
+
+export function wrdTodayIso(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+}
+
+/** Tighter polls until today's WRD bulletin is on screen. */
+export function wrdPollIntervalMs(row: WrdPimpalgaonRow | null): number {
+  if (row?.date && wrdReportDateIso(row.date) === wrdTodayIso()) return 30 * 60 * 1000;
+  return 10 * 60 * 1000;
+}

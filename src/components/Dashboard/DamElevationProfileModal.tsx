@@ -126,7 +126,7 @@ export const DamElevationProfileModal: React.FC<DamElevationProfileModalProps> =
                 Dam cross-section
               </h3>
               <p style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                Official Goa WRD dimensions
+                Dam dimensions
               </p>
             </div>
           </div>

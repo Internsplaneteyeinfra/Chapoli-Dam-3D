@@ -299,10 +299,10 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
 
         {/* Layers: DEM-derived tributaries and the dam's release outlets */}
         {hydroControls && ([
-          ['Tributaries (MERIT Hydro)', hydroControls.tributariesVisible, hydroControls.setTributariesVisible,
-            hydroControls.drainageSource ?? 'DEM-derived drainage network'],
+          ['Tributaries', hydroControls.tributariesVisible, hydroControls.setTributariesVisible,
+            'Drainage network'],
           ['Outlets & release channels', hydroControls.outletsVisible, hydroControls.setOutletsVisible,
-            'River outlet and canal head located from OpenStreetMap, with their downstream channels']
+            'River outlets and downstream channels']
         ] as [string, boolean, (v: boolean) => void, string][]).map(([label, on, set, title]) => (
           <div key={label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
             <span style={{ color: 'var(--text-secondary)' }} title={title}>{label}</span>

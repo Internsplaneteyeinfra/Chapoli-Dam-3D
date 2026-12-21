@@ -277,7 +277,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
               <canvas ref={canvasRef} style={{ display: 'block', margin: '0 auto', maxWidth: '100%', maxHeight: '54vh', width: 'auto', height: 'auto' }} />
               <div style={{ position: 'absolute', top: 10, right: 10, background: '#fff', border: '1px solid #334155', padding: '6px 10px', fontSize: 12, lineHeight: 1.35, maxWidth: 320 }}>
                 <div style={{ fontWeight: 700 }}>Depth chart · {site}</div>
-                <div>Water level {waterLevel.toFixed(2)} m MSL ({(waterLevel * FT).toFixed(1)} ft){date ? ` · WRD ${date.slice(0, 10)}` : ''}</div>
+                <div>Water level {waterLevel.toFixed(2)} m MSL ({(waterLevel * FT).toFixed(1)} ft){date ? ` · ${date.slice(0, 10)}` : ''}</div>
               </div>
             </div>
 
@@ -314,7 +314,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
                 </table>
                 <div style={{ fontSize: 10, color: '#475569', lineHeight: 1.4 }}>
                   {hasModelledBed
-                    ? 'Depths from FABDEM / SRTM terrain; the bed below the Feb 2000 water line is modelled and calibrated to the official storage, not a hydrographic survey.'
+                    ? 'The bed below the historic water line is modelled and calibrated to the official storage.'
                     : 'Depths from the surveyed bed grid.'}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>

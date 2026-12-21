@@ -12,15 +12,16 @@
     "test:discharge": "npx --yes tsx src/simulator/discharge.test.ts"
   },
   "dependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
     "geotiff": "^2.1.3",
     "lucide-react": "^1.16.0",
+    "pdfjs-dist": "^4.10.38",
     "proj4": "^2.15.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.174.0",
     "typescript": "^5.7.0",
-    "vite": "^6.2.0",
-    "@vitejs/plugin-react": "^4.3.4"
+    "vite": "^6.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

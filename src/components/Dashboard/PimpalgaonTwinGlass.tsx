@@ -1,0 +1,129 @@
+import React, { useEffect } from 'react';
+import { X } from 'lucide-react';
+import type { ChapoliData, LiveTelemetry } from '../../types/reservoir';
+import type { ChainagePayload } from '../../types/chainage';
+import type { ReleaseOutlet } from '../../types/osm';
+import { PimpalgaonLiveBoard } from './PimpalgaonLiveBoard';
+import { formatChainage } from '../../utils/chainageProfile';
+
+interface TwinCenterLogoProps {
+  onOpen: () => void;
+  children?: React.ReactNode;
+  markVisible?: boolean;
+}
+
+/** Top-centre glassy pulse mark, Pimpalgaon only. */
+export const TwinCenterLogo: React.FC<TwinCenterLogoProps> = ({
+  onOpen,
+  children,
+  markVisible = true
+}) => (
+  <div className="twin-center-stack">
+    {markVisible ? (
+    <button
+      type="button"
+      className="twin-center-logo"
+      onClick={onOpen}
+      title="Open Pimpalgaon Joga Dam chainage twin"
+      aria-label="Open Pimpalgaon Joga Dam chainage twin"
+    >
+      <svg viewBox="0 0 64 64" fill="none" aria-hidden>
+        <path
+          d="M8 34 H18 L22 22 L28 44 L34 28 L40 36 H56"
+          stroke="rgba(248, 250, 252, 0.95)"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+    ) : null}
+    {children}
+  </div>
+);
+
+interface PimpalgaonTwinGlassBoxProps {
+  open: boolean;
+  onClose: () => void;
+  loading: boolean;
+  waterLevel: number;
+  liveTelemetry?: LiveTelemetry;
+  storageMCM: number;
+  data?: ChapoliData | null;
+  chainage?: ChainagePayload | null;
+  outlets?: ReleaseOutlet[];
+  totalQ: number;
+  outletQ: Record<string, number>;
+  chainageM?: number;
+  onChainageChange?: (m: number) => void;
+}
+
+export const PimpalgaonTwinGlassBox: React.FC<PimpalgaonTwinGlassBoxProps> = ({
+  open,
+  onClose,
+  loading,
+  waterLevel,
+  liveTelemetry,
+  storageMCM,
+  data,
+  chainage,
+  outlets,
+  totalQ,
+  outletQ,
+  chainageM = 0,
+  onChainageChange
+}) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('.nt-card-full')) return;
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="twin-glass-scrim" role="presentation">
+      <div
+        className="twin-glass-box twin-glass-box-charts nt-shell"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="twin-glass-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="nt-top">
+          <h2 id="twin-glass-title">PIMPALGAON CHARTS</h2>
+          <span className="nt-chip">DISCHARGE · STAGE · HYDRO</span>
+          <span className="nt-chip nt-chip-ch">CH {formatChainage(chainageM)}</span>
+          <button type="button" className="twin-glass-close nt-x" onClick={onClose} aria-label="Close">
+            <X size={16} strokeWidth={2.2} />
+          </button>
+        </header>
+
+        {data && chainage?.points?.length ? (
+          <PimpalgaonLiveBoard
+            loading={loading}
+            waterLevel={waterLevel}
+            liveTelemetry={liveTelemetry}
+            storageMCM={storageMCM}
+            data={data}
+            chainage={chainage}
+            outlets={outlets}
+            totalQ={totalQ}
+            outletQ={outletQ}
+            chainageM={chainageM}
+            onChainageChange={onChainageChange ?? (() => undefined)}
+          />
+        ) : (
+          <p className="twin-glass-lead">
+            {loading ? 'Opening the basin so the 10 m chainage can be read onto the DEM…' : 'Chainage is not loaded yet.'}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};

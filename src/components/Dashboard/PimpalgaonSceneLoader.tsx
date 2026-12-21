@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import chapoliLogo from '../../assets/chapoli-logo.png';
 
 export type PimpalgaonLoadPhase = 'data' | 'scene';
 
@@ -38,7 +37,15 @@ export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({ ph
     <div className="pj-loader" role="status" aria-live="polite" aria-busy="true">
       <div className="pj-loader-glow" />
       <div className="pj-loader-card">
-        <img src={chapoliLogo} alt="" className="pj-loader-logo" />
+        <svg className="pj-loader-logo" viewBox="0 0 64 64" fill="none" aria-hidden>
+          <path
+            d="M8 34 H18 L22 22 L28 44 L34 28 L40 36 H56"
+            stroke="rgba(248, 250, 252, 0.95)"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
         <div className="pj-loader-ring" aria-hidden>
           <span />
         </div>

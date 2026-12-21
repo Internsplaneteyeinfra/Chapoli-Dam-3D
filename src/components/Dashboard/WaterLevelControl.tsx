@@ -41,10 +41,8 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
     ? [
         { label: 'Minimum', level: drawdown, title: 'Minimum drawdown level: below it is dead storage' },
         {
-          label: liveTelemetry?.levelNote ? `WRD ${liveTelemetry.lastObservation.slice(0, 5)}` : 'Today', level: liveLevel,
-          title: liveTelemetry?.levelNote
-            ? `${liveTelemetry.source}, ${liveTelemetry.lastObservation}. ${liveTelemetry.levelNote}`
-            : 'Current level from the gauge'
+          label: 'Today', level: liveLevel,
+          title: 'Current water level'
         },
         { label: 'Full', level: fullLevel, title: 'Full reservoir level (spillway starts overflowing)' },
         ...(floodLevel !== undefined && floodLevel > fullLevel
@@ -179,7 +177,7 @@ export const WaterLevelControl: React.FC<WaterLevelControlProps> = ({
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: 10 }}>
             <span>Dead {specs.deadStorage_MCM.toFixed(2)} · Live cap. {specs.liveStorage_MCM.toFixed(2)} Mcum</span>
-            <span>WRD today {liveTelemetry.livePercent?.toFixed(2)}%</span>
+            <span>Live {liveTelemetry.livePercent?.toFixed(2)}%</span>
           </div>
         </div>
       )}

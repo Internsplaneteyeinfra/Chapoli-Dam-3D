@@ -111,9 +111,9 @@ export const SpecsPanel: React.FC<SpecsPanelProps> = ({
             {liveTelemetry?.lastYearLivePercent !== undefined && (
               <Row label="Same date last year" value={`${liveTelemetry.lastYearLivePercent.toFixed(2)}%`} prov="OBSERVED" />
             )}
-            {!isScada && liveTelemetry && (
+            {!isScada && liveTelemetry?.lastObservation && (
               <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
-                {liveTelemetry.source}, {liveTelemetry.lastObservation}. {liveTelemetry.levelNote}.
+                {liveTelemetry.lastObservation.slice(0, 10)}
               </div>
             )}
           </>
@@ -123,7 +123,7 @@ export const SpecsPanel: React.FC<SpecsPanelProps> = ({
             <Row label="Water area (satellite)" value={`${waterDepthData.water.waterAreaHa.toFixed(1)} ha`} />
             <Row label="Mean / max depth" value={`${waterDepthData.depth.meanDepthM.toFixed(1)} / ${waterDepthData.depth.maxDepthM.toFixed(1)} m`} />
             <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
-              Sentinel {waterDepthData.depth.imageDate} · relative depth estimate
+              {waterDepthData.depth.imageDate} · relative depth estimate
             </div>
           </>
         )}

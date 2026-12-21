@@ -68,11 +68,11 @@ export const Header: React.FC<HeaderProps> = ({
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-cyan)' }}>
               3D Sediment Measurement Digital Twin
             </span>
-            <span className="badge badge-observed" title="Official Goa WRD Earthen Dam: Top 41.00m, Length 760m, Height 25.50m">
+            <span className="badge badge-observed" title="Earthen dam: Top 41.00m, Length 760m, Height 25.50m">
               760m Dam Axis
             </span>
-            <span className="badge badge-observed" title="Goa WRD Automatic Water Level Monitoring System">
-              Goa WRD SCADA
+            <span className="badge badge-observed" title="Automatic water level monitoring">
+              Live gauge
             </span>
             {liveTelemetry && (
               <span

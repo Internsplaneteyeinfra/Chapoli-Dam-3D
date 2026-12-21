@@ -36,6 +36,8 @@ import { SpillwayReleaseLayer } from './SpillwayReleaseLayer';
 import { SimulatorDamAnchor, simulatorCrestGap } from './SimulatorDamAnchor';
 import { DamSimulatorPanel } from '../Dashboard/DamSimulatorPanel';
 import { OsmFeaturesPayload } from '../../types/osm';
+import { ChainageLayer } from './ChainageLayer';
+import type { ChainagePayload } from '../../types/chainage';
 import type { GateRuntimeState } from '../../simulator/types';
 
 /** OrbitControls damping: enough to soften the stop, small enough that the camera does not trail the mouse */
@@ -117,6 +119,11 @@ export interface ReservoirCanvasProps {
   hudLayout?: 'default' | 'pimpalgaon';
   /** Fires once after the first WebGL frame for this scene mount. */
   onSceneReady?: () => void;
+  /** Survey chainage pins (10 m) in WGS84, converted to local metres. */
+  chainageData?: ChainagePayload | null;
+  /** Live station on the 10 m chainage; camera follows along the river. */
+  followChainageM?: number | null;
+  followChainageLabel?: string | null;
 }
 
 // Home view shown on load, by Perspective and by Reset: elevated from the west,
@@ -207,6 +214,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   vegetationData = null,
   treeScale = 1,
   osmData = null,
+  chainageData = null,
+  followChainageM = null,
+  followChainageLabel = null,
   osmVisible = true,
   tributariesVisible = true,
   outletsVisible = true,
@@ -224,6 +234,12 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const terrainRef = useRef<TerrainMesh | null>(null);
   const vegetationRef = useRef<VegetationLayer | null>(null);
   const osmRef = useRef<OsmFeaturesLayer | null>(null);
+  const chainageRef = useRef<ChainageLayer | null>(null);
+  const chainageFollowRef = useRef<{ cam: THREE.Vector3; tgt: THREE.Vector3 } | null>(null);
+  const followChainageMRef = useRef(followChainageM);
+  followChainageMRef.current = followChainageM;
+  const followChainageLabelRef = useRef(followChainageLabel);
+  followChainageLabelRef.current = followChainageLabel;
   const hydroRef = useRef<HydroNetworkLayer | null>(null);
   const spillwayRef = useRef<SpillwayReleaseLayer | null>(null);
   const outletDischargeRef = useRef(outletDischarge);
@@ -372,6 +388,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     }
     controls.addEventListener('start', () => {
       pointerBusyRef.current = true;
+      chainageFollowRef.current = null;
       if (controls.autoRotate) {
         controls.autoRotate = false;
         stopOrbitRef.current();
@@ -593,6 +610,28 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       });
     }
 
+    if (chainageData?.points?.length) {
+      const chainage = new ChainageLayer(chainageData, {
+        verticalExaggeration,
+        verticalDatum: verticalDatumOf(data.dem),
+        waterRefLevel,
+        waterLevel,
+        basinExaggeration: basinEx
+      });
+      chainage.drape(
+        (x, z) => terrain.sampleVisualSurfaceElevation(x, z) ?? terrain.sampleSurfaceElevation(x, z),
+        data.live_telemetry?.reportedLevel_m ?? data.baseline_specs.frl_m
+      );
+      scene.add(chainage.group);
+      chainageRef.current = chainage;
+      const m0 = followChainageMRef.current;
+      if (m0 != null) {
+        chainage.setCursor(m0, followChainageLabelRef.current);
+        const pose = chainage.cameraPose(m0);
+        if (pose) chainageFollowRef.current = pose;
+      }
+    }
+
     // Tributaries (MERIT Hydro) and water-release outlets with their downstream channels
     let hydro: HydroNetworkLayer | null = null;
     if (osmData && ((osmData.tributaries?.length ?? 0) > 0 || (osmData.outlets?.length ?? 0) > 0)) {
@@ -628,7 +667,11 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     const animate = () => {
       animId = requestAnimationFrame(animate);
 
-      if (cameraTransitionRef.current?.isTransitioning) {
+      if (chainageFollowRef.current) {
+        camera.position.lerp(chainageFollowRef.current.cam, 0.14);
+        controls.target.lerp(chainageFollowRef.current.tgt, 0.14);
+        controls.update();
+      } else if (cameraTransitionRef.current?.isTransitioning) {
         const { startTime, duration, startPos, targetPos, startLookAt, targetLookAt } = cameraTransitionRef.current;
         const elapsed = performance.now() - startTime;
         const t = Math.min(1, elapsed / duration);
@@ -709,6 +752,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       permanentWaterRef.current?.dispose();
       vegetation?.dispose();
       osm?.dispose();
+      chainageRef.current?.dispose();
+      chainageRef.current = null;
       hydro?.dispose();
       spillwayFx.dispose();
       simDam.dispose();
@@ -727,7 +772,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [data, siltData, waterDepthData, vegetationData, osmData]);
+  }, [data, siltData, waterDepthData, vegetationData, osmData, chainageData]);
 
   // Handle Layer Updates
   useEffect(() => {
@@ -740,6 +785,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     permanentWaterRef.current?.updateExaggeration(verticalExaggeration);
     vegetationRef.current?.setVerticalExaggeration(verticalExaggeration);
     osmRef.current?.setVerticalExaggeration(verticalExaggeration);
+    chainageRef.current?.setVerticalExaggeration(verticalExaggeration);
     hydroRef.current?.setVerticalExaggeration(verticalExaggeration);
     const wr = waterRefOf(data) != null ? waterLevel : null;
     const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
@@ -759,6 +805,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       basinExaggeration: bx
     });
     osmRef.current?.setBasinExaggeration(bx);
+    chainageRef.current?.setBasinExaggeration(bx);
     hydroRef.current?.setBasinExaggeration(bx);
     simulatorDamRef.current?.place(data, verticalExaggeration, wr, bx, osmData?.outlets);
     if (controlsRef.current) {
@@ -766,6 +813,18 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       if (home) controlsRef.current.maxDistance = home.maxDistance;
     }
   }, [basinExaggeration, data, verticalExaggeration, waterLevel, osmData]);
+
+  useEffect(() => {
+    const layer = chainageRef.current;
+    if (!layer || followChainageM == null) return;
+    layer.setCursor(followChainageM, followChainageLabel);
+    const pose = layer.cameraPose(followChainageM);
+    if (pose) {
+      chainageFollowRef.current = pose;
+      if (cameraTransitionRef.current) cameraTransitionRef.current.isTransitioning = false;
+      if (controlsRef.current) controlsRef.current.autoRotate = false;
+    }
+  }, [followChainageM, followChainageLabel]);
 
   useEffect(() => {
     hydroRef.current?.setTributariesVisible(tributariesVisible);
@@ -843,16 +902,12 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   }, [damVisible]);
 
   useEffect(() => {
+    // Move only the water plane. Terrain / dam stay on a fixed hinge so WRD level
+    // changes are visible in 3D and do not rebuild the whole basin.
     waterRef.current?.setWaterLevel(waterLevel);
-    // Keep the excavated-basin hinge locked to the operating water plane
-    if (waterRefOf(data) != null) {
-      terrainRef.current?.setWaterRefLevel(waterLevel);
-      waterRef.current?.setWaterRefLevel(waterLevel);
-      damRef.current?.setWaterRefLevel(waterLevel);
-      const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
-      simulatorDamRef.current?.place(data, verticalExaggeration, waterLevel, bx, osmData?.outlets);
-    }
-  }, [waterLevel, data, basinExaggeration, verticalExaggeration, osmData]);
+    const wr = waterRefOf(data) != null ? waterLevel : null;
+    chainageRef.current?.setWaterLevel(waterLevel, wr);
+  }, [waterLevel, data]);
 
   // Basin Depth view (sites without the satellite water-depth layer): see-through water and the
   // bed coloured by each vertex's own depth below the current water level.
@@ -1168,10 +1223,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         ? data.cells[cellRow * data.dem.width + cellCol]?.provenance
         : undefined;
       const CELL_NOTES: Partial<Record<DataProvenance, string>> = {
-        MODELLED: 'Modelled bed under the Feb 2000 SRTM water surface (scaled to the official gross storage at FRL); not a survey',
-        DERIVED: 'SRTM ground (Feb 2000) on the bank between the SRTM and FABDEM water lines',
-        INTERPOLATED: 'Shore band where the DEM held a flat water surface: interpolated between the measured bank and the bed',
-        OBSERVED: 'FABDEM bare-earth terrain (30 m)'
+        MODELLED: 'Modelled bed under the historic water surface; scaled to gross storage at FRL',
+        DERIVED: 'Ground on the bank between historic and present water lines',
+        INTERPOLATED: 'Shore band interpolated between the bank and the bed',
+        OBSERVED: 'Bare-earth terrain'
       };
       const waterDepth = isSubmerged && presBedElev !== null
         ? Math.round((waterLevel - presBedElev) * 100) / 100 
@@ -1342,7 +1397,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         tooltipText = `Chapoli Dam Embankment | Elev: ${isCrest ? '41.00m (Crest Road)' : (validHit.point.y / verticalExaggeration).toFixed(1) + 'm (Slope)'} | 760m Axis`;
       } else if (validHit.object.userData?.isPermanentWater && waterDepthData) {
         const depthM = sampleWaterDepth(waterDepthData, localX, localZ);
-        tooltipText = `Permanent Water | Depth: ${depthM !== null ? depthM.toFixed(1) + 'm' : 'NoData'} (relative) | ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E`;
+        tooltipText = `Depth: ${depthM !== null ? depthM.toFixed(1) + ' m' : '—'} | ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E`;
       } else if (validHit.object.userData?.isSiltLayer) {
         tooltipText = `Sentinel-2 Silt Layer (${siltMonth.toUpperCase()}) | ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E`;
       } else {
@@ -1380,6 +1435,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   // Smooth View Preset Transitions
   const smoothTransitionTo = useCallback((targetPos: THREE.Vector3, targetLookAt: THREE.Vector3, duration = 1000) => {
     if (!cameraRef.current || !controlsRef.current) return;
+    chainageFollowRef.current = null;
     cameraTransitionRef.current = {
       isTransitioning: true,
       startTime: performance.now(),
@@ -2024,7 +2080,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         className="view-preset-controls"
         style={{
           position: 'absolute',
-          top: hudLayout === 'pimpalgaon' ? 128 : 168,
+          top: hudLayout === 'pimpalgaon' ? 168 : 168,
           left: hudLayout === 'pimpalgaon' ? 16 : 20,
           display: 'flex',
           flexWrap: hudLayout === 'pimpalgaon' ? 'wrap' : undefined,
@@ -2132,7 +2188,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
           style={{
             position: 'absolute',
             left: hoverInfo.x + 15,
-            top: hoverInfo.y - 10,
+            top: hudLayout === 'pimpalgaon' && hoverInfo.y < 130
+              ? hoverInfo.y + 22
+              : hoverInfo.y - 10,
             background: 'rgba(6, 11, 23, 0.92)',
             border: '1px solid rgba(56, 189, 248, 0.35)',
             borderRadius: 5,
