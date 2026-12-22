@@ -669,6 +669,11 @@ export class PermanentWaterLayer {
     this.group.visible = visible;
   }
 
+  /** Live-storage flood lid — Water copies this so both layers share one shoreline. */
+  public getSurfaceGeometry(): THREE.BufferGeometry {
+    return this.surface.geometry;
+  }
+
   /** Drift the ripple normal map toward the dam for a flowing-water surface. */
   public animate(clock: THREE.Clock) {
     if (!this.group.visible) return;

@@ -733,6 +733,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       });
       scene.add(kmlLive.group);
       kmlLiveWaterRef.current = kmlLive;
+      if (permanentWaterRef.current) kmlLive.alignToLiveWater(permanentWaterRef.current);
     }
 
     const marker = new InspectionMarker();
@@ -902,6 +903,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     hydroRef.current?.setVerticalExaggeration(verticalExaggeration);
     kmlTribRef.current?.setVerticalExaggeration(verticalExaggeration);
     kmlLiveWaterRef.current?.setVerticalExaggeration(verticalExaggeration);
+    if (permanentWaterRef.current && kmlLiveWaterRef.current) {
+      kmlLiveWaterRef.current.alignToLiveWater(permanentWaterRef.current);
+    }
     const wr = waterRefOf(data);
     const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
     simulatorDamRef.current?.place(data, verticalExaggeration, wr, bx, osmData?.outlets);
@@ -924,6 +928,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     hydroRef.current?.setBasinExaggeration(bx);
     kmlTribRef.current?.setBasinExaggeration(bx);
     kmlLiveWaterRef.current?.setBasinExaggeration(bx);
+    if (permanentWaterRef.current && kmlLiveWaterRef.current) {
+      kmlLiveWaterRef.current.alignToLiveWater(permanentWaterRef.current);
+    }
     vegetationRef.current?.setBasinExaggeration(bx);
     simulatorDamRef.current?.place(data, verticalExaggeration, wr, bx, osmData?.outlets);
     if (controlsRef.current) {
@@ -1085,12 +1092,18 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   useEffect(() => {
     permanentWaterRef.current?.setWaterLevel(permanentWaterLevel);
     kmlLiveWaterRef.current?.setWaterLevel(permanentWaterLevel);
+    if (permanentWaterRef.current && kmlLiveWaterRef.current) {
+      kmlLiveWaterRef.current.alignToLiveWater(permanentWaterRef.current);
+    }
   }, [permanentWaterLevel]);
 
   useEffect(() => {
     permanentWaterRef.current?.setTargetAreaHa(
       hudLayout === 'pimpalgaon' ? permanentWaterAreaHa : null
     );
+    if (permanentWaterRef.current && kmlLiveWaterRef.current) {
+      kmlLiveWaterRef.current.alignToLiveWater(permanentWaterRef.current);
+    }
   }, [permanentWaterAreaHa, hudLayout]);
 
   useEffect(() => {

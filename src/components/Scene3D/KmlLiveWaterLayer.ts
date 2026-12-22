@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import type { LiveWaterOverlay } from '../../types/liveWater';
 import { elevationToSceneY } from '../../utils/coordinates';
-import { createRippleNormalMap, FLOW_SPEED, RIPPLE_REPEAT } from './PermanentWaterLayer';
+import {
+  PermanentWaterLayer,
+  createRippleNormalMap,
+  FLOW_SPEED,
+  RIPPLE_REPEAT
+} from './PermanentWaterLayer';
 
 export interface KmlLiveWaterOptions {
   waterLevel: number;
@@ -13,8 +18,8 @@ export interface KmlLiveWaterOptions {
   opacity?: number;
 }
 
-/** Depth surface ~#38bdf8; Water is the same lake, slightly lighter after lighting. */
-const WATER_TINT = { r: 56, g: 189, b: 248 }; // #38bdf8
+/** Mid lake blue — a step darker than the previous pale surface. */
+const WATER_TINT = { r: 14, g: 116, b: 180 }; // #0e74b4
 
 /**
  * Sentinel-2 MNDWI live-water GroundOverlay: wet mask at the live water plane,
@@ -28,6 +33,7 @@ export class KmlLiveWaterLayer {
   private mat: THREE.MeshStandardMaterial | null = null;
   private tex: THREE.Texture | null = null;
   private rippleMap: THREE.DataTexture;
+  private usesLiveShore = false;
 
   constructor(payload: LiveWaterOverlay, options: KmlLiveWaterOptions) {
     this.payload = payload;
@@ -114,13 +120,13 @@ export class KmlLiveWaterLayer {
     geo.computeVertexNormals();
 
     this.mat = new THREE.MeshStandardMaterial({
-      color: 0xb3e7ff,
-      roughness: 0.32,
+      color: 0x0e74b4,
+      roughness: 0.34,
       metalness: 0.08,
       normalMap: this.rippleMap,
       normalScale: new THREE.Vector2(0.28, 0.28),
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.22,
+      emissive: 0x075985,
+      emissiveIntensity: 0.16,
       transparent: true,
       opacity: this.options.opacity,
       alphaTest: 0.08,
@@ -151,11 +157,27 @@ export class KmlLiveWaterLayer {
   }
 
   private rebuildHeights() {
-    if (!this.mesh) return;
+    if (!this.mesh || this.usesLiveShore) return;
     const y = this.sceneY();
     const p = this.mesh.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < p.count; i++) p.setY(i, y);
     p.needsUpdate = true;
+  }
+
+  /** Same DEM flood lid as Depth / live storage — shoreline and height match. */
+  public alignToLiveWater(layer: PermanentWaterLayer) {
+    if (!this.mesh) return;
+    const src = layer.getSurfaceGeometry();
+    if (!src.getAttribute('position') || src.getAttribute('position').count === 0) return;
+    this.mesh.geometry.dispose();
+    this.mesh.geometry = src.clone();
+    this.usesLiveShore = true;
+    if (this.mat) {
+      this.mat.map = null;
+      this.mat.emissiveMap = null;
+      this.mat.alphaTest = 0;
+      this.mat.needsUpdate = true;
+    }
   }
 
   public setVisible(visible: boolean) {

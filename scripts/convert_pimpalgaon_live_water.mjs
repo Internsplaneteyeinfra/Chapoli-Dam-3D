@@ -19,11 +19,6 @@ const DATA = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'data', 'pimpalga
 proj4.defs('EPSG:32643', '+proj=utm +zone=43 +datum=WGS84 +units=m +no_defs');
 const origin = DATA.origin;
 
-function toLocal(lon, lat) {
-  const [e, n] = proj4('EPSG:4326', 'EPSG:32643', [lon, lat]);
-  return [e - origin.x, -(n - origin.y)];
-}
-
 fs.mkdirSync(path.dirname(RAW_KML), { recursive: true });
 fs.copyFileSync(SRC_KML, RAW_KML);
 
@@ -37,14 +32,13 @@ const b64 = href.replace(/^data:image\/png;base64,/i, '');
 const png = Buffer.from(b64, 'base64');
 fs.writeFileSync(PNG_OUT, png);
 
-const [minX, zNorth] = toLocal(west, north);
-const [maxX, zSouth] = toLocal(east, south);
-const minZ = Math.min(zNorth, zSouth);
-const maxZ = Math.max(zNorth, zSouth);
-const [minE] = proj4('EPSG:4326', 'EPSG:32643', [west, south]);
-const [, minN] = proj4('EPSG:4326', 'EPSG:32643', [west, south]);
-const [maxE] = proj4('EPSG:4326', 'EPSG:32643', [east, north]);
-const [, maxN] = proj4('EPSG:4326', 'EPSG:32643', [east, north]);
+// Same corners as process_pimpalgaon_water_depth.py so Water sits on live Depth.
+const [minE, minN] = proj4('EPSG:4326', 'EPSG:32643', [west, south]);
+const [maxE, maxN] = proj4('EPSG:4326', 'EPSG:32643', [east, north]);
+const minX = minE - origin.x;
+const maxX = maxE - origin.x;
+const minZ = -(maxN - origin.y);
+const maxZ = -(minN - origin.y);
 
 const payload = {
   source: 'pimpalgaon_joga_dam_permanent_water.kml',
