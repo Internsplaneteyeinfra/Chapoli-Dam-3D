@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Download } from 'lucide-react';
-import { ChapoliData } from '../../types/reservoir';
+import { ChapoliData, LiveTelemetry } from '../../types/reservoir';
 import {
   buildDepthRaster, DEPTH_CLASSES, depthClassIndex, DRY_FOOTPRINT_COLOR, makeGridSampler, paintDepthRaster, waterStats
 } from '../../utils/depthClasses';
@@ -10,6 +10,20 @@ interface DepthChartModalProps {
   onClose: () => void;
   data: ChapoliData;
   waterLevel: number;
+  /** Live bulletin from the online daily report — chart always uses this when present. */
+  liveTelemetry?: LiveTelemetry | null;
+}
+
+function observationDate(obs?: string | null): string | null {
+  if (!obs) return null;
+  const slash = obs.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+  if (slash) return slash[1];
+  const iso = obs.match(/(\d{4}-\d{2}-\d{2})/);
+  if (iso) {
+    const [y, m, d] = iso[1].split('-');
+    return `${d}/${m}/${y}`;
+  }
+  return obs.slice(0, 10);
 }
 
 const FT = 3.28084;
@@ -25,11 +39,14 @@ type ProfileMode = 'across' | 'along';
  * reservoir, a transect profile through the deepest point, and the key figures. Everything is
  * computed from the bed grid at the current water level.
  */
-export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClose, data, waterLevel }) => {
+export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClose, data, waterLevel, liveTelemetry }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<ProfileMode>('across');
+  const live = liveTelemetry ?? data.live_telemetry;
+  const chartLevel = live?.reportedLevel_m ?? waterLevel;
+  const date = observationDate(live?.lastObservation);
   const sampler = useMemo(() => makeGridSampler(data), [data]);
-  const stats = useMemo(() => waterStats(data, waterLevel), [data, waterLevel]);
+  const stats = useMemo(() => waterStats(data, chartLevel), [data, chartLevel]);
   const hasModelledBed = useMemo(() => data.cells.some((c) => c.provenance === 'MODELLED'), [data]);
 
   // Map extent: the reservoir footprint plus a margin, north up
@@ -54,7 +71,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
     let deepest = -1;
     let minBed = Infinity;
     data.cells.forEach((c, i) => {
-      if (c.inTank && c.elevation !== null && c.elevation < waterLevel && c.elevation < minBed) { minBed = c.elevation; deepest = i; }
+      if (c.inTank && c.elevation !== null && c.elevation < chartLevel && c.elevation < minBed) { minBed = c.elevation; deepest = i; }
     });
     if (deepest < 0) return null;
     const p0: [number, number] = [data.cells[deepest].localX, data.cells[deepest].localZ];
@@ -72,7 +89,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
     }
     const wet = (x: number, z: number) => {
       const e = sampler.elevation(x, z);
-      return e !== null && sampler.inTank(x, z) && e < waterLevel;
+      return e !== null && sampler.inTank(x, z) && e < chartLevel;
     };
     const walk = (sign: number): [number, number] => {
       let s = 0;
@@ -88,7 +105,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
       return [p0[0] + sign * dx * s1, p0[1] + sign * dz * s1];
     };
     return { a: walk(-1), b: walk(1), deepest: p0, note: 'across the valley through the deepest point' };
-  }, [data, sampler, waterLevel, mode]);
+  }, [data, sampler, chartLevel, mode]);
 
   // Draw the map
   useEffect(() => {
@@ -99,7 +116,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
     const ctx = cv.getContext('2d')!;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, view.w, view.h);
-    const raster = buildDepthRaster(sampler, waterLevel, view, view.w, view.h);
+    const raster = buildDepthRaster(sampler, chartLevel, view, view.w, view.h);
     ctx.drawImage(paintDepthRaster(raster, { land: true, edges: true }), 0, 0);
 
     const toPx = (x: number, z: number): [number, number] => [
@@ -146,7 +163,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('0', x0 - 3, y0 - 5);
     ctx.fillText(len >= 1000 ? `${len / 1000} km` : `${len} m`, x0 + barPx - 10, y0 - 5);
-  }, [isOpen, view, sampler, waterLevel, transect, data]);
+  }, [isOpen, view, sampler, chartLevel, transect, data]);
 
   // Profile along the transect
   const profile = useMemo(() => {
@@ -161,11 +178,11 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
       const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
       const e = sampler.elevation(x, z);
       if (e === null) continue;
-      const d = sampler.inTank(x, z) ? waterLevel - e : -1;
+      const d = sampler.inTank(x, z) ? chartLevel - e : -1;
       pts.push({ s: L * t, e, d });
     }
     return { L, pts };
-  }, [transect, sampler, waterLevel]);
+  }, [transect, sampler, chartLevel]);
 
   if (!isOpen) return null;
 
@@ -173,7 +190,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
     if (!canvasRef.current) return;
     const a = document.createElement('a');
     a.href = canvasRef.current.toDataURL('image/png');
-    a.download = `${data.baseline_specs.reservoirName.replace(/\s+/g, '_')}_depth_chart_${waterLevel.toFixed(2)}m.png`;
+    a.download = `${data.baseline_specs.reservoirName.replace(/\s+/g, '_')}_depth_chart_${chartLevel.toFixed(2)}m.png`;
     a.click();
   };
 
@@ -184,7 +201,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
     const wet = profile.pts.filter((p) => p.d > 0);
     const maxD = wet.length ? Math.max(...wet.map((p) => p.d)) : 1;
     const minE = Math.min(...profile.pts.map((p) => p.e));
-    const topE = waterLevel + Math.max(1, maxD * 0.12);
+    const topE = chartLevel + Math.max(1, maxD * 0.12);
     const pxPerM = (PW - padL - padR) / profile.L;
     const rawVe = (PH - padT - padB) / ((topE - minE) * pxPerM);
     const ve = NICE_VE.reduce((best, v) => (v <= rawVe ? v : best), 1);
@@ -193,7 +210,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
     const bedPath = profile.pts.map((p, i) => `${i ? 'L' : 'M'}${xOf(p.s).toFixed(1)},${yOf(p.e).toFixed(1)}`).join(' ');
     // water polygon: water line down to the bed where wet
     const waterPoly = wet.length
-      ? `M${xOf(wet[0].s)},${yOf(waterLevel)} ` + wet.map((p) => `L${xOf(p.s).toFixed(1)},${yOf(p.e).toFixed(1)}`).join(' ') + ` L${xOf(wet[wet.length - 1].s)},${yOf(waterLevel)} Z`
+      ? `M${xOf(wet[0].s)},${yOf(chartLevel)} ` + wet.map((p) => `L${xOf(p.s).toFixed(1)},${yOf(p.e).toFixed(1)}`).join(' ') + ` L${xOf(wet[wet.length - 1].s)},${yOf(chartLevel)} Z`
       : '';
     // class-change ticks
     const ticks: { x: number; label: string; ybed: number }[] = [];
@@ -211,12 +228,12 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
     profileSvg = (
       <svg viewBox={`0 0 ${PW} ${PH}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
         <path d={waterPoly} fill="#e0f2fe" />
-        <line x1={padL} x2={PW - padR} y1={yOf(waterLevel)} y2={yOf(waterLevel)} stroke="#64748b" strokeWidth={1} />
+        <line x1={padL} x2={PW - padR} y1={yOf(chartLevel)} y2={yOf(chartLevel)} stroke="#64748b" strokeWidth={1} />
         {ticks.map((t, i) => (
           <g key={i}>
-            <line x1={t.x} x2={t.x} y1={yOf(waterLevel)} y2={t.ybed} stroke="#94a3b8" strokeWidth={0.6} strokeDasharray="2 2" />
-            <circle cx={t.x} cy={yOf(waterLevel)} r={2.2} fill="#fff" stroke="#475569" strokeWidth={0.8} />
-            <text x={t.x} y={yOf(waterLevel) - 6} fontSize={8.5} fill="#7f1d1d" transform={`rotate(-60 ${t.x} ${yOf(waterLevel) - 6})`}>{t.label}</text>
+            <line x1={t.x} x2={t.x} y1={yOf(chartLevel)} y2={t.ybed} stroke="#94a3b8" strokeWidth={0.6} strokeDasharray="2 2" />
+            <circle cx={t.x} cy={yOf(chartLevel)} r={2.2} fill="#fff" stroke="#475569" strokeWidth={0.8} />
+            <text x={t.x} y={yOf(chartLevel) - 6} fontSize={8.5} fill="#7f1d1d" transform={`rotate(-60 ${t.x} ${yOf(chartLevel) - 6})`}>{t.label}</text>
           </g>
         ))}
         <path d={bedPath} fill="none" stroke="#1e293b" strokeWidth={1.4} />
@@ -225,7 +242,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
             max. {deep.d.toFixed(1)} m ({(deep.d * FT).toFixed(0)} ft)
           </text>
         )}
-        <text x={padL - 6} y={yOf(waterLevel) + 3} fontSize={9} textAnchor="end" fill="#334155">{waterLevel.toFixed(1)}</text>
+        <text x={padL - 6} y={yOf(chartLevel) + 3} fontSize={9} textAnchor="end" fill="#334155">{chartLevel.toFixed(1)}</text>
         <text x={padL - 6} y={yOf(minE) + 3} fontSize={9} textAnchor="end" fill="#334155">{minE.toFixed(1)}</text>
         <text x={padL - 22} y={PH - 8} fontSize={9} fill="#7f1d1d" fontWeight={700}>A</text>
         <text x={PW - padR} y={PH - 8} fontSize={9} fill="#7f1d1d" fontWeight={700} textAnchor="end">B</text>
@@ -237,7 +254,6 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
   }
 
   const site = data.baseline_specs.reservoirName;
-  const date = data.live_telemetry?.levelNote ? data.live_telemetry.lastObservation : null;
   const fmt = (n: number, d = 0) => n.toLocaleString('en-IN', { maximumFractionDigits: d, minimumFractionDigits: d });
   const maxClass = depthClassIndex(Math.max(0, stats.maxDepth - 1e-6));
 
@@ -277,7 +293,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
               <canvas ref={canvasRef} style={{ display: 'block', margin: '0 auto', maxWidth: '100%', maxHeight: '54vh', width: 'auto', height: 'auto' }} />
               <div style={{ position: 'absolute', top: 10, right: 10, background: '#fff', border: '1px solid #334155', padding: '6px 10px', fontSize: 12, lineHeight: 1.35, maxWidth: 320 }}>
                 <div style={{ fontWeight: 700 }}>Depth chart · {site}</div>
-                <div>Water level {waterLevel.toFixed(2)} m MSL ({(waterLevel * FT).toFixed(1)} ft){date ? ` · ${date.slice(0, 10)}` : ''}</div>
+                <div>Water level {chartLevel.toFixed(2)} m MSL ({(chartLevel * FT).toFixed(1)} ft){date ? ` · ${date}` : ''}</div>
               </div>
             </div>
 
@@ -310,6 +326,12 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
                     <StatRow label="Water area" value={`${fmt(stats.areaM2 / 1e4, 1)} ha`} />
                     <StatRow label="Volume" value={`${fmt(stats.volumeM3)} m³ (${(stats.volumeM3 / 1e6).toFixed(2)} Mcum)`} />
                     <StatRow label="Mean depth" value={`${stats.areaM2 ? (stats.volumeM3 / stats.areaM2).toFixed(1) : '0'} m`} />
+                    {live?.reportedStorage_MCM != null && (
+                      <StatRow
+                        label={date ? `Today's storage (${date})` : "Today's storage"}
+                        value={`Gross ${live.reportedStorage_MCM.toFixed(2)} Mcum${live.liveStorage_MCM != null ? ` · live ${live.liveStorage_MCM.toFixed(2)} Mcum` : ''}${live.livePercent != null ? ` (${live.livePercent.toFixed(1)}%)` : ''}`}
+                      />
+                    )}
                   </tbody>
                 </table>
                 <div style={{ fontSize: 10, color: '#475569', lineHeight: 1.4 }}>
@@ -326,7 +348,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
                   </svg>
                   <div style={{ border: '1px solid #166534', fontSize: 11, textAlign: 'center', color: '#166534', flex: 1 }}>
                     <div style={{ borderBottom: '1px solid #166534', padding: 3 }}>Reservoir<br /><b>{site}</b></div>
-                    <div style={{ padding: 3 }}>Water level {waterLevel.toFixed(2)} m{date ? ` · ${date.slice(0, 10)}` : ''}</div>
+                    <div style={{ padding: 3 }}>Water level {chartLevel.toFixed(2)} m{date ? ` · ${date}` : ''}</div>
                   </div>
                 </div>
               </div>

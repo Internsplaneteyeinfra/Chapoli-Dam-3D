@@ -32,6 +32,31 @@ const RIVER_BASE_PARTICLES = 60;
 /** Metres of channel per repeat of the flow-streak texture */
 const STREAK_REPEAT_M = 30;
 
+function pointAlongChannel(
+  channel: Array<[number, number, number]>,
+  distM: number
+): [number, number, number] {
+  if (channel.length < 2) return channel[0] ?? [0, 0, 0];
+  let acc = 0;
+  for (let i = 1; i < channel.length; i++) {
+    const [x, z, e] = channel[i];
+    const [px, pz, pe] = channel[i - 1];
+    const step = Math.hypot(x - px, z - pz);
+    if (acc + step >= distM) {
+      const t = (distM - acc) / Math.max(step, 1e-3);
+      return [px + (x - px) * t, pz + (z - pz) * t, pe + (e - pe) * t];
+    }
+    acc += step;
+  }
+  const last = channel[channel.length - 1];
+  const prev = channel[channel.length - 2];
+  const lx = last[0] - prev[0];
+  const lz = last[1] - prev[1];
+  const ll = Math.hypot(lx, lz) || 1;
+  const extra = distM - acc;
+  return [last[0] + (lx / ll) * extra, last[1] + (lz / ll) * extra, last[2]];
+}
+
 /** Soft lengthwise streaks; scrolled along the channel to show the current. */
 function makeFlowStreakTexture(): THREE.CanvasTexture {
   const w = 64;
@@ -234,7 +259,9 @@ export class HydroNetworkLayer {
         }
         structIdx.push(wb + 4, wb + 5, wb + 6, wb + 4, wb + 6, wb + 7);
       }
-      this.addLabel(o.name, x0, z0, g0, this.outletGroup, true);
+      const labelAlong = isRiver ? 480 : 340;
+      const along = pointAlongChannel(o.channel, labelAlong);
+      this.addLabel(o.name, along[0], along[1], along[2], this.outletGroup, false);
 
       // Continuous DEM-draped water surface (always on) + soft foam when discharging
       const cum = new Float32Array(o.channel.length);

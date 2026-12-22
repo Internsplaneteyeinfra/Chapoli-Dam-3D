@@ -699,10 +699,10 @@ fs.writeFileSync(OUT, glb);
 
 const names = gltf.nodes.map((n) => n.name);
 const required = [
-  'DamStructure', 'Gate_01', 'Gate_02', 'Gate_03',
-  'Outlet_01', 'Outlet_02', 'Outlet_03',
-  'ChuteStart_01', 'ChuteStart_02', 'ChuteStart_03',
-  'ChuteEnd_01', 'ChuteEnd_02', 'ChuteEnd_03',
+  'DamStructure', 'Gate_01', 'Gate_02', 'Gate_03', 'Gate_04', 'Gate_05',
+  'Outlet_01', 'Outlet_02', 'Outlet_03', 'Outlet_04', 'Outlet_05',
+  'ChuteStart_01', 'ChuteStart_02', 'ChuteStart_03', 'ChuteStart_04', 'ChuteStart_05',
+  'ChuteEnd_01', 'ChuteEnd_02', 'ChuteEnd_03', 'ChuteEnd_04', 'ChuteEnd_05',
   'ReservoirSurface', 'TailwaterSurface',
   'Spillway_01', 'ServiceBridge', 'Pier_0'
 ];

@@ -9,6 +9,7 @@ import { WaterDepthPayload } from './types/waterDepth';
 import { WaterToggleControl } from './components/Dashboard/WaterToggleControl';
 import { ChapoliData, InspectionResult, ImportedSurvey, DtmSurfaceMode, LiveTelemetry } from './types/reservoir';
 import {
+  areaFromGrossMcm,
   fetchWrdPimpalgaonRow,
   wrdPollIntervalMs,
   wrdReportDateIso,
@@ -32,10 +33,12 @@ import { SurveyImportModal } from './components/Dashboard/SurveyImportModal';
 import { ExportReportModal } from './components/Dashboard/ExportReportModal';
 import { DamElevationProfileModal } from './components/Dashboard/DamElevationProfileModal';
 import { DepthChartModal } from './components/Dashboard/DepthChartModal';
+import './components/hud/pimpalgaon-hud.css';
 import chapoliLogo from './assets/chapoli-logo.png';
 import pimpalgaonLogo from './assets/pimpalgaon-logo.png';
 import { VegetationPayload } from './types/vegetation';
 import { OsmFeaturesPayload } from './types/osm';
+import type { TributaryNetworkPayload } from './types/tributaries';
 import type { ChainagePayload } from './types/chainage';
 import { HydroControls } from './components/Dashboard/OutletDischargeControl';
 import { PimpalgaonSceneLoader, PimpalgaonLoadPhase } from './components/Dashboard/PimpalgaonSceneLoader';
@@ -63,16 +66,18 @@ interface PimpalgaonBundle {
   osm: OsmFeaturesPayload;
   waterDepth: WaterDepthPayload;
   chainage: ChainagePayload;
+  tributaries: TributaryNetworkPayload;
 }
 
 const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
-  const [data, silt, vegetation, osm, waterDepth, chainage] = await Promise.all([
+  const [data, silt, vegetation, osm, waterDepth, chainage, tributaries] = await Promise.all([
     import('./data/pimpalgaon_data.json'),
     import('./data/pimpalgaon_silt_series.json'),
     import('./data/pimpalgaon_vegetation.json'),
     import('./data/pimpalgaon_osm.json'),
     import('./data/pimpalgaon_water_depth.json'),
-    import('./data/pimpalgaon_chainage.json')
+    import('./data/pimpalgaon_chainage.json'),
+    import('./data/pimpalgaon_tributaries.json')
   ]);
   return {
     data: (data.default as unknown) as ChapoliData,
@@ -80,7 +85,8 @@ const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
     vegetation: (vegetation.default as unknown) as VegetationPayload,
     osm: (osm.default as unknown) as OsmFeaturesPayload,
     waterDepth: (waterDepth.default as unknown) as WaterDepthPayload,
-    chainage: (chainage.default as unknown) as ChainagePayload
+    chainage: (chainage.default as unknown) as ChainagePayload,
+    tributaries: (tributaries.default as unknown) as TributaryNetworkPayload
   };
 };
 
@@ -203,7 +209,7 @@ export const App: React.FC = () => {
   // 83% full ≈ 195.3 MCM on the storage curve → ~685.25 m MSL (Sentinel depth max 24.07 m)
   const PIMPALGAON_OPERATING_LEVEL_M = 685.25;
   const PIMPALGAON_HILLS_EXAGGERATION = 1.45;
-  const PIMPALGAON_BASIN_EXAGGERATION_DEFAULT = 50; // editable in Layers (1–80×) and the bottom bar
+  const PIMPALGAON_BASIN_EXAGGERATION_DEFAULT = 30;
   const [pimpalgaonBasinExaggeration, setPimpalgaonBasinExaggeration] = useState<number>(
     PIMPALGAON_BASIN_EXAGGERATION_DEFAULT
   );
@@ -217,6 +223,7 @@ export const App: React.FC = () => {
   const [treesVisible, setTreesVisible] = useState<boolean>(true); // 3D Trees and natural forest vegetation across catchment
   const [osmVisible, setOsmVisible] = useState<boolean>(true); // OpenStreetMap buildings, roads, rivers and labels
   const [tributariesVisible, setTributariesVisible] = useState<boolean>(true); // MERIT Hydro drainage
+  const [kmlTributariesVisible, setKmlTributariesVisible] = useState<boolean>(true);
   const [outletsVisible, setOutletsVisible] = useState<boolean>(true); // release outlets and channels
   // Release scenario per outlet (m³/s). No measured discharge exists, so every outlet starts closed.
   const [outletDischarge, setOutletDischarge] = useState<Record<string, number>>({});
@@ -371,6 +378,16 @@ export const App: React.FC = () => {
 
   // Compute live water storage & sediment statistics
   const waterStorage = useMemo(() => engine.calculateWaterStorage(waterLevel), [engine, waterLevel]);
+  const liveGlance = useMemo(() => {
+    const gross = wrdLive?.reportedStorage_MCM;
+    if (siteId !== 'pimpalgaon' || gross == null || !Number.isFinite(gross)) {
+      return { areaHa: waterStorage.areaHa, volumeMCM: waterStorage.volumeMCM };
+    }
+    return {
+      areaHa: areaFromGrossMcm(data.storage_curve, gross) ?? waterStorage.areaHa,
+      volumeMCM: Math.round(gross * 100) / 100
+    };
+  }, [siteId, wrdLive?.reportedStorage_MCM, data.storage_curve, waterStorage.areaHa, waterStorage.volumeMCM]);
 
   const siteOsm = siteId === 'pimpalgaon' ? pimpalgaon?.osm ?? null : null;
   const chainagePayload = siteId === 'pimpalgaon' ? pimpalgaon?.chainage ?? null : null;
@@ -563,6 +580,11 @@ export const App: React.FC = () => {
     }) : null);
   }, [siltMonth, siltData, siltVisible, inspectedPoint?.x, inspectedPoint?.z, inspectedPoint?.siltTextureU, inspectedPoint?.siltTextureV]);
 
+  const siltMonthRecord = siltData.months[siltMonth] || siltData.months[siltData.activeDefaultMonth];
+  const siltAvgM3 = siltData.timeline.length
+    ? siltData.timeline.reduce((sum, m) => sum + m.volumeM3, 0) / siltData.timeline.length
+    : 0;
+
   return (
     <div
       className={`app-shell site-${siteId}`}
@@ -653,6 +675,7 @@ export const App: React.FC = () => {
             permanentWaterVisible={permanentWaterVisible}
             permanentWaterOpacity={siltVisible ? 0.3 : 0.88} // mostly clear over silt so its colours read from above
             permanentWaterLevel={waterLevel} // live simulated water level, rises and falls with the slider
+            permanentWaterAreaHa={siteId === 'pimpalgaon' ? liveGlance.areaHa : null}
             permanentWaterDepthScale={siteId === 'pimpalgaon' ? 1 : permanentWaterDepthScale}
             basinDepthVisualScale={1}
             basinExaggeration={siteId === 'pimpalgaon' ? pimpalgaonBasinExaggeration : null}
@@ -665,9 +688,19 @@ export const App: React.FC = () => {
             osmData={siteId === 'pimpalgaon' ? pimpalgaon?.osm ?? null : null}
             chainageData={chainagePayload}
             followChainageM={chainagePayload ? chainageM : null}
-            followChainageLabel={chainageNearby?.name ?? null}
+            followChainageLabel={chainageNearby?.id === 'dam' ? null : chainageNearby?.name ?? null}
+            liveDrawMcm={siteId === 'pimpalgaon' ? wrdLive?.liveStorage_MCM ?? null : null}
+            liveDrawToFillMcm={
+              siteId === 'pimpalgaon' &&
+              wrdLive?.liveStorage_MCM != null &&
+              wrdLive?.designedLive_MCM != null
+                ? Math.max(0, wrdLive.designedLive_MCM - wrdLive.liveStorage_MCM)
+                : null
+            }
             osmVisible={osmVisible}
             tributariesVisible={tributariesVisible}
+            kmlTributaries={siteId === 'pimpalgaon' ? pimpalgaon?.tributaries ?? null : null}
+            kmlTributariesVisible={kmlTributariesVisible}
             outletsVisible={outletsVisible}
             outletDischarge={outletDischarge}
             spillwayDischarge={spillwayDischarge}
@@ -682,6 +715,7 @@ export const App: React.FC = () => {
             }
             hudLayout={siteId === 'pimpalgaon' ? 'pimpalgaon' : 'default'}
             onOpenDamSimulator={siteId === 'pimpalgaon' ? () => setIsDamSimulatorOpen(true) : undefined}
+            introHold={siteId === 'pimpalgaon' && siteLoading}
             onSceneReady={() => {
               if (siteId === 'pimpalgaon') setSceneReady(true);
             }}
@@ -713,10 +747,71 @@ export const App: React.FC = () => {
               }
             />
             {siteId === 'pimpalgaon' ? (
-              <div className="pj-q-now" title="Live discharge at this chainage">
-                <span className="pj-q-now-lab">Discharge now</span>
-                <b>{nadiReach?.ok ? liveChainageQ.toFixed(2) : '—'}</b>
-                <span className="pj-q-now-unit">m³/s</span>
+              <div
+                className="pj-q-now hud-glass"
+                title={
+                  wrdLive?.lastObservation
+                    ? `Today's bulletin ${wrdLive.lastObservation}`
+                    : 'Waiting for today’s reservoir bulletin'
+                }
+              >
+                <div className="pj-q-row" title="Live (usable) water in the dam today">
+                  <span className="pj-q-now-lab">Live</span>
+                  <b>
+                    {wrdLive?.liveStorage_MCM != null && Number.isFinite(wrdLive.liveStorage_MCM)
+                      ? wrdLive.liveStorage_MCM.toFixed(2)
+                      : '—'}
+                  </b>
+                  <span className="pj-q-now-unit">Mcum</span>
+                </div>
+                <div className="pj-q-row" title="How much usable water the dam can hold">
+                  <span className="pj-q-now-lab">Capacity</span>
+                  <b>
+                    {wrdLive?.designedLive_MCM != null && Number.isFinite(wrdLive.designedLive_MCM)
+                      ? wrdLive.designedLive_MCM.toFixed(2)
+                      : '—'}
+                  </b>
+                  <span className="pj-q-now-unit">Mcum</span>
+                </div>
+                <div
+                  className="pj-q-row"
+                  title="How much more usable water can still go in"
+                >
+                  <span className="pj-q-now-lab">To fill</span>
+                  <b>
+                    {wrdLive?.liveStorage_MCM != null &&
+                    wrdLive?.designedLive_MCM != null &&
+                    Number.isFinite(wrdLive.liveStorage_MCM) &&
+                    Number.isFinite(wrdLive.designedLive_MCM)
+                      ? Math.max(0, wrdLive.designedLive_MCM - wrdLive.liveStorage_MCM).toFixed(2)
+                      : '—'}
+                  </b>
+                  <span className="pj-q-now-unit">Mcum</span>
+                </div>
+                <div
+                  className="pj-q-row pj-q-row-empty"
+                  title="Share of usable space that is still empty"
+                >
+                  <span className="pj-q-now-lab">Empty</span>
+                  <b>
+                    {wrdLive?.livePercent != null && Number.isFinite(wrdLive.livePercent)
+                      ? `${Math.max(0, 100 - wrdLive.livePercent).toFixed(1)}`
+                      : wrdLive?.liveStorage_MCM != null &&
+                          wrdLive?.designedLive_MCM != null &&
+                          wrdLive.designedLive_MCM > 0
+                        ? `${Math.max(0, 100 * (1 - wrdLive.liveStorage_MCM / wrdLive.designedLive_MCM)).toFixed(1)}`
+                        : '—'}
+                  </b>
+                  <span className="pj-q-now-unit">%</span>
+                </div>
+                <div className="pj-q-row pj-q-row-q" title="Live discharge at this chainage">
+                  <span className="pj-q-now-lab">Discharge now</span>
+                  <span className="pj-q-flow">
+                    <Droplets size={12} strokeWidth={2.4} />
+                    <b>{nadiReach?.ok ? liveChainageQ.toFixed(2) : '—'}</b>
+                    <span className="pj-q-now-unit">m³/s</span>
+                  </span>
+                </div>
               </div>
             ) : null}
           </div>
@@ -735,6 +830,7 @@ export const App: React.FC = () => {
                   onChange={setChainageM}
                   landmarks={chainageLandmarks}
                   nearbyName={chainageNearby?.name}
+                  caption="Pimpalgaon Joge Dam"
                   part="top"
                 />
               ) : null}
@@ -809,7 +905,7 @@ export const App: React.FC = () => {
             <span style={{ fontSize: 11, color: '#e2e8f0', textShadow: '0 1px 4px rgba(0,0,0,0.8)' }}>
               {siteLoading
                 ? 'Loading Pimpalgaon Joga terrain, trees and OSM…'
-                : `${data.tank.area_ha.toFixed(1)} ha · ${data.dem.minElevation.toFixed(0)}–${data.dem.maxElevation.toFixed(0)} m`}
+                : `${data.tank.area_ha.toFixed(1)} ha • ${data.dem.minElevation.toFixed(0)}–${data.dem.maxElevation.toFixed(0)} m`}
             </span>
           </div>
 
@@ -821,7 +917,7 @@ export const App: React.FC = () => {
               bottom: 24,
               left: '50%',
               transform: 'translateX(-50%)',
-              width: 'min(94%, 780px)',
+              width: 'min(96%, 960px)',
               zIndex: 40,
               display: 'flex',
               flexDirection: 'column',
@@ -839,6 +935,7 @@ export const App: React.FC = () => {
                 onToggleSilt={setSiltVisible}
                 sectionOn={sectionCutX !== null}
                 onToggleSection={handleToggleSection}
+                strip={siteId === 'pimpalgaon'}
                 surfaceLevel={waterLevel}
                 depthScale={siteId === 'pimpalgaon' ? pimpalgaonBasinExaggeration : permanentWaterDepthScale}
                 onDepthScale={
@@ -848,9 +945,11 @@ export const App: React.FC = () => {
                       ? setPimpalgaonBasinExaggeration
                       : undefined
                 }
-                depthScalePresets={siteId === 'pimpalgaon' ? [1, 5, 15, 50, 80] : [1, 2, 3, 5]}
+                depthScalePresets={siteId === 'pimpalgaon' ? [1, 5, 15, 30, 50, 80] : [1, 2, 3, 5]}
                 depthScaleLabel={siteId === 'pimpalgaon' ? 'Bed ↓' : 'Depth'}
-                areaHa={siteId === 'pimpalgaon' && waterDepthData ? waterDepthData.water.waterAreaHa : data.tank.area_ha}
+                areaHa={siteId === 'pimpalgaon' ? liveGlance.areaHa : data.tank.area_ha}
+                kmlTributariesOn={siteId === 'pimpalgaon' ? kmlTributariesVisible : undefined}
+                onToggleKmlTributaries={siteId === 'pimpalgaon' ? setKmlTributariesVisible : undefined}
                 docked
               />
             </div>
@@ -877,8 +976,8 @@ export const App: React.FC = () => {
             onClearInspection={() => setInspectedPoint(null)}
             specs={data.baseline_specs}
             waterLevel={waterLevel}
-            submergedAreaHa={waterStorage.areaHa}
-            submergedVolumeMCM={waterStorage.volumeMCM}
+            submergedAreaHa={liveGlance.areaHa}
+            submergedVolumeMCM={liveGlance.volumeMCM}
             liveTelemetry={liveTelemetry}
             onOpenDamProfile={() => setIsDamProfileOpen(true)}
             onOpenCrossSection={() => setIsCrossSectionOpen(true)}
@@ -942,10 +1041,12 @@ export const App: React.FC = () => {
               zIndex: 45,
               pointerEvents: 'auto',
               display: 'flex',
-              alignItems: 'center',
+              flexDirection: siteId === 'pimpalgaon' ? 'row' : 'column',
+              alignItems: siteId === 'pimpalgaon' ? 'center' : 'flex-end',
               gap: 8
             }}
           >
+            <div className="scene-actions-row">
             {/* Mobile-Only Weather Emoji Button (side of Bathymetry button) */}
             <button
               onClick={() => setIsMobileWeatherOpen(prev => !prev)}
@@ -976,8 +1077,17 @@ export const App: React.FC = () => {
 
             {siteId !== 'chapoli' && (
               <button
-                onClick={() => setIsDepthChartOpen(true)}
-                title="Depth chart: depth classes, transect profile and key figures at the current water level"
+                onClick={() => {
+                  setIsDepthChartOpen(true);
+                  if (siteId === 'pimpalgaon' && pimpalgaon) {
+                    void fetchWrdPimpalgaonRow({ refresh: true })
+                      .then((row) => {
+                        setWrdLive(wrdRowToTelemetry(row, pimpalgaon.data.storage_curve, pimpalgaon.data.live_telemetry));
+                      })
+                      .catch(() => {});
+                  }
+                }}
+                title="Depth chart from today's live reservoir bulletin"
                 style={{
                   height: 38, padding: '0 13px', fontSize: 12, fontWeight: 600, borderRadius: 8,
                   border: '1px solid rgba(56, 189, 248, 0.4)', background: 'rgba(8, 14, 28, 0.88)', color: '#e0f2fe',
@@ -1040,6 +1150,18 @@ export const App: React.FC = () => {
               <FileDown size={15} />
               <span>Export</span>
             </button>
+            </div>
+
+            {siltVisible && siltMonthRecord && (
+              <div className="export-silt-vol" title="Selected month silt volume, and average of all months">
+                <div className="export-silt-vol-month">
+                  ({siltMonthRecord.name} - {Math.round(siltMonthRecord.totalSiltVolumeM3).toLocaleString()} m³)
+                </div>
+                <div className="export-silt-vol-avg">
+                  Avg {Math.round(siltAvgM3).toLocaleString()} m³
+                </div>
+              </div>
+            )}
 
             {/* Mobile Weather Popover Card (Mobile Phones Only) */}
             {isMobileWeatherOpen && liveWeather && (
@@ -1168,8 +1290,8 @@ export const App: React.FC = () => {
           dem={data.dem}
           waterLevel={waterLevel}
           setWaterLevel={setWaterLevel}
-          submergedAreaHa={waterStorage.areaHa}
-          submergedVolumeMCM={waterStorage.volumeMCM}
+          submergedAreaHa={liveGlance.areaHa}
+          submergedVolumeMCM={liveGlance.volumeMCM}
           liveTelemetry={liveTelemetry}
           sampleMode={sampleMode}
           setSampleMode={setSampleMode}
@@ -1200,6 +1322,8 @@ export const App: React.FC = () => {
           osmVisible={osmVisible}
           setOsmVisible={siteId === 'pimpalgaon' ? setOsmVisible : undefined}
           hydroControls={hydroControls}
+          kmlTributariesOn={siteId === 'pimpalgaon' ? kmlTributariesVisible : undefined}
+          setKmlTributariesOn={siteId === 'pimpalgaon' ? setKmlTributariesVisible : undefined}
           showF30={siteId === 'chapoli'}
           siltAvailable
           sedimentVisible={sedimentVisible}
@@ -1236,6 +1360,7 @@ export const App: React.FC = () => {
         onClose={() => setIsDepthChartOpen(false)}
         data={data}
         waterLevel={waterLevel}
+        liveTelemetry={liveTelemetry}
       />
 
       {/* Dam Elevation Profile & Caliper Modal */}

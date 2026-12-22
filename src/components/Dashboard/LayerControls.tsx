@@ -54,6 +54,8 @@ interface LayerControlsProps {
   setOsmVisible?: (v: boolean) => void;
   showF30?: boolean;
   hydroControls?: HydroControls;
+  kmlTributariesOn?: boolean;
+  setKmlTributariesOn?: (v: boolean) => void;
 }
 
 export const LayerControls: React.FC<LayerControlsProps> = ({
@@ -103,7 +105,9 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
   osmVisible = true,
   setOsmVisible,
   showF30 = true,
-  hydroControls
+  hydroControls,
+  kmlTributariesOn,
+  setKmlTributariesOn
 }) => {
   return (
     <div className="glass-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -131,11 +135,12 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
                 <span style={{ fontSize: 10, fontWeight: 700 }}>Shade</span>
               </button>
               <button
-                className={`btn-icon ${terrainVisible ? 'active' : ''}`}
-                onClick={() => setTerrainVisible(!terrainVisible)}
-                style={{ width: 28, height: 28 }}
+                className="btn-icon active"
+                disabled
+                title="Ground stays on so trees sit on the terrain"
+                style={{ width: 28, height: 28, opacity: 0.85, cursor: 'default' }}
               >
-                {terrainVisible ? <Eye size={14} /> : <EyeOff size={14} />}
+                <Eye size={14} />
               </button>
             </div>
           </div>
@@ -311,6 +316,22 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
             </button>
           </div>
         ))}
+
+        {setKmlTributariesOn && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0 4px', borderTop: '1px solid var(--border-dim)' }}>
+            <span style={{ color: 'var(--text-secondary)' }} title="Channel network from the tributary KML">
+              🌊 Tributaries
+            </span>
+            <button
+              className={`btn-icon ${kmlTributariesOn ? 'active' : ''}`}
+              onClick={() => setKmlTributariesOn(!kmlTributariesOn)}
+              style={{ width: 28, height: 28 }}
+              title="Show tributary pipes"
+            >
+              {kmlTributariesOn ? <Eye size={14} /> : <EyeOff size={14} />}
+            </button>
+          </div>
+        )}
 
         {/* Layer E: Sentinel-2 Silt Monitoring & Classification */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 0', borderTop: '1px solid var(--border-dim)', paddingTop: 8 }}>

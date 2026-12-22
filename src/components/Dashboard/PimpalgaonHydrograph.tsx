@@ -245,8 +245,14 @@ export const PimpalgaonHydrograph: React.FC<Props> = ({
     const stages = series.map((p) => p.stage);
     const qs = series.map((p) => p.q);
     const rains = series.map((p) => p.rain);
-    const sMin = Math.min(...stages, watch_m) - 0.35;
-    const sMax = Math.max(...stages, danger_m, warning_m) + 0.45;
+    const dataMin = Math.min(...stages);
+    const dataMax = Math.max(...stages);
+    const sMin = asOfT
+      ? dataMin - Math.max(0.25, (dataMax - dataMin) * 0.35)
+      : Math.min(dataMin, watch_m) - 0.35;
+    const sMax = asOfT
+      ? dataMax + Math.max(0.25, (dataMax - dataMin) * 0.35)
+      : Math.max(dataMax, danger_m, warning_m) + 0.45;
     const qMax = Math.max(0.5, ...qs, ...series.map((p) => p.qHi)) * 1.15;
     const rainMax = Math.max(0.8, ...rains, 0.4) * 1.08;
     let peakI = 0;
@@ -269,11 +275,11 @@ export const PimpalgaonHydrograph: React.FC<Props> = ({
       aboveWarn: hoursOver(warning_m),
       aboveDang: hoursOver(danger_m)
     };
-  }, [series, watch_m, warning_m, danger_m]);
+  }, [series, watch_m, warning_m, danger_m, asOfT]);
 
   const km0 = (minCh / 1000).toFixed(1);
   const km1 = (maxCh / 1000).toFixed(1);
-  const subtitle = `All (${km0}–${km1} km) · CH ${formatChainage(chainageM)} · ${nStations} chainages`;
+  const subtitle = `${km0}–${km1} km · CH ${formatChainage(chainageM)} · ${nStations} chainages`;
 
   if (!series.length || !stats) {
     return (
@@ -313,6 +319,7 @@ export const PimpalgaonHydrograph: React.FC<Props> = ({
     >
       <p className="nt-hydro-note">
         {nStations} chainages ({km0} km – {km1} km) · {window.label}
+        {asOfT ? ` · at ${fmtIst(asOfT, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} IST` : ''}
       </p>
       <div className="nt-hstats">
         <div className="nt-hstat">

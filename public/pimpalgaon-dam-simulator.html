@@ -99,11 +99,42 @@
         Controls
     </button>
 
-    <!-- Dusk / Day Lighting Toggle -->
-    <button id="themeToggleBtn" class="fixed top-3 right-3 z-20 glass-panel hover:bg-slate-800/90 transition px-3.5 py-2.5 rounded-2xl text-xs font-mono-tech font-semibold text-slate-200 flex items-center gap-2 cursor-pointer">
-        <span id="themeIcon" class="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]"></span>
-        <span id="themeLabel">DUSK MODE</span>
-    </button>
+    <!-- Dusk / Day + live water dispatched vs remaining -->
+    <div class="fixed top-3 right-3 z-20 flex flex-col items-end gap-2 w-[min(92vw,240px)]">
+        <button id="themeToggleBtn" class="glass-panel hover:bg-slate-800/90 transition px-3.5 py-2.5 rounded-2xl text-xs font-mono-tech font-semibold text-slate-200 flex items-center gap-2 cursor-pointer">
+            <span id="themeIcon" class="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d]"></span>
+            <span id="themeLabel">DUSK MODE</span>
+        </button>
+        <div class="glass-panel rounded-2xl p-3 w-full flex flex-col gap-2.5">
+            <div class="text-[10px] font-mono-tech font-bold tracking-widest uppercase text-sky-400">Live water</div>
+            <div class="grid grid-cols-2 gap-2">
+                <div class="rounded-xl bg-slate-900/75 border border-rose-500/25 p-2.5">
+                    <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Dispatched</div>
+                    <div class="mt-0.5 flex items-baseline gap-1">
+                        <span id="dispatchedMcmEl" class="text-lg font-mono-tech font-bold text-rose-300">0.00</span>
+                        <span class="text-[10px] text-slate-400">Mcum</span>
+                    </div>
+                    <div class="text-[10px] font-mono-tech text-slate-500 mt-0.5"><span id="dispatchedNowEl">0.0</span> m³/s now</div>
+                </div>
+                <div class="rounded-xl bg-slate-900/75 border border-cyan-500/25 p-2.5">
+                    <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Remains</div>
+                    <div class="mt-0.5 flex items-baseline gap-1">
+                        <span id="remainsMcmEl" class="text-lg font-mono-tech font-bold text-cyan-300">65.86</span>
+                        <span class="text-[10px] text-slate-400">Mcum</span>
+                    </div>
+                    <div class="text-[10px] font-mono-tech text-slate-500 mt-0.5"><span id="remainsPctEl">59.8</span>% of live</div>
+                </div>
+            </div>
+            <div class="rounded-xl bg-slate-900/75 border border-amber-400/25 p-2.5">
+                <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Empty if all 5 gates open</div>
+                <div class="mt-0.5 flex items-baseline gap-1.5">
+                    <span id="emptyHoursEl" class="text-lg font-mono-tech font-bold text-amber-300">—</span>
+                    <span class="text-[10px] text-slate-400">hours</span>
+                </div>
+                <div class="text-[10px] font-mono-tech text-slate-500 mt-0.5">at 5 × 100% with today’s head</div>
+            </div>
+        </div>
+    </div>
 
     <!-- Left WRD Spillway SCADA Telemetry & Radial Gate Control Drawer -->
     <aside id="controlDrawer" class="fixed top-14 sm:top-3 left-3 bottom-20 sm:bottom-auto sm:max-h-[calc(100vh-2rem)] w-[calc(100vw-1.5rem)] max-w-[345px] z-20 glass-panel rounded-2xl p-3.5 flex flex-col gap-3 overflow-y-auto custom-scroll transition-transform duration-300">
@@ -130,26 +161,57 @@
                 </div>
             </div>
             <div class="rounded-xl bg-slate-900/80 border border-slate-700/60 p-2.5">
-                <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Storage / FRL</div>
+                <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Live / FRL</div>
                 <div class="mt-1">
-                    <span id="storagePctDisplay" class="text-base font-mono-tech font-bold text-emerald-400">85.78%</span>
+                    <span id="storagePctDisplay" class="text-base font-mono-tech font-bold text-emerald-400">59.79%</span>
                 </div>
             </div>
         </div>
-
-        <!-- Reservoir Storage Slider (Default 85.78%: 94,490 ML / 1,10,133 ML) -->
-        <div class="rounded-xl bg-slate-900/80 border border-slate-700/60 p-3 flex flex-col gap-2">
-            <div class="flex items-center justify-between text-xs">
-                <span class="font-semibold text-sky-300">Reservoir Storage</span>
-                <span id="reservoirLevelText" class="font-mono-tech text-[11px] text-slate-200 font-semibold">
-                    646.0m (94,490 / 1,10,133 ML)
+        <div class="rounded-xl bg-slate-900/80 border border-sky-500/30 p-2.5 flex flex-col gap-2">
+            <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Gates open for — type a time</div>
+            <div class="flex items-center gap-1.5 font-mono-tech">
+                <label class="flex flex-col items-center gap-0.5">
+                    <input id="gateHoursIn" type="number" min="0" max="999" value="0" class="w-12 rounded-md bg-slate-800 border border-slate-600 text-sky-200 text-center text-sm font-bold py-1">
+                    <span class="text-[9px] text-slate-500">h</span>
+                </label>
+                <span class="text-slate-500 pb-3">:</span>
+                <label class="flex flex-col items-center gap-0.5">
+                    <input id="gateMinsIn" type="number" min="0" max="59" value="0" class="w-12 rounded-md bg-slate-800 border border-slate-600 text-sky-200 text-center text-sm font-bold py-1">
+                    <span class="text-[9px] text-slate-500">min</span>
+                </label>
+                <span class="text-slate-500 pb-3">:</span>
+                <label class="flex flex-col items-center gap-0.5">
+                    <input id="gateSecsIn" type="number" min="0" max="59" value="0" class="w-12 rounded-md bg-slate-800 border border-slate-600 text-sky-200 text-center text-sm font-bold py-1">
+                    <span class="text-[9px] text-slate-500">s</span>
+                </label>
+                <button id="applyGateTimeBtn" type="button" class="ml-auto mb-3 px-2.5 py-1 rounded-md bg-sky-600/80 hover:bg-sky-500 text-[10px] font-bold text-white cursor-pointer">Apply</button>
+            </div>
+            <div class="flex justify-between items-baseline border-t border-slate-700/50 pt-2">
+                <span class="text-[10px] font-mono-tech text-slate-400 uppercase">Water out in that time</span>
+                <span class="flex items-baseline gap-1">
+                    <span id="waterOutMcmEl" class="text-base font-mono-tech font-bold text-rose-300">0.000</span>
+                    <span class="text-[10px] text-slate-400">Mcum</span>
                 </span>
             </div>
-            <input id="reservoirSlider" type="range" min="0" max="100" step="0.01" value="85.78">
+        </div>
+
+        <!-- Live (drawable) storage vs FRL — same WRD numbers as the twin -->
+        <div class="rounded-xl bg-slate-900/80 border border-slate-700/60 p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-sky-300">Live water</span>
+                <span id="reservoirLevelText" class="font-mono-tech text-[11px] text-slate-200 font-semibold">
+                    685.24 m · 65.86 / 110.15 Mcum
+                </span>
+            </div>
+            <input id="reservoirSlider" type="range" min="0" max="100" step="0.01" value="59.79">
             <div class="flex justify-between text-[10px] font-mono-tech text-slate-400">
-                <span>Dead 634m</span>
-                <span>Sill 643m</span>
-                <span>FRL 648m</span>
+                <span>Dead 682.29 m</span>
+                <span>Min 682.29 m</span>
+                <span>FRL 686.93 m</span>
+            </div>
+            <div class="flex justify-between text-[11px] font-mono-tech pt-1 border-t border-slate-700/50">
+                <span class="text-cyan-300">Live <b id="canDrawMcm">65.86</b> Mcum</span>
+                <span class="text-amber-200">Empty <b id="emptyMcm">44.29</b> Mcum</span>
             </div>
         </div>
 
@@ -290,13 +352,29 @@
         const SPILLWAY_HALF_SPAN = 20.5;
         const gateBayX = [-16.0, -8.0, 0.0, 8.0, 16.0];
 
-        // Reservoir Storage Constants (Default 85.78% = 94,490 ML out of 1,10,133 ML)
-        const MAX_CAPACITY_ML = 110133;
-        const DEFAULT_STORAGE_PCT = 85.78;
+        // WRD live storage (drawable) — MDDL 682.29 m to FRL 686.93 m, capacity 110.15 Mcum
+        const DEAD_M = 682.29;
+        const FRL_M = 686.93;
+        const SILL_M = 681.93; // 5 m gate height below FRL (same as 12×5 m radial gates)
+        const LIVE_CAP_MCM = 110.15;
+        const DEFAULT_LIVE_MCM = 65.86;
+        const DEFAULT_STORAGE_PCT = (DEFAULT_LIVE_MCM / LIVE_CAP_MCM) * 100;
+        const Y_DEAD = 15.8;   // scene Y at MDDL (empty live — still a dead pool)
+        const Y_FRL = 20.3;    // scene Y at FRL (100% live)
+        const Y_DRY = 3.15;    // lake gone from the dam face when live storage is finished
         const NUM_GATES = 5;
         const MAX_GATE_Q = 229.0; // m³/s per 12m x 5m radial gate at FRL
+        /** Demo time-lapse so the lake falls in seconds (real 900 m³/s would take hours). */
+        const DRAWDOWN_TIME_SCALE = 3600;
 
         // Simulation State: Default Storage 85.78% & All 5 Spillway Gates Closed (OFF) by Default
+        let startLiveMcm = DEFAULT_LIVE_MCM;
+        let dispatchedMcm = 0;
+        let lastBalanceUi = 0;
+        let gatesOpenElapsed_s = 0;
+        let waterOutRealMcm = 0;
+        let timeManualHold = false;
+        let lastTotalQ = 0;
         const state = {
             storagePct: DEFAULT_STORAGE_PCT,
             gates: Array.from({ length: NUM_GATES }, (_, i) => ({
@@ -863,10 +941,17 @@
                     uIsDusk: { value: 0 }
                 },
                 vertexShader: `
+                    uniform float uTime;
                     varying vec2 vWorldXZ;
+                    varying float vChop;
                     void main() {
                         vec4 wp = modelMatrix * vec4(position, 1.0);
                         vWorldXZ = wp.xz;
+                        float h = sin(wp.x * 2.6 + wp.z * 0.4 + uTime * 1.15) * 0.07
+                                + cos(wp.z * 3.2 - wp.x * 0.35 - uTime * 0.95) * 0.05
+                                + sin((wp.x + wp.z) * 5.4 + uTime * 1.7) * 0.025;
+                        vChop = h;
+                        wp.y += h;
                         gl_Position = projectionMatrix * viewMatrix * wp;
                     }
                 `,
@@ -874,27 +959,39 @@
                     uniform float uTime;
                     uniform float uIsDusk;
                     varying vec2 vWorldXZ;
+                    varying float vChop;
+                    float wave(vec2 p, vec2 dir, float freq, float speed, float amp) {
+                        return sin(dot(p, normalize(dir)) * freq + uTime * speed) * amp;
+                    }
                     void main() {
-                        float w1 = sin(vWorldXZ.x * 0.14 + uTime * 0.85) * 0.5 + 0.5;
-                        float w2 = cos(vWorldXZ.y * 0.16 - uTime * 0.65) * 0.5 + 0.5;
-                        float ripple = w1 * 0.55 + w2 * 0.45;
+                        vec2 p = vWorldXZ;
+                        float n = 0.0;
+                        n += wave(p, vec2(1.0, 0.22), 3.1, 1.15, 0.32);
+                        n += wave(p, vec2(-0.28, 1.0), 4.2, 0.92, 0.24);
+                        n += wave(p, vec2(0.72, 0.68), 6.8, 1.55, 0.14);
+                        n += wave(p, vec2(-0.85, 0.42), 9.6, 2.05, 0.08);
+                        n += sin(p.x * 18.0 + p.y * 15.0 + uTime * 2.4) * 0.03;
+                        n = n * 0.52 + 0.48;
 
-                        vec3 deepWater = vec3(0.18, 0.36, 0.42);
-                        vec3 skyReflection = vec3(0.36, 0.56, 0.62);
+                        vec3 deepWater = vec3(0.04, 0.22, 0.34);
+                        vec3 midWater = vec3(0.10, 0.40, 0.50);
+                        vec3 skyReflection = vec3(0.62, 0.80, 0.86);
                         if (uIsDusk > 0.5) {
-                            deepWater = vec3(0.08, 0.16, 0.24);
-                            skyReflection = vec3(0.34, 0.28, 0.32);
+                            deepWater = vec3(0.05, 0.10, 0.18);
+                            midWater = vec3(0.12, 0.18, 0.28);
+                            skyReflection = vec3(0.42, 0.32, 0.30);
                         }
-                        vec3 waterCol = mix(deepWater, skyReflection, smoothstep(0.25, 0.85, ripple) * 0.58);
-                        float glint = smoothstep(0.86, 0.97, w1 * w2) * 0.14;
-                        gl_FragColor = vec4(waterCol + vec3(glint), 0.95);
+                        vec3 waterCol = mix(deepWater, midWater, n);
+                        float spec = pow(smoothstep(0.62, 0.96, n + vChop * 2.5), 6.0);
+                        waterCol = mix(waterCol, skyReflection, spec * 0.55);
+                        gl_FragColor = vec4(waterCol, 0.92);
                     }
                 `,
                 transparent: true
             });
 
             reservoirMesh = new THREE.Mesh(resGeo, reservoirMat);
-            reservoirMesh.position.y = 19.6;
+            reservoirMesh.position.y = Y_DEAD + (DEFAULT_STORAGE_PCT / 100) * (Y_FRL - Y_DEAD);
             scene.add(reservoirMesh);
 
             // B. 5 Volumetric Striated Ogee Waterfall Curtains (Cleanly in front of Ogee slope)
@@ -1133,8 +1230,8 @@
                     uniform float uTime;
                     varying vec2 vUv;
                     void main() {
-                        // Continuous downstream flow (-uTime moves vUv.y 0 -> 1 along the nallah)
-                        float flowCoord = vUv.y - uTime * 0.42;
+                        // Slow canal drift (was 0.42 — full length every ~2.4s)
+                        float flowCoord = vUv.y - uTime * 0.055;
                         float ripple1 = sin(flowCoord * 48.0 + sin(vUv.x * 14.0) * 1.2) * 0.5 + 0.5;
                         float ripple2 = sin(flowCoord * 86.0 - vUv.x * 24.0) * 0.5 + 0.5;
                         float centerStream = sin(vUv.x * 18.0 + sin(flowCoord * 12.0) * 1.1) * 0.5 + 0.5;
@@ -1180,7 +1277,7 @@
                     uniform float uTime;
                     varying vec2 vUv;
                     void main() {
-                        float streak = sin(vUv.x * 26.0 + sin(vUv.y * 16.0 + uTime * 5.5) * 1.3) * 0.5 + 0.5;
+                        float streak = sin(vUv.x * 26.0 + sin(vUv.y * 16.0 + uTime * 0.85) * 1.3) * 0.5 + 0.5;
                         vec3 col = mix(vec3(0.45, 0.68, 0.72), vec3(0.97, 0.99, 1.0), streak * 0.8 + 0.2);
                         gl_FragColor = vec4(col, 0.94);
                     }
@@ -1324,26 +1421,107 @@
         const storagePctDisplay = document.getElementById('storagePctDisplay');
         const elevBadgeText = document.getElementById('elevBadgeText');
 
+        function liveMcmNow() {
+            return (state.storagePct / 100) * LIVE_CAP_MCM;
+        }
+        function elevFromPct(pct) {
+            return DEAD_M + (pct / 100) * (FRL_M - DEAD_M);
+        }
+        function sceneYFromPct(pct) {
+            if (pct <= 0.02) return Y_DRY;
+            if (pct < 8) return Y_DRY + (Y_DEAD - Y_DRY) * (pct / 8);
+            return Y_DEAD + ((pct - 8) / 92) * (Y_FRL - Y_DEAD);
+        }
+        function lakeIsEmpty() {
+            return state.storagePct <= 0.02 || startLiveMcm - dispatchedMcm <= 0.01;
+        }
         function updateReservoirStorageUI() {
             const pct = state.storagePct;
-            const storedML = Math.round((pct / 100) * MAX_CAPACITY_ML);
-            // Map storage % to elevation 634m (Dead) -> 648m (FRL), calibrating 85.78% -> 646.0m
-            const elevM = 634.0 + (pct / 100) * 14.0;
-            reservoirLevelText.textContent = `${elevM.toFixed(1)}m (${storedML.toLocaleString('en-IN')} / 1,10,133 ML)`;
+            const live = liveMcmNow();
+            const empty = Math.max(0, LIVE_CAP_MCM - live);
+            const elevM = elevFromPct(pct);
+            reservoirLevelText.textContent = `${elevM.toFixed(2)} m · live ${live.toFixed(2)} / ${LIVE_CAP_MCM.toFixed(2)} Mcum`;
             storagePctDisplay.textContent = `${pct.toFixed(2)}%`;
-            elevBadgeText.textContent = `${Math.round(elevM)}m`;
-
-            // Adjust 3D reservoir water elevation (15.8m at 0% -> 20.3m at 100%)
-            if (reservoirMesh) {
-                reservoirMesh.position.y = 15.8 + (pct / 100) * 4.5;
+            elevBadgeText.textContent = `${elevM.toFixed(2)} m`;
+            const canEl = document.getElementById('canDrawMcm');
+            const empEl = document.getElementById('emptyMcm');
+            if (canEl) canEl.textContent = live.toFixed(2);
+            if (empEl) empEl.textContent = empty.toFixed(2);
+            if (reservoirSlider && Math.abs(Number(reservoirSlider.value) - pct) > 0.02) {
+                reservoirSlider.value = pct.toFixed(2);
+            }
+            const dispatchedEl = document.getElementById('dispatchedMcmEl');
+            const remainsEl = document.getElementById('remainsMcmEl');
+            const remainsPctEl = document.getElementById('remainsPctEl');
+            if (dispatchedEl) dispatchedEl.textContent = dispatchedMcm.toFixed(3);
+            if (remainsEl) remainsEl.textContent = live.toFixed(2);
+            if (remainsPctEl) remainsPctEl.textContent = pct.toFixed(1);
+            const waterOutEl = document.getElementById('waterOutMcmEl');
+            const emptyHrsEl = document.getElementById('emptyHoursEl');
+            const hIn = document.getElementById('gateHoursIn');
+            const mIn = document.getElementById('gateMinsIn');
+            const sIn = document.getElementById('gateSecsIn');
+            const t = Math.max(0, Math.floor(gatesOpenElapsed_s));
+            const focused = document.activeElement === hIn || document.activeElement === mIn || document.activeElement === sIn;
+            if (!focused && hIn && mIn && sIn) {
+                hIn.value = String(Math.floor(t / 3600));
+                mIn.value = String(Math.floor((t % 3600) / 60));
+                sIn.value = String(t % 60);
+            }
+            if (waterOutEl) waterOutEl.textContent = waterOutRealMcm.toFixed(3);
+            if (emptyHrsEl) {
+                const qAll = NUM_GATES * MAX_GATE_Q * Math.max(0.25, Math.sqrt(Math.max(0, elevM - SILL_M) / Math.max(0.2, FRL_M - SILL_M)));
+                emptyHrsEl.textContent = qAll > 1 ? (live * 1e6 / qAll / 3600).toFixed(1) : '—';
             }
         }
 
+        function readGateTimeSeconds() {
+            const h = Math.max(0, Number(document.getElementById('gateHoursIn')?.value) || 0);
+            const m = Math.max(0, Math.min(59, Number(document.getElementById('gateMinsIn')?.value) || 0));
+            const s = Math.max(0, Math.min(59, Number(document.getElementById('gateSecsIn')?.value) || 0));
+            return h * 3600 + m * 60 + s;
+        }
+        function applyTypedGateTime() {
+            timeManualHold = true;
+            gatesOpenElapsed_s = readGateTimeSeconds();
+            const elevM = elevFromPct(state.storagePct);
+            const headFactor = Math.sqrt(Math.max(0, elevM - SILL_M) / Math.max(0.2, FRL_M - SILL_M));
+            const qNow = lastTotalQ > 0.5
+                ? lastTotalQ
+                : NUM_GATES * MAX_GATE_Q * Math.max(0.25, headFactor);
+            waterOutRealMcm = qNow * gatesOpenElapsed_s / 1e6;
+            dispatchedMcm = Math.min(startLiveMcm, waterOutRealMcm);
+            const remain = Math.max(0, startLiveMcm - dispatchedMcm);
+            state.storagePct = Math.max(0, 100 * remain / LIVE_CAP_MCM);
+            updateReservoirStorageUI();
+        }
+        ['gateHoursIn', 'gateMinsIn', 'gateSecsIn'].forEach((id) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('change', applyTypedGateTime);
+            el.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') applyTypedGateTime();
+            });
+        });
+        document.getElementById('applyGateTimeBtn')?.addEventListener('click', applyTypedGateTime);
+
         reservoirSlider.addEventListener('input', (e) => {
             state.storagePct = parseFloat(e.target.value);
+            startLiveMcm = liveMcmNow() + dispatchedMcm;
+            timeManualHold = false;
             updateReservoirStorageUI();
         });
         updateReservoirStorageUI();
+        fetch('/api/wrd-daily-report').then((r) => r.ok ? r.json() : null).then((row) => {
+            if (!row || !Number.isFinite(row.todayLive_mcm) || !Number.isFinite(row.designedLive_mcm) || row.designedLive_mcm <= 0) return;
+            startLiveMcm = row.todayLive_mcm;
+            dispatchedMcm = 0;
+            gatesOpenElapsed_s = 0;
+            waterOutRealMcm = 0;
+            timeManualHold = false;
+            state.storagePct = Math.max(0, Math.min(100, 100 * row.todayLive_mcm / row.designedLive_mcm));
+            updateReservoirStorageUI();
+        }).catch(() => {});
 
         // Preset Buttons
         document.getElementById('presetAllOff').addEventListener('click', () => {
@@ -1558,10 +1736,11 @@
             }
             controls.update();
 
-            // Hydraulic Head Factor (Sill 643m -> FRL 648m)
-            const elevM = 634.0 + (state.storagePct / 100) * 14.0;
-            const headAboveSill = Math.max(0, elevM - 643.0);
-            const headFactor = Math.sqrt(headAboveSill / 5.0);
+            // Head above radial-gate sill. When live water is finished, head and Q go to zero.
+            const empty = lakeIsEmpty();
+            const elevM = empty ? DEAD_M : elevFromPct(state.storagePct);
+            const headAboveSill = empty ? 0 : Math.max(0, elevM - SILL_M);
+            const headFactor = empty ? 0 : Math.sqrt(headAboveSill / Math.max(0.2, FRL_M - SILL_M));
 
             let totalQ = 0;
             let openCount = 0;
@@ -1573,7 +1752,7 @@
                 if (Math.abs(gate.targetPct - gate.currentPct) < 0.05) gate.currentPct = gate.targetPct;
 
                 const openFrac = gate.currentPct / 100;
-                const q = openFrac * MAX_GATE_Q * Math.max(0.25, headFactor);
+                const q = empty ? 0 : openFrac * MAX_GATE_Q * headFactor;
                 gate.qM3s = q;
                 totalQ += q;
                 if (gate.currentPct > 0.5) openCount++;
@@ -1588,7 +1767,7 @@
                 // Update Ogee Waterfall Curtain
                 const wfMesh = ogeeWaterfallMeshes[i];
                 if (wfMesh) {
-                    const effectiveFlow = openFrac * Math.max(0.35, headFactor);
+                    const effectiveFlow = empty ? 0 : openFrac * headFactor;
                     gateFlows.push(effectiveFlow);
                     wfMesh.visible = effectiveFlow > 0.005;
                     wfMesh.scale.x = 0.45 + effectiveFlow * 0.55;
@@ -1596,6 +1775,30 @@
                     wfMesh.material.uniforms.uFlow.value = effectiveFlow;
                 }
             });
+
+            lastTotalQ = totalQ;
+            // Clock time gates have been open, and real Mcum that left in that time
+            if (!timeManualHold && openCount > 0) {
+                gatesOpenElapsed_s += dt;
+                waterOutRealMcm += totalQ * dt / 1e6;
+            }
+            // Live water leaving the dam: remaining live storage and 3D lake drop with outflow
+            if (totalQ > 0 && dispatchedMcm < startLiveMcm) {
+                dispatchedMcm = Math.min(startLiveMcm, dispatchedMcm + totalQ * dt * DRAWDOWN_TIME_SCALE / 1e6);
+                const remain = Math.max(0, startLiveMcm - dispatchedMcm);
+                state.storagePct = Math.max(0, 100 * remain / LIVE_CAP_MCM);
+            }
+            const targetWaterY = sceneYFromPct(state.storagePct);
+            if (reservoirMesh) {
+                reservoirMesh.position.y += (targetWaterY - reservoirMesh.position.y) * Math.min(1, dt * 3.2);
+                reservoirMesh.visible = state.storagePct > 0.02 || reservoirMesh.position.y > Y_DRY + 0.4;
+            }
+            const dispatchedNowEl = document.getElementById('dispatchedNowEl');
+            if (dispatchedNowEl) dispatchedNowEl.textContent = totalQ.toFixed(1);
+            if (performance.now() - lastBalanceUi > 120) {
+                lastBalanceUi = performance.now();
+                updateReservoirStorageUI();
+            }
 
             // Update SCADA Telemetry Readouts
             totalOutflowM3sEl.textContent = totalQ.toFixed(1);

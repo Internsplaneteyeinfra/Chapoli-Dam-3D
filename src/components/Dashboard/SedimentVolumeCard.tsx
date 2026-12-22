@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Mountain } from 'lucide-react';
 import { SiltSeriesPayload } from '../../types/silt';
+import { siltMonthDelta } from '../../utils/siltMonthDelta';
 
 interface SedimentVolumeModalProps {
   isOpen: boolean;
@@ -29,6 +30,8 @@ export const SedimentVolumeModal: React.FC<SedimentVolumeModalProps> = ({
   const timeline = siltData.timeline;
   const maxVol = Math.max(...timeline.map(m => m.volumeM3), 1);
   const isPeak = timeline.some(m => m.key === record.key && m.isPeak);
+  const isSimulated = Boolean(record.simulated || timeline.find(m => m.key === record.key)?.simulated);
+  const vsPrev = siltMonthDelta(siltData, record.key);
 
   const card = (label: string, value: string, color = '#f8fafc') => (
     <div style={{ background: 'rgba(15, 23, 42, 0.6)', border: '1px solid var(--border-dim)', borderRadius: 8, padding: '10px 12px' }}>
@@ -91,9 +94,19 @@ export const SedimentVolumeModal: React.FC<SedimentVolumeModalProps> = ({
               HIGHEST SILT
             </span>
           )}
+          {isSimulated && (
+            <span className="badge badge-simulated" title="No usable satellite scene; interpolated from June and October">
+              SIMULATED
+            </span>
+          )}
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
           {card(siltData.provenance === 'MODELLED' ? 'Silt amount (relative index)' : 'Silt amount', `${Math.round(record.totalSiltVolumeM3).toLocaleString()} m³`, '#fbbf24')}
+          {card(
+            vsPrev ? `vs ${vsPrev.prevLabel}` : 'vs previous',
+            vsPrev ? `${vsPrev.volumeText} (${vsPrev.percentText})` : '—',
+            vsPrev?.color ?? '#94a3b8'
+          )}
           {card('Silt score (0–1)', record.meanSiltScore.toFixed(2))}
           {card('Water area', `${record.waterAreaHa.toFixed(1)} ha`, '#38bdf8')}
         </div>
@@ -121,15 +134,18 @@ export const SedimentVolumeModal: React.FC<SedimentVolumeModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 120 }}>
             {timeline.map(m => {
               const selected = m.key === record.key;
+              const d = siltMonthDelta(siltData, m.key);
               return (
                 <button
                   key={m.key}
                   onClick={() => onSelectMonth(m.key)}
-                  title={`${m.fullName}: ${Math.round(m.volumeM3).toLocaleString()} m³`}
+                  title={d
+                    ? `${m.fullName}: ${Math.round(m.volumeM3).toLocaleString()} m³ · ${d.volumeText} (${d.percentText})`
+                    : `${m.fullName}: ${Math.round(m.volumeM3).toLocaleString()} m³`}
                   style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center', gap: 4, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
                 >
                   <span style={{ fontSize: 9, fontFamily: 'var(--font-mono)', color: selected ? '#fbbf24' : 'var(--text-muted)' }}>
-                    {Math.round(m.volumeM3 / 1000)}k
+                    {Math.round(m.volumeM3 / 1000)}k{d ? ` ${d.chipText}` : ''}
                   </span>
                   <div
                     style={{

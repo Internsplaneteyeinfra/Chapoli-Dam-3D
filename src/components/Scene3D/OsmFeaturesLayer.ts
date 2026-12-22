@@ -87,7 +87,12 @@ export class OsmFeaturesLayer {
     this.ready = this.buildGlbBuildings(payload);
     this.buildRibbons(payload);
     this.buildBridges(payload.bridges ?? []);
-    for (const p of payload.places) {
+    const rank = (kind: string) => (kind === 'peak' ? 3 : kind === 'village' ? 2 : 1);
+    const placed: { x: number; z: number }[] = [];
+    for (const p of [...payload.places].sort((a, b) => rank(b.kind) - rank(a.kind))) {
+      if (/pimpalgaon\s+jog[ae]/i.test(p.name)) continue;
+      if (placed.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 280)) continue;
+      placed.push({ x: p.x, z: p.z });
       this.addLabel(p.name, p.x, p.z, p.elevation, p.kind === 'peak' ? 'peak' : p.kind === 'village' ? 'village' : 'hamlet');
     }
     this.applyHeights();
@@ -277,7 +282,7 @@ export class OsmFeaturesLayer {
       if (d.kind === 'dam') continue; // never draw a second dam wall / ribbon
       dams.addLine(d.points.map(([x, z, e]) => [x, z, e, true] as OsmLinePoint), 8 * ws, DAM_COLOR, 3.0);
       const mid = d.points[Math.floor(d.points.length / 2)];
-      this.addLabel(d.name, mid[0], mid[1], mid[2], 'feature');
+      if (!/pimpalgaon\s+jog[ae]/i.test(d.name)) this.addLabel(d.name, mid[0], mid[1], mid[2], 'feature');
     }
     const ribbonLayers: [RibbonBuilder, string, number, number, number][] = [
       [roads, 'OsmRoads', -4, 1, 0.92],
@@ -511,24 +516,27 @@ export class OsmFeaturesLayer {
 
   /** Map-style text label standing above the ground at (x, z). */
   public addLabel(text: string, x: number, z: number, elevation: number, kind: 'village' | 'hamlet' | 'peak' | 'feature') {
+    // Keep a single large dam title on the chainage pin — drop the short duplicate.
+    if (/pimpalgaon\s+jog[ae]/i.test(text)) return;
+    const minDist = kind === 'feature' ? 280 : kind === 'village' ? 200 : 160;
+    if (this.labels.some((l) => Math.hypot(l.sprite.position.x - x, l.sprite.position.z - z) < minDist)) {
+      return;
+    }
     const font = kind === 'village' || kind === 'feature' ? 600 : 500;
-    const size = kind === 'village' || kind === 'feature' ? 42 : 34;
+    const size = 20;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d')!;
     ctx.font = `${font} ${size}px system-ui, Segoe UI, sans-serif`;
     const label = kind === 'peak' ? `▲ ${text}` : text;
-    const w = Math.ceil(ctx.measureText(label).width) + 28;
+    const w = Math.ceil(ctx.measureText(label).width) + 12;
     canvas.width = w;
-    canvas.height = size + 22;
+    canvas.height = size + 8;
     ctx.font = `${font} ${size}px system-ui, Segoe UI, sans-serif`;
-    ctx.fillStyle = 'rgba(8, 14, 28, 0.72)';
-    const r = 12;
-    ctx.beginPath();
-    ctx.roundRect(0, 0, w, canvas.height, r);
-    ctx.fill();
-    ctx.fillStyle = kind === 'peak' ? '#fde68a' : kind === 'feature' ? '#bae6fd' : '#f8fafc';
+    ctx.fillStyle = 'rgba(10, 26, 36, 0.45)';
+    ctx.fillRect(0, 0, w, canvas.height);
+    ctx.fillStyle = kind === 'peak' ? '#fde68a' : kind === 'feature' ? '#e2e8f0' : '#f1f5f9';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, 14, canvas.height / 2 + 1);
+    ctx.fillText(label, 6, canvas.height / 2 + 1);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
@@ -536,7 +544,7 @@ export class OsmFeaturesLayer {
     const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false });
     const sprite = new THREE.Sprite(mat);
     sprite.center.set(0.5, 0);
-    const screenH = kind === 'village' || kind === 'feature' ? 0.022 : 0.018;
+    const screenH = 0.013;
     sprite.scale.set(screenH * (canvas.width / canvas.height), screenH, 1);
     sprite.position.set(x, 0, z);
     sprite.renderOrder = 20;
@@ -582,6 +590,10 @@ export class OsmFeaturesLayer {
   public setVisible(visible: boolean) {
     this.options.visible = visible;
     this.group.visible = visible;
+  }
+
+  public collectSprites(): THREE.Sprite[] {
+    return this.labels.map((l) => l.sprite);
   }
 
   public dispose() {

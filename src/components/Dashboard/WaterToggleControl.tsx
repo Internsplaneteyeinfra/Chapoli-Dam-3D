@@ -13,27 +13,45 @@ interface TogglePillProps {
 }
 
 /** One-click ON/OFF pill shared by the bottom-dock layer toggles */
-const TogglePill: React.FC<TogglePillProps> = ({ label, on, onToggle, icon, accent, accentDark, glow }) => (
+const TogglePill: React.FC<TogglePillProps & { strip?: boolean }> = ({
+  label, on, onToggle, icon, accent, accentDark, glow, strip
+}) => (
   <button
+    className={strip ? `hud-toggle${on ? ' is-on' : ''}` : undefined}
     onClick={() => onToggle(!on)}
-    style={{
-      padding: '8px 18px',
-      borderRadius: 24,
-      border: on ? `1px solid ${accent}` : '1px solid rgba(255,255,255,0.15)',
-      background: on ? `linear-gradient(135deg, ${accent}, ${accentDark})` : 'rgba(15, 23, 42, 0.9)',
-      color: on ? '#ffffff' : 'var(--text-secondary)',
-      boxShadow: on ? `0 4px 16px ${glow}` : '0 4px 16px rgba(0, 0, 0, 0.5)',
-      display: 'flex',
-      alignItems: 'center',
-      gap: 8,
-      fontSize: 12,
-      fontWeight: 700,
-      cursor: 'pointer',
-      whiteSpace: 'nowrap'
-    }}
+    style={
+      strip
+        ? {
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            background: 'transparent',
+            border: 0,
+            color: 'inherit'
+          }
+        : {
+            padding: '8px 18px',
+            borderRadius: 24,
+            border: on ? `1px solid ${accent}` : '1px solid rgba(255,255,255,0.15)',
+            background: on ? `linear-gradient(135deg, ${accent}, ${accentDark})` : 'rgba(15, 23, 42, 0.9)',
+            color: on ? '#ffffff' : 'var(--text-secondary)',
+            boxShadow: on ? `0 4px 16px ${glow}` : '0 4px 16px rgba(0, 0, 0, 0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 12,
+            fontWeight: 700,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap'
+          }
+    }
     title={`${on ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
   >
-    {on ? icon : <EyeOff size={15} />}
+    {strip
+      ? (label === 'Water' ? '💧' : label === 'Silt' ? '🏜️' : label === 'Section' ? '📐' : label === 'Tributaries' ? '🌊' : icon)
+      : (on ? icon : <EyeOff size={15} />)}
     {label}: {on ? 'ON' : 'OFF'}
   </button>
 );
@@ -59,8 +77,13 @@ interface WaterToggleControlProps {
   depthScaleLabel?: string;
   /** Water-spread area shown when there is no satellite depth layer */
   areaHa?: number;
+  /** Channel-network KML pipes (Pimpalgaon) */
+  kmlTributariesOn?: boolean;
+  onToggleKmlTributaries?: (on: boolean) => void;
   /** Rendered inside a parent bottom dock instead of positioning itself */
   docked?: boolean;
+  /** Sharp frosted strip (Pimpalgaon HUD) instead of rounded pills */
+  strip?: boolean;
 }
 
 export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
@@ -77,7 +100,10 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
   depthScalePresets = [1, 2, 3, 5],
   depthScaleLabel = 'Depth',
   areaHa,
-  docked = false
+  kmlTributariesOn,
+  onToggleKmlTributaries,
+  docked = false,
+  strip = false
 }) => {
   const water = waterDepthData?.water;
   const depth = waterDepthData?.depth;
@@ -87,7 +113,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
     : { position: 'absolute', bottom: 24, left: '50%', transform: 'translateX(-50%)' };
 
   // Basin depth exaggeration applies to the carved / stretched bed too (available with water off)
-  const depthSelector = onDepthScale && (
+  const depthSelector = !strip && onDepthScale && (
     <div
       style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 2 }}
       title="Visual underwater depth stretch only — storage, depth readouts and engineering MSL stay actual"
@@ -121,7 +147,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
 
   return (
     <div
-      className={docked ? 'water-control-row water-control-docked' : 'water-control-row'}
+      className={`${docked ? 'water-control-row water-control-docked' : 'water-control-row'}${strip ? ' hud-layer-bar hud-glass' : ''}`}
       style={{
         ...placement,
         zIndex: 40,
@@ -138,6 +164,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
         accent="#0284c7"
         accentDark="#0369a1"
         glow="rgba(56, 189, 248, 0.4)"
+        strip={strip}
       />
 
       {visible && water && depth && (
@@ -162,7 +189,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
           <span>
             <strong style={{ color: '#38bdf8' }}>{water.waterAreaHa.toFixed(1)} ha</strong>
           </span>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)' }}>{depth.minDepthM} m</span>
+          <span className="hud-depth-minmax" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)' }}>{depth.minDepthM} m</span>
           <div
             style={{
               width: 110,
@@ -172,7 +199,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
             }}
             title="Relative water depth: light blue = shallow, dark blue = deep"
           />
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)' }}>{depth.maxDepthM} m</span>
+          <span className="hud-depth-minmax" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-muted)' }}>{depth.maxDepthM} m</span>
           <span>
             Mean <strong style={{ color: '#e2e8f0' }}>{depth.meanDepthM.toFixed(1)} m</strong>
           </span>
@@ -239,6 +266,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
           accent="#f59e0b"
           accentDark="#d97706"
           glow="rgba(245, 158, 11, 0.4)"
+          strip={strip}
         />
       )}
 
@@ -251,6 +279,20 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
           accent="#0d9488"
           accentDark="#0f766e"
           glow="rgba(20, 184, 166, 0.4)"
+          strip={strip}
+        />
+      )}
+
+      {onToggleKmlTributaries && (
+        <TogglePill
+          label="Tributaries"
+          on={!!kmlTributariesOn}
+          onToggle={onToggleKmlTributaries}
+          icon={<span style={{ fontSize: 14, lineHeight: 1 }}>🌊</span>}
+          accent="#1d4ed8"
+          accentDark="#1e3a8a"
+          glow="rgba(37, 99, 235, 0.4)"
+          strip={strip}
         />
       )}
     </div>

@@ -5,7 +5,7 @@
     "units": "metres",
     "elevationDatum": "local MSL (demo)",
     "note": "Fictional prototype dimensions inspired by a gated spillway gravity dam. Hydraulic values are SIMULATED estimates.",
-    "glbCacheKey": "v2.5.0-river-rise"
+    "glbCacheKey": "v2.6.0-five-gates"
   },
   "geometry": {
     "crestElevation_m": 100,
@@ -56,6 +56,26 @@
       "travel_m": 8,
       "thickness_m": 0.45,
       "defaultOpening_pct": 85
+    },
+    {
+      "id": "Gate_04",
+      "label": "Gate 4",
+      "bayIndex": 3,
+      "width_m": 8,
+      "height_m": 10,
+      "travel_m": 8,
+      "thickness_m": 0.45,
+      "defaultOpening_pct": 0
+    },
+    {
+      "id": "Gate_05",
+      "label": "Gate 5",
+      "bayIndex": 4,
+      "width_m": 8,
+      "height_m": 10,
+      "travel_m": 8,
+      "thickness_m": 0.45,
+      "defaultOpening_pct": 0
     }
   ],
   "hydraulics": {
@@ -106,10 +126,10 @@
   },
   "nodes": {
     "structure": "DamStructure",
-    "gates": ["Gate_01", "Gate_02", "Gate_03"],
-    "outlets": ["Outlet_01", "Outlet_02", "Outlet_03"],
-    "chuteStarts": ["ChuteStart_01", "ChuteStart_02", "ChuteStart_03"],
-    "chuteEnds": ["ChuteEnd_01", "ChuteEnd_02", "ChuteEnd_03"],
+    "gates": ["Gate_01", "Gate_02", "Gate_03", "Gate_04", "Gate_05"],
+    "outlets": ["Outlet_01", "Outlet_02", "Outlet_03", "Outlet_04", "Outlet_05"],
+    "chuteStarts": ["ChuteStart_01", "ChuteStart_02", "ChuteStart_03", "ChuteStart_04", "ChuteStart_05"],
+    "chuteEnds": ["ChuteEnd_01", "ChuteEnd_02", "ChuteEnd_03", "ChuteEnd_04", "ChuteEnd_05"],
     "reservoir": "ReservoirSurface",
     "tailwater": "TailwaterSurface"
   }

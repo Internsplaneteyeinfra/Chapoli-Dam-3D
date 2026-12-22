@@ -221,15 +221,30 @@ def main():
 
     if not timeline:
         sys.exit('No months in the JalNetra responses')
+
+    # Monsoon cloud months: interpolate June→October JalNetra maps (not invented December).
+    monsoon_note = ''
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from fill_pimpalgaon_monsoon_silt import fill_series as fill_monsoon
+        stub = {'months': months, 'volumeLegend': {'maxVal': vmax}, 'bbox': bbox,
+                'year': cls['year'], 'source': '', 'timeline': []}
+        fill_monsoon(stub)
+        months = stub['months']
+        timeline = stub['timeline']
+        monsoon_note = stub.get('source') or ''
+    except Exception as exc:
+        print(f'Could not fill monsoon months ({exc}); leaving JalNetra months only')
+
     peak = max(timeline, key=lambda m: m['volumeM3'])
     peak['isPeak'] = True
-    latest = timeline[-1]['key']
+    latest = next((m['key'] for m in reversed(timeline) if not m.get('simulated')), timeline[-1]['key'])
 
     out = {
         'source': (f"JalNetra API /api/silt-classification and /api/silt-volume ({cls['period']}), "
                    f"Sentinel-2 monthly median at {cls['resolution_m']} m over the supplied AOI KML; "
                    'volume = silt score x pixel area x 1.0 m assumed layer thickness: a relative index, '
-                   'not a surveyed sediment volume'),
+                   'not a surveyed sediment volume') + monsoon_note,
         'provider': 'JalNetra',
         'provenance': 'MODELLED',
         'targetReservoir': 'Pimpalgaon Joga Dam, Junnar, Pune',

@@ -1,0 +1,729 @@
+/* Pimpalgaon HUD — dark glass / hydro-GIS */
+
+.app-shell.site-pimpalgaon {
+  --ruler-h: 40px;
+  --dock-h: 36px;
+  --bottom-safe: 88px;
+  --top-safe: 8px;
+  --left-x: 10px;
+  --emblem: 96px;
+  --telem-w: 468px;
+  --left-w: 268px;
+  --rail-w: 36px;
+  --station-w: 220px;
+  --pulse: 32px;
+  --radius: 0px;
+  --radius-sm: 0px;
+  --cyan: #7dd3fc;
+  --flow: #34d399;
+  --slate: #3d6d8f;
+  --brass: #d4af37;
+  --hud-ink: #f1f5f9;
+  --hud-mute: #cbd5e1;
+  --hud-num: #f8fafc;
+  --hud-glass: rgba(8, 22, 38, 0.52);
+  color: var(--hud-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-glass,
+.app-shell.site-pimpalgaon .hud-glass {
+  background: var(--hud-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.app-shell.site-pimpalgaon,
+.app-shell.site-pimpalgaon .pj-q-now,
+.app-shell.site-pimpalgaon .ch-nav-readout,
+.app-shell.site-pimpalgaon .weather-chip,
+.app-shell.site-pimpalgaon .scene-actions button,
+.app-shell.site-pimpalgaon .reservoir-inspector-panel {
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.app-shell.site-pimpalgaon .site-selector select,
+.app-shell.site-pimpalgaon .view-preset-controls,
+.app-shell.site-pimpalgaon .weather-chip,
+.app-shell.site-pimpalgaon .scene-actions button,
+.app-shell.site-pimpalgaon .scene-navigation-controls > div,
+.app-shell.site-pimpalgaon .right-toolbar-dock,
+.app-shell.site-pimpalgaon .hud-layer-bar {
+  background: var(--hud-glass) !important;
+  backdrop-filter: blur(16px) !important;
+  -webkit-backdrop-filter: blur(16px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: var(--radius) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28) !important;
+}
+
+.app-shell.site-pimpalgaon .pj-brand {
+  position: absolute;
+  top: var(--top-safe);
+  left: var(--left-x);
+  z-index: 52;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  max-width: none;
+  height: var(--emblem);
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding: 0;
+  pointer-events: none;
+}
+
+.app-shell.site-pimpalgaon .pj-brand .app-logo,
+.app-shell.site-pimpalgaon .app-logo {
+  width: var(--emblem) !important;
+  height: var(--emblem) !important;
+  border-radius: 50% !important;
+  object-fit: cover;
+  flex-shrink: 0;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 8px rgba(212, 175, 55, 0.28));
+}
+
+.app-shell.site-pimpalgaon .pj-brand-copy {
+  display: none;
+}
+
+.app-shell.site-pimpalgaon .pj-q-now {
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 1.15fr;
+  align-items: center;
+  width: var(--telem-w);
+  min-width: var(--telem-w);
+  height: 64px;
+  padding: 8px 10px !important;
+  margin: 0 !important;
+  gap: 6px;
+  background: var(--hud-glass) !important;
+  backdrop-filter: blur(16px) !important;
+  -webkit-backdrop-filter: blur(16px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: var(--radius) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28) !important;
+}
+
+.app-shell.site-pimpalgaon .pj-q-now-lab {
+  display: block;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hud-mute);
+  line-height: 1.2;
+}
+
+.app-shell.site-pimpalgaon .pj-q-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.app-shell.site-pimpalgaon .pj-q-now b {
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--hud-num);
+  margin-left: 0;
+  white-space: nowrap;
+  font-family: var(--font-mono), ui-monospace, monospace;
+}
+
+.app-shell.site-pimpalgaon .pj-q-row:first-child b {
+  color: var(--cyan);
+  text-shadow: 0 0 10px rgba(34, 211, 238, 0.55);
+}
+
+.app-shell.site-pimpalgaon .pj-q-row-empty b {
+  color: #fbbf24;
+}
+
+.app-shell.site-pimpalgaon .pj-q-now-unit {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--hud-mute);
+}
+
+.app-shell.site-pimpalgaon .pj-q-row-q {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.app-shell.site-pimpalgaon .pj-q-flow {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.app-shell.site-pimpalgaon .pj-q-flow svg {
+  color: var(--flow);
+  flex-shrink: 0;
+}
+
+.app-shell.site-pimpalgaon .site-selector {
+  top: calc(var(--top-safe) + var(--emblem) + 8px) !important;
+  left: var(--left-x) !important;
+  width: var(--left-w);
+  z-index: 51;
+  border-radius: 0;
+}
+
+.app-shell.site-pimpalgaon .site-selector label {
+  display: none;
+}
+
+.app-shell.site-pimpalgaon .site-selector > span {
+  display: block !important;
+  font-size: 10px;
+  color: var(--hud-mute);
+  padding: 2px 2px 0;
+}
+
+.app-shell.site-pimpalgaon .site-selector select {
+  min-width: 0 !important;
+  width: 100% !important;
+  padding: 6px 8px !important;
+  font-size: 12px !important;
+  font-weight: 650 !important;
+  color: var(--hud-ink) !important;
+}
+
+.app-shell.site-pimpalgaon .view-preset-controls {
+  top: calc(var(--top-safe) + var(--emblem) + 58px) !important;
+  left: var(--left-x) !important;
+  width: var(--left-w) !important;
+  max-width: var(--left-w) !important;
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px !important;
+  padding: 4px !important;
+  z-index: 50 !important;
+}
+
+.app-shell.site-pimpalgaon .view-preset-controls button {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 6px 4px !important;
+  font-size: 11px !important;
+  font-weight: 650 !important;
+  color: var(--hud-mute) !important;
+  white-space: nowrap !important;
+}
+
+.app-shell.site-pimpalgaon .view-preset-controls button[aria-pressed="true"],
+.app-shell.site-pimpalgaon .view-preset-controls button.is-active {
+  background: rgba(34, 211, 238, 0.16) !important;
+  color: var(--hud-num) !important;
+}
+
+.app-shell.site-pimpalgaon .reservoir-inspector-panel {
+  top: calc(var(--top-safe) + var(--emblem) + 112px) !important;
+  left: var(--left-x) !important;
+  width: var(--left-w) !important;
+  max-height: calc(100dvh - var(--top-safe) - var(--emblem) - 108px - 52px) !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  z-index: 30 !important;
+  background: rgba(8, 22, 38, 0.32) !important;
+  backdrop-filter: blur(22px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(170%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+}
+
+.app-shell.site-pimpalgaon .reservoir-inspector-panel > div {
+  overflow: visible !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.app-shell.site-pimpalgaon .reservoir-inspector-panel.compact h3 {
+  font-size: 12.5px !important;
+  color: var(--hud-num) !important;
+}
+
+.app-shell.site-pimpalgaon .reservoir-inspector-panel.compact h3 + span {
+  display: none;
+}
+
+.pj-glance {
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.app-shell.site-pimpalgaon .pj-glance {
+  margin: 0;
+}
+
+.pj-glance-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 8px;
+  padding: 5px 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+.pj-glance-row::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.55);
+}
+
+.pj-glance-row:last-child {
+  border-bottom: 0;
+}
+
+.pj-glance-lab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hud-ink, #f1f5f9);
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.pj-glance-val {
+  text-align: right;
+  min-width: 0;
+}
+
+.pj-glance-num {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+.pj-glance-num strong {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--hud-num, #f8fafc);
+}
+
+.pj-glance-unit {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--hud-mute, #cbd5e1);
+}
+
+.pj-glance-row.tone-cyan .pj-glance-num strong,
+.pj-glance-row.tone-cyan .pj-glance-unit {
+  color: #7dd3fc;
+}
+
+.pj-glance-row.tone-green .pj-glance-num strong,
+.pj-glance-row.tone-green .pj-glance-unit {
+  color: #86efac;
+}
+
+.pj-glance-row.tone-blue .pj-glance-num strong,
+.pj-glance-row.tone-blue .pj-glance-unit {
+  color: #93c5fd;
+}
+
+.pj-glance-sub {
+  display: block !important;
+  text-align: left;
+  font-size: 10px !important;
+  font-style: normal;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  color: #94a3b8 !important;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.app-shell.site-pimpalgaon .twin-center-stack {
+  top: 6px;
+  gap: 6px;
+}
+
+.app-shell.site-pimpalgaon .twin-center-logo {
+  width: var(--pulse) !important;
+  height: var(--pulse) !important;
+  border-radius: 0 !important;
+  border: none !important;
+  background: var(--slate) !important;
+  backdrop-filter: none !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28) !important;
+  display: flex !important;
+}
+
+.app-shell.site-pimpalgaon .twin-center-logo svg {
+  width: 20px;
+  height: 20px;
+}
+
+.app-shell.site-pimpalgaon .ch-nav-top {
+  width: var(--station-w);
+  min-width: var(--station-w);
+  display: grid;
+  grid-template-columns: 28px 1fr 28px;
+  align-items: center;
+  padding: 6px 8px 8px !important;
+  background: rgba(8, 22, 38, 0.32) !important;
+  backdrop-filter: blur(22px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(170%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+  color: #fff;
+}
+
+.app-shell.site-pimpalgaon .ch-nav-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.app-shell.site-pimpalgaon .ch-nav-readout strong {
+  font-size: 22px;
+  font-weight: 800;
+  color: #fff;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.app-shell.site-pimpalgaon .ch-nav-readout em {
+  display: block;
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 650;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+}
+
+.app-shell.site-pimpalgaon .ch-nav-arrow {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #fff;
+}
+
+.app-shell.site-pimpalgaon .weather-chip {
+  left: calc(var(--left-x) + var(--left-w) + 12px) !important;
+  bottom: 58px !important;
+  width: auto !important;
+  max-width: min(420px, calc(100vw - var(--left-w) - var(--rail-w) - 48px)) !important;
+  height: auto !important;
+  padding: 8px 12px !important;
+  gap: 10px !important;
+  z-index: 25 !important;
+  overflow: visible;
+  white-space: normal;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  color: var(--hud-ink) !important;
+  border-radius: 0 !important;
+}
+
+.app-shell.site-pimpalgaon .weather-chip .weather-details,
+.app-shell.site-pimpalgaon .weather-chip .weather-next-hour {
+  display: flex !important;
+}
+
+.app-shell.site-pimpalgaon .weather-chip > span:nth-of-type(1) {
+  font-size: 25px !important;
+  font-weight: 700 !important;
+  color: #f8fafc !important;
+}
+
+.app-shell.site-pimpalgaon .scene-actions,
+.app-shell.site-pimpalgaon .scene-actions.drawer-open {
+  top: 10px !important;
+  right: 92px !important;
+  gap: 8px;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow: visible;
+  z-index: 55;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+.app-shell.site-pimpalgaon .scene-actions.drawer-open {
+  right: 498px !important;
+}
+
+.app-shell.site-pimpalgaon .scene-actions button {
+  height: 36px !important;
+  padding: 0 13px !important;
+  font-size: 12px !important;
+  font-weight: 650 !important;
+  color: var(--hud-ink) !important;
+  white-space: nowrap !important;
+  border-radius: 10px !important;
+}
+
+.app-shell.site-pimpalgaon .export-action {
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
+  border-color: rgba(56, 189, 248, 0.45) !important;
+  color: #fff !important;
+}
+
+.scene-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-silt-vol {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  padding: 6px 10px;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(15, 23, 42, 0.22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #0f172a;
+  text-shadow: none;
+  pointer-events: none;
+}
+
+.export-silt-vol-month {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+  text-shadow: none;
+  white-space: nowrap;
+}
+
+.export-silt-vol-avg {
+  font-size: 11px;
+  font-weight: 650;
+  color: #1e293b;
+  text-shadow: none;
+  white-space: nowrap;
+  margin-top: 0;
+}
+
+.app-shell.site-pimpalgaon .export-silt-vol {
+  padding: 5px 8px;
+}
+
+.app-shell.site-pimpalgaon .export-silt-vol-month {
+  font-size: 11px;
+}
+
+.app-shell.site-pimpalgaon .export-silt-vol-avg {
+  font-size: 10px;
+}
+
+.app-shell.site-pimpalgaon .scene-navigation-controls {
+  top: 10px !important;
+  right: 44px !important;
+  bottom: auto !important;
+  width: auto !important;
+  height: auto !important;
+  justify-content: flex-start !important;
+}
+
+.app-shell.site-pimpalgaon .scene-navigation-controls.drawer-open {
+  right: 450px !important;
+}
+
+.app-shell.site-pimpalgaon .scene-navigation-controls > div {
+  width: 38px !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+}
+
+.app-shell.site-pimpalgaon .scene-navigation-controls button {
+  width: 38px !important;
+  border-radius: 0 !important;
+}
+
+.app-shell.site-pimpalgaon .right-toolbar-root {
+  top: var(--top-safe) !important;
+  bottom: var(--bottom-safe) !important;
+  height: auto !important;
+}
+
+.app-shell.site-pimpalgaon .right-toolbar-drawer {
+  max-height: calc(100vh - var(--top-safe) - var(--bottom-safe)) !important;
+  overflow-y: auto !important;
+  border-radius: 12px !important;
+}
+
+.app-shell.site-pimpalgaon .right-toolbar-dock {
+  width: var(--rail-w) !important;
+  border-radius: 12px !important;
+  overflow: hidden;
+}
+
+.app-shell.site-pimpalgaon .bottom-control-dock {
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%) !important;
+  bottom: 58px !important;
+  width: max-content !important;
+  max-width: calc(100vw - var(--left-w) - var(--rail-w) - 40px) !important;
+  z-index: 20 !important;
+  overflow: visible !important;
+  flex-direction: column-reverse !important;
+  gap: 6px !important;
+  height: auto !important;
+  max-height: none !important;
+}
+
+.app-shell.site-pimpalgaon .hud-layer-bar,
+.app-shell.site-pimpalgaon .water-control-docked {
+  height: 34px;
+  padding: 0 14px !important;
+  flex-wrap: nowrap !important;
+  white-space: nowrap;
+  overflow: hidden;
+  width: max-content;
+  justify-content: center;
+  border-radius: 0 !important;
+}
+
+.app-shell.site-pimpalgaon .hud-toggle {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--hud-mute) !important;
+  font-size: 11px !important;
+  padding: 0 8px !important;
+  gap: 4px !important;
+  white-space: nowrap;
+}
+
+.app-shell.site-pimpalgaon .hud-toggle.is-on {
+  color: var(--hud-num) !important;
+}
+
+.app-shell.site-pimpalgaon .water-depth-summary {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 6px !important;
+  font-size: 11px !important;
+  white-space: nowrap;
+}
+
+.app-shell.site-pimpalgaon .water-depth-summary > div[style*="width: 110px"],
+.app-shell.site-pimpalgaon .hud-depth-minmax {
+  display: none !important;
+}
+
+.app-shell.site-pimpalgaon .ch-rail {
+  height: var(--ruler-h);
+  bottom: 10px !important;
+  padding: 2px 16px 4px !important;
+  z-index: 15 !important;
+  background: rgba(2, 6, 23, 0.72) !important;
+  backdrop-filter: blur(12px);
+  border: none;
+}
+
+.app-shell.site-pimpalgaon .ch-rail-track {
+  height: 8px;
+  margin: 12px 8px 0;
+  border-radius: 0;
+}
+
+.app-shell.site-pimpalgaon .ch-rail-ticks {
+  height: 16px;
+}
+
+.app-shell.site-pimpalgaon .ch-rail-knob {
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.app-shell.site-pimpalgaon .ch-rail-knob b {
+  display: none;
+}
+
+.app-shell.site-pimpalgaon .scene-scale-bar,
+.app-shell.site-pimpalgaon .depth-legend-panel {
+  display: none !important;
+}
+
+.app-shell.site-pimpalgaon .dam-height-panel {
+  left: calc(var(--left-x) + var(--left-w) + 8px) !important;
+  bottom: calc(var(--bottom-safe) + 8px) !important;
+  max-height: calc(100vh - var(--top-safe) - var(--bottom-safe)) !important;
+  overflow-y: auto;
+  border-radius: 0 !important;
+}
+
+@media (max-width: 1366px) {
+  .app-shell.site-pimpalgaon .pj-brand .app-logo,
+  .app-shell.site-pimpalgaon .app-logo {
+    width: var(--emblem) !important;
+    height: var(--emblem) !important;
+  }
+
+  .app-shell.site-pimpalgaon .scene-actions,
+  .app-shell.site-pimpalgaon .scene-actions.drawer-open {
+    top: 10px !important;
+    right: 92px !important;
+  }
+
+  .app-shell.site-pimpalgaon .scene-actions.drawer-open {
+    right: 498px !important;
+  }
+
+  .app-shell.site-pimpalgaon .bottom-control-dock {
+    bottom: 58px !important;
+  }
+
+  .app-shell.site-pimpalgaon .weather-chip {
+    left: calc(var(--left-x) + var(--left-w) + 12px) !important;
+    bottom: 58px !important;
+  }
+}

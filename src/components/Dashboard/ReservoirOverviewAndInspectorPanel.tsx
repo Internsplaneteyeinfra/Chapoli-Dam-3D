@@ -26,6 +26,28 @@ interface ReservoirOverviewAndInspectorPanelProps {
   compact?: boolean;
 }
 
+const GlanceRow: React.FC<{
+  label: string;
+  value: string;
+  unit?: string;
+  sub?: string;
+  title?: string;
+  tone?: 'cyan' | 'green' | 'blue' | 'ink';
+}> = ({ label, value, unit, sub, title, tone = 'ink' }) => (
+  <div className={`pj-glance-row tone-${tone}`} title={title}>
+    <span className="pj-glance-lab">
+      {label}
+      {sub ? <em className="pj-glance-sub">{sub}</em> : null}
+    </span>
+    <span className="pj-glance-val">
+      <span className="pj-glance-num">
+        <strong>{value}</strong>
+        {unit ? <span className="pj-glance-unit">{unit}</span> : null}
+      </span>
+    </span>
+  </div>
+);
+
 const SiltVolumeLegend: React.FC<{
   record: SiltMonthRecord;
   volumeLegend: SiltSeriesPayload['volumeLegend'];
@@ -151,10 +173,10 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
 
   return (
     <div
-      className={`reservoir-inspector-panel${compact ? ' compact' : ''}`}
+      className={`reservoir-inspector-panel hud-glass${compact ? ' compact' : ''}`}
       style={{
         position: 'absolute',
-        top: compact ? 178 : 212,
+        top: compact ? 268 : 212,
         left: compact ? 16 : 20,
         width: compact ? 300 : 400,
         zIndex: 40,
@@ -164,12 +186,12 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
     >
       <div
         style={{
-          background: 'rgba(8, 14, 28, 0.42)',
-          backdropFilter: 'blur(20px) saturate(180%)',
-          WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-          border: '1px solid rgba(56, 189, 248, 0.35)',
-          borderRadius: compact ? 10 : 14,
-          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18)',
+          background: compact ? 'transparent' : 'rgba(8, 14, 28, 0.28)',
+          backdropFilter: compact ? 'none' : 'blur(22px) saturate(170%)',
+          WebkitBackdropFilter: compact ? 'none' : 'blur(22px) saturate(170%)',
+          border: compact ? 'none' : '1px solid rgba(255, 255, 255, 0.16)',
+          borderRadius: compact ? 0 : 14,
+          boxShadow: compact ? 'none' : '0 16px 40px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column'
@@ -181,13 +203,13 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: compact ? '8px 10px' : '12px 16px',
-            background: 'rgba(15, 23, 42, 0.35)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.1)'
+            padding: compact ? '6px 10px' : '12px 16px',
+            background: compact ? 'transparent' : 'rgba(15, 23, 42, 0.35)',
+            borderBottom: compact ? 'none' : '1px solid rgba(255, 255, 255, 0.1)'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {inspection ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: compact ? 6 : 10 }}>
+            {compact && !inspection ? null : inspection ? (
               <div
                 style={{
                   width: 30,
@@ -221,7 +243,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
             )}
             <div>
               <h3 style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc', lineHeight: 1.2 }}>
-                {inspection ? (siltVisible ? (siltVisualMode === 'classification' ? 'Silt Classification' : 'Silt Volume') : 'Point & Bed Inspection') : 'Reservoir Basin Overview'}
+                {inspection ? (siltVisible ? (siltVisualMode === 'classification' ? 'Silt Classification' : 'Silt Volume') : 'Point & Bed Inspection') : 'Dam at a glance'}
               </h3>
               <span style={{ fontSize: 11, color: '#94a3b8' }}>
                 {inspection ? (siltVisible ? (siltVisualMode === 'classification' ? 'Class and basin share at selected point' : 'Volume at selected point') : 'Selected point values') : `${specs.reservoirName}${specs.location ? ` · ${specs.location}` : ''}`}
@@ -256,25 +278,25 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
               onClick={() => setIsCollapsed(!isCollapsed)}
               title={isCollapsed ? 'Expand Panel' : 'Collapse Panel'}
               style={{
-                background: 'rgba(255, 255, 255, 0.08)',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
-                color: '#cbd5e1',
+                background: compact ? 'transparent' : 'rgba(255, 255, 255, 0.08)',
+                border: compact ? 'none' : '1px solid rgba(255, 255, 255, 0.15)',
+                color: '#f1f5f9',
                 borderRadius: 6,
-                padding: '5px',
+                padding: compact ? 0 : '5px',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
               }}
             >
-              {isCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+              {isCollapsed ? <ChevronDown size={compact ? 16 : 15} /> : <ChevronUp size={compact ? 16 : 15} />}
             </button>
           </div>
         </div>
 
         {/* Panel Content (Collapsible) */}
         {!isCollapsed && (
-          <div style={{ padding: compact ? '8px 10px' : '14px 16px', display: 'flex', flexDirection: 'column', gap: compact ? 8 : 12 }}>
+          <div style={{ padding: compact ? '6px 8px' : '14px 16px', display: 'flex', flexDirection: 'column', gap: compact ? 4 : 12 }}>
             {inspection ? (
               /* --- INSPECTION ACTIVE STATE --- */
               <>
@@ -334,9 +356,9 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                 {/* Elevation & Depth Metrics (Glassy card, 2x bigger numbers, removed pre-impoundment/sediment rows) */}
                 {!siltVisible && <div
                   style={{
-                    background: 'rgba(15, 23, 42, 0.32)',
-                    backdropFilter: 'blur(10px)',
-                    border: '1px solid rgba(56, 189, 248, 0.22)',
+                    background: 'rgba(255, 255, 255, 0.06)',
+                    backdropFilter: 'none',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
                     borderRadius: 10,
                     padding: '12px 14px',
                     display: 'flex',
@@ -392,12 +414,14 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                       </strong>
                     </div>
                   )}
+                  {!compact && inspection.qualityNote ? (
                   <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 6, fontSize: 10, color: '#94a3b8', lineHeight: 1.4 }}>
                     <span style={{ fontWeight: 700, color: inspection.provenance === 'OBSERVED' ? '#34d399' : inspection.provenance === 'SIMULATED' || inspection.provenance === 'ASSUMED' ? '#f87171' : '#fbbf24', marginRight: 6 }}>
                       {inspection.provenance}
                     </span>
                     {inspection.qualityNote}
                   </div>
+                  ) : null}
                 </div>}
 
                 {/* Sentinel-2 Silt Metrics (Glassy card, shown ONLY when Silt layer is ON) */}
@@ -480,114 +504,80 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
               </>
             ) : (
               /* --- RESERVOIR DEFAULT OVERVIEW STATE --- */
-              <>
-                {/* Key Hydrological Benchmarks (Glassy card, 2x bigger numbers) */}
-                <div
-                  style={{
-                    background: 'rgba(15, 23, 42, 0.32)',
-                    backdropFilter: 'blur(10px)',
-                    border: '1px solid rgba(56, 189, 248, 0.22)',
-                    borderRadius: 10,
-                    padding: '12px 14px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0' }}>Simulated Water Level:</span>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: '#38bdf8' }}>
-                        {waterLevel.toFixed(2)}
-                      </strong>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: '#7dd3fc' }}>
-                        m MSL {Math.abs(waterLevel - specs.frl_m) < 0.005 ? '(FRL)' : ''}
-                      </span>
-                    </div>
-                  </div>
-                    <div style={{ textAlign: 'right', fontSize: 11, fontFamily: 'var(--font-mono)', color: '#7dd3fc', marginTop: -8 }}>
-                      {toFeet(waterLevel).toFixed(1)} ft
-                    </div>
-
-                  {liveTelemetry && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <Radio size={12} color="#34d399" />
-                        {liveTelemetry.levelNote ? `Today's level ${liveTelemetry.lastObservation.slice(0, 10)}:` : 'Live level:'}
-                      </span>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                        <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: '#34d399' }}>
-                          {liveTelemetry.reportedLevel_m.toFixed(2)}
-                        </strong>
-                        <span style={{ fontSize: 12, fontWeight: 600, color: '#a7f3d0' }}>m MSL</span>
-                      </div>
-                    </div>
-                  )}
-                  {liveTelemetry && (
-                    <div style={{ textAlign: 'right', fontSize: 11, fontFamily: 'var(--font-mono)', color: '#a7f3d0', marginTop: -8 }}>
-                      {toFeet(liveTelemetry.reportedLevel_m).toFixed(1)} ft
-                      {liveTelemetry.livePercent !== undefined && ` · live ${liveTelemetry.livePercent.toFixed(2)}% full`}
-                    </div>
-                  )}
-                  {liveTelemetry?.status === 'WRD_DAILY_REPORT' && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 12, color: '#bbf7d0' }}>
-                      <span>Today</span>
-                      <span style={{ fontFamily: 'var(--font-mono)' }}>
-                        Gross {liveTelemetry.reportedStorage_MCM.toFixed(2)} Mcum
-                        {liveTelemetry.liveStorage_MCM != null ? ` · live ${liveTelemetry.liveStorage_MCM.toFixed(2)} Mcum` : ''}
-                      </span>
-                    </div>
-                  )}
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#f8fafc' }}>Max Basin Water Depth:</span>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 24, fontWeight: 800, color: '#93c5fd' }}>
-                        {maxWaterDepth.toFixed(2)}
-                      </strong>
-                      <span style={{ fontSize: 13, fontWeight: 700, color: '#93c5fd' }}>m</span>
-                    </div>
-                  </div>
-                    <div style={{ textAlign: 'right', fontSize: 11, fontFamily: 'var(--font-mono)', color: '#93c5fd', marginTop: -8 }}>
-                      {toFeet(maxWaterDepth).toFixed(1)} ft
-                    </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 6 }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0' }}>Inundated Basin Area:</span>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: '#f8fafc' }}>
-                        {submergedAreaHa.toFixed(2)}
-                      </strong>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: '#cbd5e1' }}>ha</span>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0' }}>Modeled Water Volume:</span>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 700, color: '#38bdf8' }}>
-                        {submergedVolumeMCM.toFixed(4)}
-                      </strong>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: '#7dd3fc' }}>Mcum</span>
-                    </div>
-                  </div>
-
-                  {specs.topOfDam_m !== undefined && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <span style={{ fontSize: 13, fontWeight: 500, color: '#e2e8f0' }}>Dam Crest:</span>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                        <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 20, fontWeight: 700, color: '#e2e8f0' }}>
-                          {specs.topOfDam_m.toFixed(2)}
-                        </strong>
-                        <span style={{ fontSize: 12, fontWeight: 600, color: '#94a3b8' }}>
-                          m · {toFeet(specs.topOfDam_m).toFixed(0)} ft{specs.damLength_m ? ` (${Math.round(specs.damLength_m)} m long)` : ''}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-              </>
+              <div className="pj-glance">
+                <GlanceRow
+                  label="Water in view"
+                  value={waterLevel.toFixed(2)}
+                  unit="m"
+                  sub={`${toFeet(waterLevel).toFixed(1)} ft above sea level`}
+                  title={`${toFeet(waterLevel).toFixed(1)} ft above sea level`}
+                  tone="cyan"
+                />
+                {liveTelemetry && (
+                  <GlanceRow
+                    label={compact ? 'Today’s real height' : (liveTelemetry.levelNote ? `Today’s real height ${liveTelemetry.lastObservation.slice(0, 10)}` : 'Live height')}
+                    value={liveTelemetry.reportedLevel_m.toFixed(2)}
+                    unit="m"
+                    sub={`${toFeet(liveTelemetry.reportedLevel_m).toFixed(1)} ft${liveTelemetry.livePercent !== undefined ? ` · ${liveTelemetry.livePercent.toFixed(1)}% full` : ''}`}
+                    title={`${toFeet(liveTelemetry.reportedLevel_m).toFixed(1)} ft${liveTelemetry.livePercent !== undefined ? ` · ${liveTelemetry.livePercent.toFixed(1)}% of usable space filled` : ''}`}
+                    tone="green"
+                  />
+                )}
+                {liveTelemetry?.status === 'WRD_DAILY_REPORT' && (
+                  <GlanceRow
+                    label="Water today"
+                    value={liveTelemetry.reportedStorage_MCM.toFixed(2)}
+                    unit="Mcum"
+                    sub={liveTelemetry.liveStorage_MCM != null ? `Usable ${liveTelemetry.liveStorage_MCM.toFixed(2)} Mcum` : undefined}
+                    title="Total water includes the unused bottom pool. Usable water is what can be released."
+                    tone="green"
+                  />
+                )}
+                {liveTelemetry?.liveStorage_MCM != null && Number.isFinite(liveTelemetry.liveStorage_MCM) && (
+                  <GlanceRow
+                    label="Live water"
+                    value={liveTelemetry.liveStorage_MCM.toFixed(2)}
+                    unit="Mcum"
+                    sub={`Usable above min ${ (liveTelemetry.deadLevel_m || specs.mddl_m).toFixed(2) } m`}
+                    title="Live storage — the water in the lake that can still be released. Dead storage below the minimum stays."
+                    tone="cyan"
+                  />
+                )}
+                <GlanceRow
+                  label="Deepest water"
+                  value={maxWaterDepth.toFixed(2)}
+                  unit="m"
+                  sub={`${toFeet(maxWaterDepth).toFixed(1)} ft`}
+                  title={`${toFeet(maxWaterDepth).toFixed(1)} ft at the deepest bed point`}
+                  tone="blue"
+                />
+                <GlanceRow
+                  label="Lake area"
+                  value={submergedAreaHa.toFixed(2)}
+                  unit="ha"
+                  sub={liveTelemetry?.status === 'WRD_DAILY_REPORT' ? 'At today’s water level' : undefined}
+                />
+                <GlanceRow
+                  label="Water volume"
+                  value={
+                    liveTelemetry?.status === 'WRD_DAILY_REPORT'
+                      ? submergedVolumeMCM.toFixed(2)
+                      : submergedVolumeMCM.toFixed(4)
+                  }
+                  unit="Mcum"
+                  sub={liveTelemetry?.status === 'WRD_DAILY_REPORT' ? 'Today’s storage' : undefined}
+                  tone="cyan"
+                />
+                {specs.topOfDam_m !== undefined && (
+                  <GlanceRow
+                    label="Top of dam"
+                    value={specs.topOfDam_m.toFixed(2)}
+                    unit="m"
+                    sub={`${toFeet(specs.topOfDam_m).toFixed(0)} ft${specs.damLength_m ? ` · ${Math.round(specs.damLength_m)} m long` : ''}`}
+                    title={`${toFeet(specs.topOfDam_m).toFixed(0)} ft${specs.damLength_m ? ` / ${Math.round(specs.damLength_m)} m long` : ''}`}
+                  />
+                )}
+              </div>
             )}
           </div>
         )}

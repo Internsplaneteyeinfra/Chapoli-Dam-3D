@@ -50,6 +50,34 @@ function poly(
   return d;
 }
 
+function bandPoly(
+  stations: ChainageStation[],
+  box: ChartBox,
+  ch0: number,
+  ch1: number,
+  lo: (s: ChainageStation) => number | null | undefined,
+  hi: (s: ChainageStation) => number | null | undefined,
+  vmin: number,
+  vmax: number,
+  step = 2
+): string {
+  const top: string[] = [];
+  const bot: { x: number; y: number }[] = [];
+  for (let i = 0; i < stations.length; i += step) {
+    const a = lo(stations[i]);
+    const b = hi(stations[i]);
+    if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) continue;
+    const x = xOf(stations[i].chainage_m, ch0, ch1, box);
+    top.push(`${x.toFixed(1)},${yOf(b, vmin, vmax, box).toFixed(1)}`);
+    bot.push({ x, y: yOf(a, vmin, vmax, box) });
+  }
+  if (top.length < 2) return '';
+  return `M${top.join(' L')} L${bot
+    .reverse()
+    .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(' L')} Z`;
+}
+
 function ChainSvg({
   onPick,
   onLeave,
@@ -62,7 +90,7 @@ function ChainSvg({
   children: (g: { W: number; H: number; box: ChartBox }) => React.ReactNode;
 }) {
   const { w: W, h: H } = usePlotSize();
-  const box: ChartBox = { x0: 48, y0: 8, w: Math.max(40, W - 60), h: Math.max(40, H - 30) };
+  const box: ChartBox = { x0: 48, y0: 8, w: Math.max(40, W - 88), h: Math.max(40, H - 30) };
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
@@ -88,6 +116,7 @@ interface PimpalgaonChainageChartsProps {
   loading?: boolean;
   cursorM?: number | null;
   onCursor?: (m: number) => void;
+  clockLabel?: string;
 }
 
 export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> = ({
@@ -97,7 +126,8 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
   rainNowMmH = 0,
   loading,
   cursorM = null,
-  onCursor
+  onCursor,
+  clockLabel = 'LIVE'
 }) => {
   const [hoverCh, setHoverCh] = useState<number | null>(null);
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
@@ -108,8 +138,12 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
   const qVals = stations.map((s) => s.q_m3s);
   const q24s = stations.map((s) => s.q24_m3s ?? s.q_m3s);
   const q72s = stations.map((s) => s.q72_m3s ?? s.q_m3s);
-  const qMax = Math.max(0.4, ...qVals, ...q24s, ...q72s) * 1.12;
-  const rainMax = Math.max(0.2, rainNowMmH * 2, 0.2);
+  const qHi = stations.map((s) => s.q24_hi ?? s.q72_hi ?? 0);
+  const qMax = Math.max(0.4, ...qVals, ...q24s, ...q72s, ...qHi) * 1.12;
+  const rains = stations.map((s) => s.rain_now_mmh ?? rainNowMmH);
+  const rainMax = Math.max(2, ...rains, rainNowMmH) * 1.15;
+  const qNowMin = qVals.length ? Math.min(...qVals) : 0;
+  const qNowMax = qVals.length ? Math.max(...qVals) : 0;
 
   const stages = stations.map((s) => s.stage_m).filter((e): e is number => e != null);
   const depths = stations.map((s) => s.depth_m).filter((e): e is number => e != null);
@@ -175,14 +209,14 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
   const freeboard = danger != null ? danger - stage : null;
   const depthLo = depths.length ? Math.min(...depths) : depth;
   const depthHi = depths.length ? Math.max(...depths) : depth;
-  const weak = weakest ?? hover;
+  const weak = hover ?? weakest;
 
   return (
     <div className="nt-charts">
       <ChartPanel
-        title="Discharge at every chainage (10 m)"
-        subtitle={`All locations (dam → NH61) · CH ${formatChainage(hover?.chainage_m ?? cursorM ?? 0)}`}
-        extra={<span className="nt-live-pill">{loading ? 'LOADING' : 'LIVE'}</span>}
+        title="Discharge at every chainage (10 m) — whole river"
+        subtitle={`${stations.length} points · Q now ${qNowMin.toFixed(2)} – ${qNowMax.toFixed(2)} m³/s · CH ${formatChainage(hover?.chainage_m ?? cursorM ?? 0)}`}
+        extra={<span className="nt-live-pill">{loading ? 'LOADING' : clockLabel}</span>}
       >
         <div className="nt-legend">
           <i className="lg-q" /> Q now
@@ -199,10 +233,10 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
             <br />
             Q +72 h {(hover.q72_m3s ?? hover.q_m3s).toFixed(2)} m³/s
             <br />
-            Rain {rainNowMmH.toFixed(2)} mm/h
+            Rain {(hover.rain_now_mmh ?? rainNowMmH).toFixed(2)} mm/h
           </ChartHoverTip>
         ) : null}
-        <PlotFrame yLeft="Discharge (m³/s)" xLabel="Chainage (km)">
+        <PlotFrame yLeft="Discharge (m³/s)" yRight="Rain now (mm/h)" xLabel="Chainage (km)">
           <ChainSvg
             onPick={(px, box, client) => pickCh(px, box, 'q', client)}
             onLeave={() => {
@@ -213,14 +247,36 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
             onClick={() => hover && onCursor?.(hover.chainage_m)}
           >
             {({ H, box }) => {
-              const qNow = poly(stations, box, ch0, ch1, (s) => s.q_m3s, qScale.min, qScale.max);
-              const q24 = poly(stations, box, ch0, ch1, (s) => s.q24_m3s ?? s.q_m3s, qScale.min, qScale.max);
-              const q72 = poly(stations, box, ch0, ch1, (s) => s.q72_m3s ?? s.q_m3s, qScale.min, qScale.max);
-              const qFill = qNow
-                ? `${qNow} L${xOf(ch1, ch0, ch1, box).toFixed(1)},${yOf(qScale.min, qScale.min, qScale.max, box).toFixed(1)} L${xOf(ch0, ch0, ch1, box).toFixed(1)},${yOf(qScale.min, qScale.min, qScale.max, box).toFixed(1)} Z`
-                : '';
-              const rainY = yOf(rainNowMmH, 0, rainMax, box);
+              const qNow = poly(stations, box, ch0, ch1, (s) => s.q_m3s, qScale.min, qScale.max, 1);
+              const q24 = poly(stations, box, ch0, ch1, (s) => s.q24_m3s ?? s.q_m3s, qScale.min, qScale.max, 1);
+              const q72 = poly(stations, box, ch0, ch1, (s) => s.q72_m3s ?? s.q_m3s, qScale.min, qScale.max, 1);
+              const q24Band = bandPoly(
+                stations,
+                box,
+                ch0,
+                ch1,
+                (s) => s.q24_lo ?? s.q24_m3s,
+                (s) => s.q24_hi ?? s.q24_m3s,
+                qScale.min,
+                qScale.max
+              );
+              const yRain = (v: number) => yOf(v, 0, rainMax, box);
+              const rainTicks = ticks(0, rainMax, 4);
               const cx = hover ? xOf(hover.chainage_m, ch0, ch1, box) : 0;
+              const rainRects: React.ReactNode[] = [];
+              const step = Math.max(1, Math.round(stations.length / 400));
+              for (let i = 0; i < stations.length; i += step) {
+                const r = rains[i] ?? 0;
+                if (r <= 0) continue;
+                const x = xOf(stations[i].chainage_m, ch0, ch1, box);
+                const xNext = xOf(stations[Math.min(i + step, stations.length - 1)].chainage_m, ch0, ch1, box);
+                const w = Math.max(1.1, xNext - x);
+                const y1 = yRain(r);
+                const y0 = yRain(0);
+                rainRects.push(
+                  <rect key={`r-${i}`} x={x} y={y1} width={w} height={Math.max(0, y0 - y1)} className="nt-rain-bar" />
+                );
+              }
               return (
                 <>
                   {qScale.ticks.map((v) => (
@@ -231,12 +287,23 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
                       </text>
                     </g>
                   ))}
+                  {rainTicks.map((v) => (
+                    <text
+                      key={`rr-${v}`}
+                      x={box.x0 + box.w + 6}
+                      y={yRain(v) + 4}
+                      className="nt-axis-r"
+                      textAnchor="start"
+                    >
+                      {fmtTick(v, rainMax / 4)}
+                    </text>
+                  ))}
                   <rect x={box.x0} y={box.y0} width={box.w} height={box.h} className="nt-frame" />
-                  {qFill ? <path d={qFill} className="nt-qnow-fill" /> : null}
+                  {rainRects}
+                  {q24Band ? <path d={q24Band} className="nt-q24-band" /> : null}
                   <path d={q24} className="nt-q24" />
                   <path d={q72} className="nt-q72" />
                   <path d={qNow} className="nt-qnow" />
-                  <line x1={box.x0} x2={box.x0 + box.w} y1={rainY} y2={rainY} className="nt-rain" />
                   {chTicks.map((ch, i) => (
                     <text
                       key={ch}
@@ -267,7 +334,7 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
       >
         <div className="nt-stage-stats">
           <div>
-            <span>River stage now</span>
+            <span>{clockLabel === 'LIVE' ? 'River stage now' : `River stage (${clockLabel})`}</span>
             <b>{(weak?.stage_m ?? stage).toFixed(2)} m WSE</b>
           </div>
           <div>

@@ -88,6 +88,10 @@ export class ChainageLayer {
     this.applyHeights();
   }
 
+  public collectSprites(): THREE.Sprite[] {
+    return this.labels.map((l) => l.sprite);
+  }
+
   public dispose() {
     this.ribbon?.geometry.dispose();
     (this.ribbon?.material as THREE.Material | undefined)?.dispose();
@@ -215,24 +219,22 @@ export class ChainageLayer {
   private addLabel(text: string, i: number) {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d')!;
-    ctx.font = '600 32px system-ui, Segoe UI, sans-serif';
-    const w = Math.ceil(ctx.measureText(text).width) + 20;
+    ctx.font = '600 20px system-ui, Segoe UI, sans-serif';
+    const w = Math.ceil(ctx.measureText(text).width) + 12;
     canvas.width = w;
-    canvas.height = 40;
-    ctx.font = '600 32px system-ui, Segoe UI, sans-serif';
-    ctx.fillStyle = 'rgba(28, 18, 4, 0.72)';
-    ctx.beginPath();
-    ctx.roundRect(0, 0, w, 40, 8);
-    ctx.fill();
-    ctx.fillStyle = '#fde68a';
+    canvas.height = 28;
+    ctx.font = '600 20px system-ui, Segoe UI, sans-serif';
+    ctx.fillStyle = 'rgba(10, 26, 36, 0.45)';
+    ctx.fillRect(0, 0, w, 28);
+    ctx.fillStyle = '#f1f5f9';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 10, 21);
+    ctx.fillText(text, 6, 15);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false });
     const sprite = new THREE.Sprite(mat);
     sprite.center.set(0.5, 0);
-    sprite.scale.set(0.016 * (w / 40), 0.016, 1);
+    sprite.scale.set(0.013 * (w / 28), 0.013, 1);
     sprite.renderOrder = 21;
     sprite.name = `Chainage:${text}`;
     const p = this.payload.points[i];

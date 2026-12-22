@@ -20,21 +20,36 @@ export interface WrdPimpalgaonRow {
   fetchTimestamp: string;
 }
 
-export function levelFromGrossMcm(curve: StoragePoint[] | undefined, grossMcm: number): number | null {
-  if (!curve?.length || !Number.isFinite(grossMcm)) return null;
-  const pts = [...curve].sort((a, b) => a.volume_mcm - b.volume_mcm);
-  if (grossMcm <= pts[0].volume_mcm) return pts[0].elevation;
+function lerpCurve(
+  curve: StoragePoint[] | undefined,
+  key: 'volume_mcm',
+  x: number,
+  pick: (p: StoragePoint) => number
+): number | null {
+  if (!curve?.length || !Number.isFinite(x)) return null;
+  const pts = [...curve].sort((a, b) => a[key] - b[key]);
+  if (x <= pts[0][key]) return pick(pts[0]);
   const last = pts[pts.length - 1];
-  if (grossMcm >= last.volume_mcm) return last.elevation;
+  if (x >= last[key]) return pick(last);
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i];
     const b = pts[i + 1];
-    if (grossMcm >= a.volume_mcm && grossMcm <= b.volume_mcm) {
-      const t = (grossMcm - a.volume_mcm) / Math.max(1e-9, b.volume_mcm - a.volume_mcm);
-      return a.elevation + t * (b.elevation - a.elevation);
+    if (x >= a[key] && x <= b[key]) {
+      const t = (x - a[key]) / Math.max(1e-9, b[key] - a[key]);
+      return pick(a) + t * (pick(b) - pick(a));
     }
   }
-  return last.elevation;
+  return pick(last);
+}
+
+export function levelFromGrossMcm(curve: StoragePoint[] | undefined, grossMcm: number): number | null {
+  return lerpCurve(curve, 'volume_mcm', grossMcm, (p) => p.elevation);
+}
+
+/** Lake area on the model storage curve at today's WRD gross storage. */
+export function areaFromGrossMcm(curve: StoragePoint[] | undefined, grossMcm: number): number | null {
+  const ha = lerpCurve(curve, 'volume_mcm', grossMcm, (p) => p.area_ha);
+  return ha == null ? null : Math.round(ha * 100) / 100;
 }
 
 export function wrdRowToTelemetry(
@@ -42,9 +57,22 @@ export function wrdRowToTelemetry(
   curve: StoragePoint[] | undefined,
   fallback: LiveTelemetry | undefined
 ): LiveTelemetry {
+  // Gross from WRD is dead + live; level is the storage-curve elevation for that volume
+  // so 3D water height matches capacity, today's depth, and empty live storage.
+  const volumeMcm = Number.isFinite(row.todayGross_mcm)
+    ? row.todayGross_mcm
+    : row.designedDead_mcm + row.todayLive_mcm;
   const level =
-    levelFromGrossMcm(curve, row.todayGross_mcm) ??
+    levelFromGrossMcm(curve, volumeMcm) ??
     fallback?.reportedLevel_m ??
+    0;
+  const deadLevel =
+    levelFromGrossMcm(curve, row.designedDead_mcm) ??
+    fallback?.deadLevel_m ??
+    0;
+  const fullLevel =
+    levelFromGrossMcm(curve, row.designedGross_mcm) ??
+    fallback?.fullLevel_m ??
     0;
   return {
     damId: 'pimpalgaon',
@@ -52,10 +80,12 @@ export function wrdRowToTelemetry(
     reportedStorage_Hamts: Math.round(row.todayGross_mcm * 10000) / 100,
     reportedStorage_MCM: row.todayGross_mcm,
     liveStorage_MCM: row.todayLive_mcm,
+    designedLive_MCM: row.designedLive_mcm,
+    designedGross_MCM: row.designedGross_mcm,
     livePercent: row.todayLivePercent,
     lastYearLivePercent: row.lastYearLivePercent,
-    deadLevel_m: fallback?.deadLevel_m ?? 0,
-    fullLevel_m: fallback?.fullLevel_m ?? 0,
+    deadLevel_m: Math.round(deadLevel * 100) / 100,
+    fullLevel_m: Math.round(fullLevel * 100) / 100,
     maxStorage_Hamts: Math.round(row.designedGross_mcm * 10000) / 100,
     discharge_cumecs: fallback?.discharge_cumecs ?? 0,
     lastObservation: `${row.date} ${row.time} IST`,

@@ -269,7 +269,7 @@ export class TerrainMesh {
       metalness: 0.02,
       wireframe: false,
       flatShading: false,
-      side: THREE.FrontSide,
+      side: THREE.DoubleSide,
       // Avoid black crack silhouettes from back-face seams at the shoreline
       polygonOffset: true,
       polygonOffsetFactor: 1,
@@ -497,9 +497,20 @@ export class TerrainMesh {
     this.terrainMaterial.needsUpdate = true;
   }
 
-  public setTerrainVisible(visible: boolean) {
-    this.options.terrainVisible = visible;
-    this.terrainMesh.visible = visible;
+  public setTerrainVisible(_visible: boolean) {
+    this.options.terrainVisible = true;
+    this.terrainMesh.visible = true;
+  }
+
+  /** Lowest scene Y of the DEM (after exaggeration). Camera must stay above this. */
+  public minSceneY(): number {
+    return this.toSceneY(this.data.dem.minElevation);
+  }
+
+  public sceneYAt(x: number, z: number): number | null {
+    const e = this.sampleVisualSurfaceElevation(x, z);
+    if (e == null) return null;
+    return this.toSceneY(e, undefined, x, z);
   }
 
   public setBedVisible(visible: boolean) {

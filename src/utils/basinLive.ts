@@ -11,10 +11,11 @@ const NADITWIN_PATHS = {
   hydrograph: `/api/hydrograph?river=${NADITWIN_RIVER}`
 };
 
-/** Same clock NADITWIN uses: picker date + hour as UTC (`…T11:00:00Z`). */
+/** Picker date + hour on the India clock (`…T11:00:00+05:30`), same as the twin. */
 export function nadiAtIso(dateYmd: string, hourHmm: string): string {
   const hh = hourHmm.slice(0, 2).padStart(2, '0');
-  return `${dateYmd}T${hh}:00:00Z`;
+  const mm = /^\d{2}:\d{2}/.test(hourHmm) ? hourHmm.slice(3, 5) : '00';
+  return `${dateYmd}T${hh}:${mm}:00+05:30`;
 }
 
 export interface BasinClimate {
@@ -57,6 +58,13 @@ export interface GlofasReach {
   widthAlong?: number[];
   velAlong?: number[];
   marginAlong?: number[];
+  rainAlong?: number[];
+  q24p10Along?: number[];
+  q24p90Along?: number[];
+  q72p10Along?: number[];
+  q72p90Along?: number[];
+  qUp?: number | null;
+  qOutlet?: number | null;
 }
 
 function sumSlice(arr: number[], from: number, to: number): number {
@@ -305,7 +313,7 @@ function climateFromNadi(
     rainNowMmH: asQ(w.rain_now_mmh) ?? 0,
     rainPast24Mm: asQ(w.rain_past_24h_mm) ?? 0,
     rainNext24Mm: asQ(w.rain_next_24h_mm) ?? 0,
-    source: 'live'
+    source: mode === 'historic' ? `historic · ${stamp.slice(0, 10)}` : 'live'
   };
 }
 
@@ -334,7 +342,7 @@ export function qAtChainage(feed: GlofasReach | null | undefined, chainageM: num
 export async function fetchNadiTwinReach(opts?: { at?: string }): Promise<GlofasReach> {
   const at = opts?.at;
   const cacheKey = at ?? 'live';
-  if (nadiCache && nadiCache.key === cacheKey && Date.now() - nadiCache.at < 20_000 && nadiCache.value.ok) {
+  if (!at && nadiCache && nadiCache.key === cacheKey && Date.now() - nadiCache.at < 20_000 && nadiCache.value.ok) {
     return nadiCache.value;
   }
   const stamp = at ?? new Date().toISOString();
@@ -371,30 +379,35 @@ export async function fetchNadiTwinReach(opts?: { at?: string }): Promise<Glofas
   const q72Along = numList(st.q72);
   const peakAlong = numList(st.q_peak72);
   const chainageM = numList(st.chainage_m);
-  const qNow =
-    asQ(qAlong[0]) ??
-    asQ(first?.q_now) ??
+  const qOutlet =
+    asQ(qAlong[qAlong.length - 1]) ??
+    asQ(last?.q_now) ??
     asQ((json.outlet_check as { model_outlet_m3s?: number } | undefined)?.model_outlet_m3s);
+  const qUp =
+    asQ((first as { components?: { upstream_inflow?: number } } | undefined)?.components?.upstream_inflow) ??
+    asQ(qAlong[0]) ??
+    asQ(first?.q_now);
+  const qNow = qUp ?? qOutlet;
   if (qNow == null) {
     if (nadiCache?.key === cacheKey && nadiCache.value.ok) return nadiCache.value;
     return empty;
   }
-  const f24 = first?.forecast?.['24'] ?? last?.forecast?.['24'];
-  const f72 = first?.forecast?.['72'] ?? last?.forecast?.['72'];
+  const f24 = last?.forecast?.['24'] ?? first?.forecast?.['24'];
+  const f72 = last?.forecast?.['72'] ?? first?.forecast?.['72'];
   const peaks = segs.map((s) => asQ(s.q_peak_72h_median)).filter((v): v is number => v != null);
   const value: GlofasReach = {
     ok: true,
     fetchedAt: stamp,
     qNow,
-    q24: asQ(q24Along[0]) ?? asQ(f24?.p50) ?? qNow,
-    q72: asQ(q72Along[0]) ?? asQ(f72?.p50) ?? qNow,
-    peak72: asQ(peakAlong[0]) ?? (peaks.length ? Math.max(...peaks) : qNow),
+    q24: asQ(q24Along[q24Along.length - 1]) ?? asQ(f24?.p50) ?? qNow,
+    q72: asQ(q72Along[q72Along.length - 1]) ?? asQ(f72?.p50) ?? qNow,
+    peak72: asQ(peakAlong[peakAlong.length - 1]) ?? (peaks.length ? Math.max(...peaks) : qNow),
     p10_24: asQ(f24?.p10),
     p90_24: asQ(f24?.p90),
     p10_72: asQ(f72?.p10),
     p90_72: asQ(f72?.p90),
     members: 51,
-    source: 'live',
+    source: at ? 'historic' : 'live',
     climate: climateFromNadi(json.weather as Record<string, unknown> | undefined, stamp, at ? 'historic' : 'live'),
     chainageM,
     qAlong,
@@ -406,7 +419,14 @@ export async function fetchNadiTwinReach(opts?: { at?: string }): Promise<Glofas
     dangerAlong: numList(st.danger_level),
     widthAlong: numList(st.width_m),
     velAlong: numList(st.velocity_ms),
-    marginAlong: numList(st.margin_m)
+    marginAlong: numList(st.margin_m),
+    rainAlong: numList(st.rain_now_mmh),
+    q24p10Along: numList(st.q24_p10),
+    q24p90Along: numList(st.q24_p90),
+    q72p10Along: numList(st.q72_p10),
+    q72p90Along: numList(st.q72_p90),
+    qUp,
+    qOutlet
   };
   nadiCache = { at: Date.now(), key: cacheKey, value };
   return value;

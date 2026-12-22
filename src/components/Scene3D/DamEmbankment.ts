@@ -1028,11 +1028,12 @@ export class DamEmbankment {
     }
 
     const mid = rings[Math.floor(rings.length / 2)];
-    const nameSprite = this.titleLabel(g.name || 'Pimpalgaon Joga Dam');
+    const damTitle = g.name || 'Pimpalgaon Joga Dam';
+    const nameSprite = this.titleLabel(damTitle);
     nameSprite.position.set(
-      mid.pts[iCrestDS].x + mid.dx * 14,
-      sy(crest) + 32,
-      mid.pts[iCrestDS].z + mid.dz * 14
+      mid.pts[iCrestDS].x + mid.dx * 18,
+      sy(crest) + 48,
+      mid.pts[iCrestDS].z + mid.dz * 18
     );
     this.group.add(nameSprite);
 
@@ -1101,7 +1102,7 @@ export class DamEmbankment {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
       map: tex, depthTest: false, transparent: true, sizeAttenuation: false, opacity: 0.95
     }));
-    const h = 0.032;
+    const h = 0.042;
     sprite.scale.set(h * (canvas.width / canvas.height), h, 1);
     sprite.renderOrder = 32;
     sprite.userData = { isDam: true, component: 'dam_name' };

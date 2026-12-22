@@ -13,6 +13,7 @@ interface ChainageNavigatorProps {
   onChange: (m: number) => void;
   landmarks: ChainageLandmark[];
   nearbyName?: string | null;
+  caption?: string | null;
   part?: 'top' | 'rail' | 'all';
 }
 
@@ -22,6 +23,7 @@ export const ChainageNavigator: React.FC<ChainageNavigatorProps> = ({
   onChange,
   landmarks,
   nearbyName,
+  caption,
   part = 'all'
 }) => {
   const min = payload.points[0]?.chainage_m ?? 0;
@@ -134,7 +136,7 @@ export const ChainageNavigator: React.FC<ChainageNavigatorProps> = ({
   };
 
   const top = (
-      <div className="ch-nav-top">
+      <div className="ch-nav-top hud-glass">
         <button
           type="button"
           className="ch-nav-arrow"
@@ -148,7 +150,7 @@ export const ChainageNavigator: React.FC<ChainageNavigatorProps> = ({
         </button>
         <div className="ch-nav-readout">
           <strong>{formatChainage(value)}</strong>
-          {nearbyName ? <em>{nearbyName}</em> : null}
+          <em>{caption || nearbyName || 'Pimpalgaon Joge Dam'}</em>
         </div>
         <button
           type="button"

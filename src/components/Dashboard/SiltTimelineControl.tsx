@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { Play, Pause, Calendar, Layers, Activity, ChevronRight, BarChart2 } from 'lucide-react';
 import { SiltSeriesPayload, SiltVisualMode, SiltMonthRecord } from '../../types/silt';
+import { siltMonthDelta } from '../../utils/siltMonthDelta';
 
 interface SiltTimelineControlProps {
   siltData: SiltSeriesPayload;
@@ -34,6 +35,8 @@ export const SiltTimelineControl: React.FC<SiltTimelineControlProps> = ({
   const months = siltData.timeline;
   const currentRecord: SiltMonthRecord = siltData.months[activeMonth] || siltData.months[siltData.activeDefaultMonth];
   const isPeakMonth = months.some(m => m.key === currentRecord.key && m.isPeak);
+  const isSimulatedMonth = Boolean(currentRecord.simulated || months.find(m => m.key === currentRecord.key)?.simulated);
+  const vsPrev = siltMonthDelta(siltData, currentRecord.key);
 
   // Autoplay through months
   useEffect(() => {
@@ -124,13 +127,33 @@ export const SiltTimelineControl: React.FC<SiltTimelineControlProps> = ({
                   Peak Deposition
                 </span>
               )}
+              {isSimulatedMonth && (
+                <span className="badge badge-simulated" title="No usable satellite scene this month; interpolated from June and October">
+                  SIMULATED
+                </span>
+              )}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 12, marginTop: 2 }}>
+            <div style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 12, marginTop: 2, flexWrap: 'wrap' }}>
               <span>Volume: <strong style={{ color: '#fbbf24' }}>{currentRecord.totalSiltVolumeM3.toLocaleString()} m³</strong> ({currentRecord.totalSiltVolumeMCM} MCM)</span>
               <span>•</span>
-              <span>Water Area: <strong style={{ color: '#38bdf8' }}>{currentRecord.waterAreaHa.toFixed(1)} ha</strong></span>
+              {vsPrev ? (
+                <span>
+                  vs {vsPrev.prevLabel}: <strong style={{ color: vsPrev.color }}>{vsPrev.volumeText}</strong>
+                  {' '}
+                  <strong style={{ color: vsPrev.color }}>({vsPrev.percentText})</strong>
+                  {vsPrev.lowPts !== null && (
+                    <>
+                      {' · '}Low {currentRecord.classificationBreakdown.low.percent}%
+                      {' '}
+                      ({vsPrev.lowPts > 0 ? '+' : ''}{vsPrev.lowPts} pts)
+                    </>
+                  )}
+                </span>
+              ) : (
+                <span>First month in series</span>
+              )}
               <span>•</span>
-              <span>Mean Silt Score: <strong style={{ color: '#e2e8f0' }}>{currentRecord.meanSiltScore.toFixed(3)}</strong></span>
+              <span>Water Area: <strong style={{ color: '#38bdf8' }}>{currentRecord.waterAreaHa.toFixed(1)} ha</strong></span>
             </div>
           </div>
         </div>
@@ -207,6 +230,10 @@ export const SiltTimelineControl: React.FC<SiltTimelineControlProps> = ({
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${months.length}, 1fr)`, gap: 4, flex: 1 }}>
           {months.map(m => {
             const isSelected = m.key === activeMonth;
+            const d = siltMonthDelta(siltData, m.key);
+            const title = d
+              ? `${m.fullName} | ${Math.round(m.volumeM3).toLocaleString()} m³ | ${d.volumeText} (${d.percentText})`
+              : `${m.fullName} | ${Math.round(m.volumeM3).toLocaleString()} m³`;
             return (
               <button
                 key={m.key}
@@ -225,16 +252,19 @@ export const SiltTimelineControl: React.FC<SiltTimelineControlProps> = ({
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 2,
+                  gap: 1,
                   transition: 'all 0.15s ease'
                 }}
-                title={`${m.fullName} | Vol: ${m.volumeM3.toLocaleString()} m3 | Water: ${m.waterAreaHa} ha`}
+                title={title}
               >
                 <span style={{ fontSize: 11, fontWeight: isSelected ? 700 : 500 }}>
                   {m.month}
                 </span>
                 <span style={{ fontSize: 9, fontFamily: 'var(--font-mono)', opacity: 0.85 }}>
                   {m.volumeM3 > 0 ? `${Math.round(m.volumeM3 / 1000)}k` : '—'}
+                </span>
+                <span style={{ fontSize: 8, fontFamily: 'var(--font-mono)', fontWeight: 700, color: d ? d.color : '#64748b' }}>
+                  {d ? d.chipText : '—'}
                 </span>
               </button>
             );

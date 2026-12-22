@@ -10,8 +10,13 @@ export interface ChainageStation {
   inTank: boolean;
   q_m3s: number;
   q24_m3s?: number;
+  q24_lo?: number;
+  q24_hi?: number;
   q72_m3s?: number;
+  q72_lo?: number;
+  q72_hi?: number;
   peak72_m3s?: number;
+  rain_now_mmh?: number;
   width_m?: number;
   velocity_ms?: number;
   depth_m?: number;
@@ -288,6 +293,42 @@ export function decorateReachStation(
     margin_m: margin,
     zone
   };
+}
+
+export type MarginKmBand = {
+  km0: number;
+  km1: number;
+  last: boolean;
+  count: number;
+  weak: ChainageStation;
+  zone: NonNullable<ChainageStation['zone']>;
+  margin_m: number;
+};
+
+/** One card per 1 km, using the weakest (lowest margin) station in that kilometre. */
+export function marginKmBands(stations: ChainageStation[]): MarginKmBand[] {
+  if (!stations.length) return [];
+  const maxM = stations[stations.length - 1].chainage_m;
+  const lastKm = Math.floor(maxM / 1000);
+  const bins = new Map<number, ChainageStation[]>();
+  for (const s of stations) {
+    const k = Math.min(lastKm, Math.floor(s.chainage_m / 1000));
+    const list = bins.get(k) ?? [];
+    list.push(s);
+    bins.set(k, list);
+  }
+  return [...bins.keys()]
+    .sort((a, b) => a - b)
+    .map((k) => {
+      const list = bins.get(k) ?? [];
+      const weak = list.reduce((w, s) => ((s.margin_m ?? 99) < (w.margin_m ?? 99) ? s : w), list[0]);
+      const last = k === lastKm;
+      const km1 = last ? Math.round(maxM / 100) / 10 : k + 1;
+      const margin = weak.margin_m ?? 0;
+      const zone: MarginKmBand['zone'] =
+        weak.zone ?? (margin <= 0 ? 'DANGER' : margin <= 0.7 ? 'WARNING' : margin <= 1.7 ? 'WATCH' : 'SAFE');
+      return { km0: k, km1, last, count: list.length, weak, zone, margin_m: margin };
+    });
 }
 
 export function kmStations(stations: ChainageStation[]): ChainageStation[] {

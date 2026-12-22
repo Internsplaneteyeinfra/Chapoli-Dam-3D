@@ -297,6 +297,13 @@ export class VegetationLayer {
     this.updateMatrices();
   }
 
+  public setBasinExaggeration(bx: number | null) {
+    const next = bx != null && bx > 1 ? bx : null;
+    if (this.options.basinExaggeration === next) return;
+    this.options.basinExaggeration = next;
+    this.updateMatrices();
+  }
+
   public setVisible(visible: boolean) {
     this.options.visible = visible;
     this.group.visible = visible;

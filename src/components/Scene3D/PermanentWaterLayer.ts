@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { WaterDepthPayload } from '../../types/waterDepth';
+import { ChapoliData } from '../../types/reservoir';
+import { WaterDepthPayload, sampleWaterWetness } from '../../types/waterDepth';
 import { elevationToSceneY } from '../../utils/coordinates';
 
 export interface PermanentWaterLayerOptions {
@@ -14,6 +15,13 @@ export interface PermanentWaterLayerOptions {
   verticalDatum?: number;
   waterRefLevel?: number | null;
   basinExaggeration?: number | null;
+  /**
+   * When set, the wet surface is flooded to the DEM shoreline (cells below water level
+   * in the basin / connected to satellite water) so the lake meets the river banks.
+   */
+  floodTerrain?: ChapoliData | null;
+  /** WRD / storage-curve lake area (ha). Shoreline is fitted so 3D water matches filled vs empty. */
+  targetAreaHa?: number | null;
 }
 
 // Body colours: light blue at the surface edge fading to deep navy at the bottom
@@ -116,7 +124,7 @@ export class PermanentWaterLayer {
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
-      side: THREE.FrontSide
+      side: THREE.DoubleSide
     });
 
     this.bodyMaterial = new THREE.MeshStandardMaterial({
@@ -237,16 +245,305 @@ export class PermanentWaterLayer {
     );
   }
 
+  /** Keep water on the reservoir side of the dam axis (same clip as WaterSurface). */
+  private onReservoirSide(x: number, z: number, data: ChapoliData): boolean {
+    const dam = data.dam_geometry;
+    if (!dam) return true;
+    const cl = dam.centreline_local;
+    const margin = Math.max(5, (dam.crestWidth_m || 8) * 0.5 + 1.5);
+    if (cl && cl.length >= 2) {
+      let bestD = Infinity;
+      let bestSide = 0;
+      for (let i = 0; i < cl.length - 1; i++) {
+        const [ax, az] = cl[i];
+        const [bx, bz] = cl[i + 1];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const len2 = dx * dx + dz * dz || 1;
+        let t = ((x - ax) * dx + (z - az) * dz) / len2;
+        t = Math.max(0, Math.min(1, t));
+        const px = ax + t * dx;
+        const pz = az + t * dz;
+        const d = Math.hypot(x - px, z - pz);
+        if (d < bestD) {
+          bestD = d;
+          const segLen = Math.sqrt(len2) || 1;
+          bestSide = (dx * (z - az) - dz * (x - ax)) / segLen;
+        }
+      }
+      const [nx, nz] = cl[0];
+      const [sx, sz] = cl[cl.length - 1];
+      const ax = sx - nx;
+      const az = sz - nz;
+      const originSide = ax * (0 - nz) - az * (0 - nx);
+      return bestSide * Math.sign(originSide || 1) >= -margin;
+    }
+    const [nx, nz] = dam.northAbutmentLocal;
+    const [sx, sz] = dam.southAbutmentLocal;
+    const ax = sx - nx;
+    const az = sz - nz;
+    const len = Math.hypot(ax, az) || 1;
+    const side = (ax * (z - nz) - az * (x - nx)) / len;
+    const originSide = ax * (0 - nz) - az * (0 - nx);
+    return side * Math.sign(originSide) >= -margin;
+  }
+
+  /**
+   * Smooth water lid: marching-squares along the live-storage contour (not DEM pixels).
+   * Iso is nudged so surface area matches WRD lake area (filled vs empty).
+   */
+  private rebuildDemFloodSurface(topY: number) {
+    const data = this.options.floodTerrain;
+    if (!data?.cells?.length) {
+      this.rebuildWetSurface(topY);
+      return;
+    }
+    const { width: W, height: H } = data.dem;
+    const cells = data.cells;
+    const wl = this.options.waterLevel;
+    const elevOf = (i: number): number | null => {
+      const c = cells[i];
+      if (!c?.isValid || c.elevation == null) return null;
+      return c.elevation;
+    };
+
+    const seedAt = (iso: number, flooded: Uint8Array) => {
+      flooded.fill(0);
+      for (let i = 0; i < cells.length; i++) {
+        const e = elevOf(i);
+        if (e == null || e > iso) continue;
+        const c = cells[i];
+        if (c.inTank || sampleWaterWetness(this.wd, c.localX, c.localZ) > 0.12) flooded[i] = 1;
+      }
+      for (let iter = 0; iter < 8; iter++) {
+        let grew = false;
+        for (let r = 0; r < H; r++) {
+          for (let c = 0; c < W; c++) {
+            const i = r * W + c;
+            if (flooded[i]) continue;
+            const e = elevOf(i);
+            if (e == null || e > iso) continue;
+            const n =
+              (r > 0 && flooded[i - W]) ||
+              (r < H - 1 && flooded[i + W]) ||
+              (c > 0 && flooded[i - 1]) ||
+              (c < W - 1 && flooded[i + 1]);
+            if (n) {
+              flooded[i] = 1;
+              grew = true;
+            }
+          }
+        }
+        if (!grew) break;
+      }
+    };
+
+    const b = this.wd.bbox.local;
+    const uvAt = (x: number, z: number) => {
+      const u = Math.min(1, Math.max(0, (x - b.minX) / (b.width || 1)));
+      const v = Math.min(1, Math.max(0, 1 - (z - b.minZ) / (b.depth || 1)));
+      return [u, v] as const;
+    };
+
+    const floodBuf = new Uint8Array(W * H);
+    const meshAt = (iso: number, write: boolean) => {
+      seedAt(iso, floodBuf);
+      const flooded = floodBuf;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      let areaM2 = 0;
+      const push = (x: number, z: number) => {
+        const [u, v] = uvAt(x, z);
+        positions.push(x, topY, z);
+        uvs.push(u, v);
+        return (positions.length / 3) - 1;
+      };
+      const triArea = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number) =>
+        0.5 * ((bx - ax) * (cz - az) - (cx - ax) * (bz - az));
+
+      type Pt = { x: number; z: number; e: number | null; wet: boolean };
+      for (let r = 0; r < H - 1; r++) {
+        for (let c = 0; c < W - 1; c++) {
+          const i00 = r * W + c;
+          const i10 = i00 + 1;
+          const i01 = i00 + W;
+          const i11 = i01 + 1;
+          if (!(flooded[i00] || flooded[i10] || flooded[i01] || flooded[i11])) continue;
+          const q = [cells[i00], cells[i10], cells[i11], cells[i01]];
+          if (!q[0]?.isValid || !q[1]?.isValid || !q[2]?.isValid || !q[3]?.isValid) continue;
+          const qx = (q[0].localX + q[1].localX + q[2].localX + q[3].localX) / 4;
+          const qz = (q[0].localZ + q[1].localZ + q[2].localZ + q[3].localZ) / 4;
+          if (!this.onReservoirSide(qx, qz, data)) continue;
+
+          const ids = [i00, i10, i11, i01];
+          const corners: Pt[] = ids.map((id, k) => {
+            const e = elevOf(id);
+            return {
+              x: q[k].localX,
+              z: q[k].localZ,
+              e,
+              wet: !!flooded[id] && e != null && e <= iso
+            };
+          });
+          if (!corners.some((p) => p.wet)) continue;
+
+          const poly: { x: number; z: number }[] = [];
+          for (let k = 0; k < 4; k++) {
+            const a = corners[k];
+            const d = corners[(k + 1) % 4];
+            if (a.wet) poly.push({ x: a.x, z: a.z });
+            if (a.wet !== d.wet) {
+              let t = 0.5;
+              if (a.e != null && d.e != null && Math.abs(d.e - a.e) > 1e-4) {
+                t = Math.min(1, Math.max(0, (iso - a.e) / (d.e - a.e)));
+              }
+              poly.push({ x: a.x + (d.x - a.x) * t, z: a.z + (d.z - a.z) * t });
+            }
+          }
+          if (poly.length < 3) continue;
+          for (let k = 1; k < poly.length - 1; k++) {
+            const a = poly[0];
+            const d = poly[k];
+            const e = poly[k + 1];
+            const signed = triArea(a.x, a.z, d.x, d.z, e.x, e.z);
+            areaM2 += Math.abs(signed);
+            if (!write) continue;
+            const ia = push(a.x, a.z);
+            const ib = signed >= 0 ? push(d.x, d.z) : push(e.x, e.z);
+            const ic = signed >= 0 ? push(e.x, e.z) : push(d.x, d.z);
+            indices.push(ia, ib, ic);
+          }
+        }
+      }
+      return { positions, uvs, indices, areaHa: areaM2 / 10_000 };
+    };
+
+    const target = this.options.targetAreaHa;
+    let iso = wl;
+    if (target != null && target > 0) {
+      const aWl = meshAt(wl, false).areaHa;
+      if (aWl > 0 && Math.abs(aWl - target) / target > 0.06) {
+        let lo = wl - 4;
+        let hi = wl + 2;
+        for (let i = 0; i < 10; i++) {
+          iso = (lo + hi) / 2;
+          const a = meshAt(iso, false).areaHa;
+          if (a > target) hi = iso;
+          else lo = iso;
+        }
+        iso = (lo + hi) / 2;
+      }
+    }
+
+    const built = meshAt(iso, true);
+    this.surface.geometry.dispose();
+    if (built.positions.length === 0) {
+      this.rebuildWetSurface(topY);
+      return;
+    }
+    const smoothed = this.weldAndSmoothShore(built.positions, built.uvs, built.indices, topY);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(smoothed.positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(smoothed.uvs, 2));
+    geo.setIndex(smoothed.indices);
+    geo.computeVertexNormals();
+    this.surface.geometry = geo;
+    this.surface.position.y = 0;
+  }
+
+  /** Weld duplicate shoreline verts and Laplacian-smooth the rim so banks read as a lake, not a grid. */
+  private weldAndSmoothShore(
+    positions: number[],
+    uvs: number[],
+    indices: number[],
+    topY: number
+  ) {
+    const keyOf = (i: number) =>
+      `${Math.round(positions[i * 3] * 25)},${Math.round(positions[i * 3 + 2] * 25)}`;
+    const remap: number[] = new Array(positions.length / 3);
+    const px: number[] = [];
+    const pz: number[] = [];
+    const pu: number[] = [];
+    const pv: number[] = [];
+    const seen = new Map<string, number>();
+    for (let i = 0; i < positions.length / 3; i++) {
+      const k = keyOf(i);
+      let id = seen.get(k);
+      if (id === undefined) {
+        id = px.length;
+        seen.set(k, id);
+        px.push(positions[i * 3]);
+        pz.push(positions[i * 3 + 2]);
+        pu.push(uvs[i * 2]);
+        pv.push(uvs[i * 2 + 1]);
+      }
+      remap[i] = id;
+    }
+    const idx: number[] = [];
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = remap[indices[i]];
+      const b = remap[indices[i + 1]];
+      const c = remap[indices[i + 2]];
+      if (a === b || b === c || a === c) continue;
+      idx.push(a, b, c);
+    }
+    const n = px.length;
+    const adj: number[][] = Array.from({ length: n }, () => []);
+    const addE = (a: number, b: number) => {
+      if (!adj[a].includes(b)) adj[a].push(b);
+      if (!adj[b].includes(a)) adj[b].push(a);
+    };
+    for (let i = 0; i < idx.length; i += 3) {
+      addE(idx[i], idx[i + 1]);
+      addE(idx[i + 1], idx[i + 2]);
+      addE(idx[i + 2], idx[i]);
+    }
+    for (let pass = 0; pass < 3; pass++) {
+      const nx = px.slice();
+      const nz = pz.slice();
+      for (let i = 0; i < n; i++) {
+        if (adj[i].length === 0 || adj[i].length >= 6) continue; // rim only
+        let sx = 0;
+        let sz = 0;
+        for (const j of adj[i]) {
+          sx += px[j];
+          sz += pz[j];
+        }
+        nx[i] = px[i] * 0.35 + (sx / adj[i].length) * 0.65;
+        nz[i] = pz[i] * 0.35 + (sz / adj[i].length) * 0.65;
+      }
+      for (let i = 0; i < n; i++) {
+        px[i] = nx[i];
+        pz[i] = nz[i];
+      }
+    }
+    const outP = new Float32Array(n * 3);
+    const outUv = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      outP[i * 3] = px[i];
+      outP[i * 3 + 1] = topY;
+      outP[i * 3 + 2] = pz[i];
+      outUv[i * 2] = pu[i];
+      outUv[i * 2 + 1] = pv[i];
+    }
+    return { positions: outP, uvs: outUv, indices: idx };
+  }
+
   /** Rebuild the extruded water walls for the current level, depth scale and exaggeration. */
   private rebuild() {
     const topY = this.sceneY(this.options.waterLevel);
-    this.rebuildWetSurface(topY);
+    if (this.options.floodTerrain) this.rebuildDemFloodSurface(topY);
+    else this.rebuildWetSurface(topY);
 
     if (this.body) {
       this.group.remove(this.body);
       this.body.geometry.dispose();
       this.body = null;
     }
+
+    // DEM-flooded lid already meets the banks — satellite cell walls read as hanging bars.
+    if (this.options.floodTerrain) return;
 
     const { width: W, height: H } = this.wd.gridDimensions;
     const grid = this.wd.waterGrid;
@@ -321,11 +618,15 @@ export class PermanentWaterLayer {
 
   public setWaterLevel(level: number) {
     if (this.options.waterLevel === level) return;
-    const prevY = this.sceneY(this.options.waterLevel);
     this.options.waterLevel = level;
-    const nextY = this.sceneY(level);
-    this.surface.position.y += nextY - prevY;
-    if (this.bodyVisible) this.rebuild();
+    this.rebuild();
+  }
+
+  public setTargetAreaHa(areaHa: number | null) {
+    const next = areaHa != null && areaHa > 0 ? areaHa : null;
+    if (this.options.targetAreaHa === next) return;
+    this.options.targetAreaHa = next;
+    this.rebuild();
   }
 
   public setDepthScale(scale: number) {

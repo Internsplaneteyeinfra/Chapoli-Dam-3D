@@ -110,6 +110,10 @@ export interface LiveTelemetry {
   fetchTimestamp: string;
   /** Live (usable) storage reported today, Mcum */
   liveStorage_MCM?: number;
+  /** Designed live capacity from the same bulletin, Mcum */
+  designedLive_MCM?: number;
+  /** Designed gross capacity from the same bulletin, Mcum */
+  designedGross_MCM?: number;
   /** Live storage as % of designed live capacity */
   livePercent?: number;
   /** Live storage % on the same date last year */

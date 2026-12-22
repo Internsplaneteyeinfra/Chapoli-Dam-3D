@@ -43,6 +43,8 @@ export interface SiltMonthRecord {
   totalSiltVolumeM3: number;
   totalSiltVolumeMCM: number;
   validPixels: number;
+  /** True when the month has no satellite scene and values are interpolated (e.g. monsoon cloud cover). */
+  simulated?: boolean;
   classificationBreakdown: {
     low: SiltClassStat;
     moderate: SiltClassStat;
@@ -74,6 +76,7 @@ export interface SiltTimelineItem {
   waterAreaHa: number;
   isPeak: boolean;
   isMonsoon: boolean;
+  simulated?: boolean;
 }
 
 export interface SiltLegendItem {

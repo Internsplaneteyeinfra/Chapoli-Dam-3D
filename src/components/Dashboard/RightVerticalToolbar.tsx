@@ -25,6 +25,7 @@ import {
   DtmSurfaceMode
 } from '../../types/reservoir';
 import { SiltSeriesPayload, SiltVisualMode } from '../../types/silt';
+import { siltMonthDelta } from '../../utils/siltMonthDelta';
 import { SpecsPanel } from './SpecsPanel';
 import { WaterDepthPayload } from '../../types/waterDepth';
 import { WaterLevelControl } from './WaterLevelControl';
@@ -100,6 +101,8 @@ interface RightVerticalToolbarProps {
   showF30?: boolean;
   siltAvailable?: boolean;
   hydroControls?: HydroControls;
+  kmlTributariesOn?: boolean;
+  setKmlTributariesOn?: (v: boolean) => void;
 }
 
 export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
@@ -168,7 +171,9 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
   setOsmVisible,
   showF30 = true,
   siltAvailable = true,
-  hydroControls
+  hydroControls,
+  kmlTributariesOn,
+  setKmlTributariesOn
 }) => {
   const toggleTab = (tab: RightToolbarTab) => {
     setActiveTab(activeTab === tab ? null : tab);
@@ -185,6 +190,7 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
 
   const currentSiltRecord = siltSeriesData.months[siltMonth] || siltSeriesData.months[siltSeriesData.activeDefaultMonth];
   const isSiltPeakMonth = siltSeriesData.timeline.some(m => m.key === currentSiltRecord.key && m.isPeak);
+  const siltVsPrev = siltMonthDelta(siltSeriesData, currentSiltRecord.key);
 
   return (
     <div
@@ -357,6 +363,9 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
                       HIGHEST SILT
                     </span>
                   )}
+                  {currentSiltRecord.simulated && (
+                    <span className="badge badge-simulated">SIMULATED</span>
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
@@ -365,6 +374,17 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
                   </span>
                   <strong style={{ fontFamily: 'var(--font-mono)', color: '#fbbf24' }}>
                     {Math.round(currentSiltRecord.totalSiltVolumeM3).toLocaleString()} m³
+                  </strong>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, gap: 8 }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    {siltVsPrev ? `vs ${siltVsPrev.prevLabel}` : 'vs previous'}
+                  </span>
+                  <strong style={{ fontFamily: 'var(--font-mono)', color: siltVsPrev?.color ?? '#94a3b8', textAlign: 'right' }}>
+                    {siltVsPrev
+                      ? `${siltVsPrev.volumeText} (${siltVsPrev.percentText})`
+                      : '—'}
                   </strong>
                 </div>
 
@@ -568,6 +588,8 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
               setOsmVisible={setOsmVisible}
               showF30={showF30}
               hydroControls={hydroControls}
+              kmlTributariesOn={kmlTributariesOn}
+              setKmlTributariesOn={setKmlTributariesOn}
             />
           )}
 
@@ -688,7 +710,7 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
 
       {/* Vertical Icon Toolbar Dock (Always visible on right edge) */}
       <div
-        className="right-toolbar-dock"
+        className="right-toolbar-dock hud-glass"
         style={{
           width: 52,
           height: '100%',
