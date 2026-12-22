@@ -1,0 +1,29 @@
+{
+  "source": "pimpalgaon_joga_dam_permanent_water.kml",
+  "name": "Live Water - Blue",
+  "imageDate": "2026-11-24",
+  "areaHa": 2401.61,
+  "imageUrl": "/pimpalgaon-live-water.png",
+  "bbox": {
+    "wgs84": {
+      "north": 19.3718916,
+      "south": 19.29099048,
+      "east": 73.88493405,
+      "west": 73.80556832
+    },
+    "utm43n": {
+      "minEasting": 374499.18,
+      "maxEasting": 382896.81,
+      "minNorthing": 2133457.62,
+      "maxNorthing": 2142355.27
+    },
+    "local": {
+      "minX": -3462.27,
+      "maxX": 4815.87,
+      "minZ": -4766.09,
+      "maxZ": 4242.83,
+      "width": 8278.14,
+      "depth": 9008.92
+    }
+  }
+}

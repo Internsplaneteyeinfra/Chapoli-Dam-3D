@@ -50,7 +50,7 @@ const TogglePill: React.FC<TogglePillProps & { strip?: boolean }> = ({
     title={`${on ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
   >
     {strip
-      ? (label === 'Water' ? '💧' : label === 'Silt' ? '🏜️' : label === 'Section' ? '📐' : label === 'Tributaries' ? '🌊' : icon)
+      ? (label === 'Water' ? '💧' : label === 'Depth' ? '🟦' : label === 'Silt' ? '🏜️' : label === 'Section' ? '📐' : label === 'Tributaries' ? '🌊' : icon)
       : (on ? icon : <EyeOff size={15} />)}
     {label}: {on ? 'ON' : 'OFF'}
   </button>
@@ -80,6 +80,9 @@ interface WaterToggleControlProps {
   /** Channel-network KML pipes (Pimpalgaon) */
   kmlTributariesOn?: boolean;
   onToggleKmlTributaries?: (on: boolean) => void;
+  /** Sentinel-2 live-water KML overlay — shown as the Water pill */
+  kmlLiveWaterOn?: boolean;
+  onToggleKmlLiveWater?: (on: boolean) => void;
   /** Rendered inside a parent bottom dock instead of positioning itself */
   docked?: boolean;
   /** Sharp frosted strip (Pimpalgaon HUD) instead of rounded pills */
@@ -102,6 +105,8 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
   areaHa,
   kmlTributariesOn,
   onToggleKmlTributaries,
+  kmlLiveWaterOn,
+  onToggleKmlLiveWater,
   docked = false,
   strip = false
 }) => {
@@ -156,8 +161,21 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
         gap: 8
       }}
     >
+      {onToggleKmlLiveWater && (
+        <TogglePill
+          label="Water"
+          on={!!kmlLiveWaterOn}
+          onToggle={onToggleKmlLiveWater}
+          icon={<Droplets size={15} />}
+          accent="#1d4ed8"
+          accentDark="#1e40af"
+          glow="rgba(37, 99, 235, 0.45)"
+          strip={strip}
+        />
+      )}
+
       <TogglePill
-        label="Water"
+        label={onToggleKmlLiveWater ? 'Depth' : 'Water'}
         on={visible}
         onToggle={onToggle}
         icon={<Droplets size={15} />}

@@ -39,6 +39,7 @@ import pimpalgaonLogo from './assets/pimpalgaon-logo.png';
 import { VegetationPayload } from './types/vegetation';
 import { OsmFeaturesPayload } from './types/osm';
 import type { TributaryNetworkPayload } from './types/tributaries';
+import type { LiveWaterOverlay } from './types/liveWater';
 import type { ChainagePayload } from './types/chainage';
 import { HydroControls } from './components/Dashboard/OutletDischargeControl';
 import { PimpalgaonSceneLoader, PimpalgaonLoadPhase } from './components/Dashboard/PimpalgaonSceneLoader';
@@ -67,17 +68,19 @@ interface PimpalgaonBundle {
   waterDepth: WaterDepthPayload;
   chainage: ChainagePayload;
   tributaries: TributaryNetworkPayload;
+  liveWater: LiveWaterOverlay;
 }
 
 const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
-  const [data, silt, vegetation, osm, waterDepth, chainage, tributaries] = await Promise.all([
+  const [data, silt, vegetation, osm, waterDepth, chainage, tributaries, liveWater] = await Promise.all([
     import('./data/pimpalgaon_data.json'),
     import('./data/pimpalgaon_silt_series.json'),
     import('./data/pimpalgaon_vegetation.json'),
     import('./data/pimpalgaon_osm.json'),
     import('./data/pimpalgaon_water_depth.json'),
     import('./data/pimpalgaon_chainage.json'),
-    import('./data/pimpalgaon_tributaries.json')
+    import('./data/pimpalgaon_tributaries.json'),
+    import('./data/pimpalgaon_live_water.json')
   ]);
   return {
     data: (data.default as unknown) as ChapoliData,
@@ -86,7 +89,8 @@ const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
     osm: (osm.default as unknown) as OsmFeaturesPayload,
     waterDepth: (waterDepth.default as unknown) as WaterDepthPayload,
     chainage: (chainage.default as unknown) as ChainagePayload,
-    tributaries: (tributaries.default as unknown) as TributaryNetworkPayload
+    tributaries: (tributaries.default as unknown) as TributaryNetworkPayload,
+    liveWater: (liveWater.default as unknown) as LiveWaterOverlay
   };
 };
 
@@ -224,6 +228,7 @@ export const App: React.FC = () => {
   const [osmVisible, setOsmVisible] = useState<boolean>(true); // OpenStreetMap buildings, roads, rivers and labels
   const [tributariesVisible, setTributariesVisible] = useState<boolean>(true); // MERIT Hydro drainage
   const [kmlTributariesVisible, setKmlTributariesVisible] = useState<boolean>(true);
+  const [kmlLiveWaterVisible, setKmlLiveWaterVisible] = useState<boolean>(true);
   const [outletsVisible, setOutletsVisible] = useState<boolean>(true); // release outlets and channels
   // Release scenario per outlet (m³/s). No measured discharge exists, so every outlet starts closed.
   const [outletDischarge, setOutletDischarge] = useState<Record<string, number>>({});
@@ -296,8 +301,9 @@ export const App: React.FC = () => {
     setPimpalgaonBasinExaggeration(PIMPALGAON_BASIN_EXAGGERATION_DEFAULT);
     setWaterVisible(nextId === 'varthur');
     setWaterOpacity(nextId === 'pimpalgaon' ? 0.28 : 0.90);
-    // Chapoli + Pimpalgaon use satellite permanent-water / depth overlays
-    setPermanentWaterVisible(nextId === 'chapoli' || nextId === 'pimpalgaon');
+    // Chapoli uses satellite depth; Pimpalgaon shows KML Water by default, Depth off
+    setPermanentWaterVisible(nextId === 'chapoli');
+    setKmlLiveWaterVisible(true);
     setDamVisible(nextId !== 'varthur');
     setTreesVisible(nextId !== 'varthur');
     setOsmVisible(true);
@@ -701,6 +707,8 @@ export const App: React.FC = () => {
             tributariesVisible={tributariesVisible}
             kmlTributaries={siteId === 'pimpalgaon' ? pimpalgaon?.tributaries ?? null : null}
             kmlTributariesVisible={kmlTributariesVisible}
+            kmlLiveWater={siteId === 'pimpalgaon' ? pimpalgaon?.liveWater ?? null : null}
+            kmlLiveWaterVisible={kmlLiveWaterVisible}
             outletsVisible={outletsVisible}
             outletDischarge={outletDischarge}
             spillwayDischarge={spillwayDischarge}
@@ -930,7 +938,14 @@ export const App: React.FC = () => {
               <WaterToggleControl
                 waterDepthData={waterDepthData}
                 visible={waterDepthData ? permanentWaterVisible : waterVisible}
-                onToggle={waterDepthData ? setPermanentWaterVisible : setWaterVisible}
+                onToggle={
+                  waterDepthData
+                    ? (on) => {
+                        setPermanentWaterVisible(on);
+                        if (on && siteId === 'pimpalgaon') setKmlLiveWaterVisible(false);
+                      }
+                    : setWaterVisible
+                }
                 siltVisible={siltVisible}
                 onToggleSilt={setSiltVisible}
                 sectionOn={sectionCutX !== null}
@@ -950,6 +965,15 @@ export const App: React.FC = () => {
                 areaHa={siteId === 'pimpalgaon' ? liveGlance.areaHa : data.tank.area_ha}
                 kmlTributariesOn={siteId === 'pimpalgaon' ? kmlTributariesVisible : undefined}
                 onToggleKmlTributaries={siteId === 'pimpalgaon' ? setKmlTributariesVisible : undefined}
+                kmlLiveWaterOn={siteId === 'pimpalgaon' ? kmlLiveWaterVisible : undefined}
+                onToggleKmlLiveWater={
+                  siteId === 'pimpalgaon'
+                    ? (on) => {
+                        setKmlLiveWaterVisible(on);
+                        if (on) setPermanentWaterVisible(false);
+                      }
+                    : undefined
+                }
                 docked
               />
             </div>

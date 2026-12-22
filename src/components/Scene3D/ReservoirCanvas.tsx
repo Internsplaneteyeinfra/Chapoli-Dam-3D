@@ -35,6 +35,8 @@ import { VegetationPayload } from '../../types/vegetation';
 import { OsmFeaturesLayer } from './OsmFeaturesLayer';
 import { HydroNetworkLayer } from './HydroNetworkLayer';
 import { KmlTributaryPipesLayer } from './KmlTributaryPipesLayer';
+import { KmlLiveWaterLayer } from './KmlLiveWaterLayer';
+import type { LiveWaterOverlay } from '../../types/liveWater';
 import { SpillwayReleaseLayer } from './SpillwayReleaseLayer';
 import { SimulatorDamAnchor, simulatorCrestGap } from './SimulatorDamAnchor';
 import { DamLiveDrawLayer } from './DamLiveDrawLayer';
@@ -115,6 +117,9 @@ export interface ReservoirCanvasProps {
   /** Channel-network KML pipes (Pimpalgaon tributaries) */
   kmlTributaries?: TributaryNetworkPayload | null;
   kmlTributariesVisible?: boolean;
+  /** Sentinel-2 live-water KML overlay (Pimpalgaon) */
+  kmlLiveWater?: LiveWaterOverlay | null;
+  kmlLiveWaterVisible?: boolean;
   /** Release outlets, their channels and flow (from osmData.outlets) */
   outletsVisible?: boolean;
   /** Discharge per outlet id, m³/s; 0 stops that release animation */
@@ -255,6 +260,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   tributariesVisible = true,
   kmlTributaries = null,
   kmlTributariesVisible = true,
+  kmlLiveWater = null,
+  kmlLiveWaterVisible = true,
   outletsVisible = true,
   outletDischarge,
   spillwayDischarge,
@@ -284,6 +291,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const introDoneRef = useRef(hudLayout !== 'pimpalgaon');
   const hydroRef = useRef<HydroNetworkLayer | null>(null);
   const kmlTribRef = useRef<KmlTributaryPipesLayer | null>(null);
+  const kmlLiveWaterRef = useRef<KmlLiveWaterLayer | null>(null);
   const spillwayRef = useRef<SpillwayReleaseLayer | null>(null);
   const outletDischargeRef = useRef(outletDischarge);
   outletDischargeRef.current = outletDischarge;
@@ -712,6 +720,21 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       kmlTribRef.current = kmlTrib;
     }
 
+    let kmlLive: KmlLiveWaterLayer | null = null;
+    if (kmlLiveWater?.imageUrl) {
+      kmlLive = new KmlLiveWaterLayer(kmlLiveWater, {
+        waterLevel,
+        verticalExaggeration,
+        verticalDatum: verticalDatumOf(data.dem),
+        waterRefLevel,
+        basinExaggeration: basinEx,
+        visible: kmlLiveWaterVisible,
+        opacity: 0.88
+      });
+      scene.add(kmlLive.group);
+      kmlLiveWaterRef.current = kmlLive;
+    }
+
     const marker = new InspectionMarker();
     scene.add(marker.group);
     markerRef.current = marker;
@@ -783,6 +806,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       lastElapsed = clock.elapsedTime;
       water.animate(clock);
       permanentWaterRef.current?.animate(clock);
+      kmlLiveWaterRef.current?.animate(clock.elapsedTime);
       marker.animate(clock);
 
       // Trees: detailed GLBs near the camera, low-poly proxies beyond (re-bucketed only on movement)
@@ -841,6 +865,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       chainageRef.current = null;
       hydro?.dispose();
       kmlTrib?.dispose();
+      kmlLive?.dispose();
+      kmlLiveWaterRef.current = null;
       spillwayFx.dispose();
       simDam.dispose();
       vegetationRef.current = null;
@@ -859,7 +885,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [data, siltData, waterDepthData, vegetationData, osmData, chainageData, kmlTributaries]);
+  }, [data, siltData, waterDepthData, vegetationData, osmData, chainageData, kmlTributaries, kmlLiveWater]);
 
   // Handle Layer Updates
   useEffect(() => {
@@ -875,6 +901,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     chainageRef.current?.setVerticalExaggeration(verticalExaggeration);
     hydroRef.current?.setVerticalExaggeration(verticalExaggeration);
     kmlTribRef.current?.setVerticalExaggeration(verticalExaggeration);
+    kmlLiveWaterRef.current?.setVerticalExaggeration(verticalExaggeration);
     const wr = waterRefOf(data);
     const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
     simulatorDamRef.current?.place(data, verticalExaggeration, wr, bx, osmData?.outlets);
@@ -896,6 +923,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     chainageRef.current?.setBasinExaggeration(bx);
     hydroRef.current?.setBasinExaggeration(bx);
     kmlTribRef.current?.setBasinExaggeration(bx);
+    kmlLiveWaterRef.current?.setBasinExaggeration(bx);
     vegetationRef.current?.setBasinExaggeration(bx);
     simulatorDamRef.current?.place(data, verticalExaggeration, wr, bx, osmData?.outlets);
     if (controlsRef.current) {
@@ -928,6 +956,11 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   useEffect(() => {
     kmlTribRef.current?.setVisible(kmlTributariesVisible);
   }, [kmlTributariesVisible]);
+
+  useEffect(() => {
+    kmlLiveWaterRef.current?.setVisible(kmlLiveWaterVisible);
+    kmlLiveWaterRef.current?.setOpacity(siltVisible ? 0.32 : 0.88);
+  }, [kmlLiveWaterVisible, siltVisible]);
 
   useEffect(() => {
     hydroRef.current?.setOutletsVisible(outletsVisible);
@@ -1051,6 +1084,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
   useEffect(() => {
     permanentWaterRef.current?.setWaterLevel(permanentWaterLevel);
+    kmlLiveWaterRef.current?.setWaterLevel(permanentWaterLevel);
   }, [permanentWaterLevel]);
 
   useEffect(() => {
