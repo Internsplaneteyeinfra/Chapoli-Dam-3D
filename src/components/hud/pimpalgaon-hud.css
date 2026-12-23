@@ -387,6 +387,10 @@
   height: 20px;
 }
 
+.app-shell.site-pimpalgaon .twin-et-logo.on {
+  background: #2a4a3a !important;
+}
+
 .app-shell.site-pimpalgaon .ch-nav-top {
   width: var(--station-w);
   min-width: var(--station-w);

@@ -46,6 +46,8 @@ import { ChainageLayer } from './ChainageLayer';
 import type { ChainagePayload } from '../../types/chainage';
 import type { GateRuntimeState } from '../../simulator/types';
 import type { TributaryNetworkPayload } from '../../types/tributaries';
+import { EtPolygonLayer } from './EtPolygonLayer';
+import type { EtCell, EtPayload, EtVariable } from '../../utils/evapotranspiration';
 
 /** OrbitControls damping: enough to soften the stop, small enough that the camera does not trail the mouse */
 const CAMERA_DAMPING = 0.25;
@@ -130,6 +132,16 @@ export interface ReservoirCanvasProps {
   onDamFocus?: () => void;
   /** When set, the Dam view button opens this instead of moving the camera (Pimpalgaon dam simulator page) */
   onOpenDamSimulator?: () => void;
+  etPayload?: EtPayload | null;
+  etVisible?: boolean;
+  etPolygonsVisible?: boolean;
+  etPointsVisible?: boolean;
+  etVariable?: EtVariable;
+  etSelectedId?: string | null;
+  etFocusAt?: number | null;
+  etFocusZoom?: 'in' | 'out';
+  etFullValues?: boolean;
+  onEtCellPick?: (cell: EtCell, clientX: number, clientY: number) => void;
   /** Site-specific HUD placement only (does not change the 3D scene). */
   hudLayout?: 'default' | 'pimpalgaon';
   /** Fires once after the first WebGL frame for this scene mount. */
@@ -266,7 +278,17 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   outletDischarge,
   spillwayDischarge,
   onDamFocus,
-  onOpenDamSimulator
+  onOpenDamSimulator,
+  etPayload = null,
+  etVisible = false,
+  etPolygonsVisible = true,
+  etPointsVisible = true,
+  etVariable = 'ET0',
+  etSelectedId = null,
+  etFocusAt = null,
+  etFocusZoom = 'in',
+  etFullValues = false,
+  onEtCellPick
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -292,6 +314,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const hydroRef = useRef<HydroNetworkLayer | null>(null);
   const kmlTribRef = useRef<KmlTributaryPipesLayer | null>(null);
   const kmlLiveWaterRef = useRef<KmlLiveWaterLayer | null>(null);
+  const etLayerRef = useRef<EtPolygonLayer | null>(null);
   const spillwayRef = useRef<SpillwayReleaseLayer | null>(null);
   const outletDischargeRef = useRef(outletDischarge);
   outletDischargeRef.current = outletDischarge;
@@ -744,6 +767,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     scene.add(transectVisual.group);
     transectVisualRef.current = transectVisual;
 
+    const etLayer = new EtPolygonLayer(data);
+    scene.add(etLayer.group);
+    etLayerRef.current = etLayer;
+
     // 7. Animation Loop
     const clock = new THREE.Clock();
     let animId: number;
@@ -795,7 +822,14 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       if ((labelPackFrame++ & 1) === 0) {
         const packed = [
           ...(osmRef.current?.collectSprites().map((sprite) => ({ sprite, priority: 4 })) ?? []),
-          ...(chainageRef.current?.collectSprites().map((sprite) => ({ sprite, priority: 2 })) ?? [])
+          ...(chainageRef.current?.collectSprites().map((sprite) => ({ sprite, priority: 2 })) ?? []),
+          ...(etLayerRef.current
+            ?.collectSprites()
+            .filter((sprite) => !sprite.userData.etFull)
+            .map((sprite) => ({
+              sprite,
+              priority: sprite.scale.y > 0.038 ? 8 : 6
+            })) ?? [])
         ];
         if (packed.length) {
           packScreenLabels(camera, renderer.domElement.clientWidth, renderer.domElement.clientHeight, packed, 10);
@@ -881,6 +915,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       weatherFx.dispose();
       marker.dispose();
       transectVisual.dispose();
+      etLayer.dispose();
+      etLayerRef.current = null;
       renderer.dispose();
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
@@ -927,6 +963,13 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     chainageRef.current?.setBasinExaggeration(bx);
     hydroRef.current?.setBasinExaggeration(bx);
     kmlTribRef.current?.setBasinExaggeration(bx);
+    etLayerRef.current?.setSceneTransform({
+      verticalExaggeration,
+      waterRefLevel: wr,
+      basinExaggeration: bx,
+      waterLevelM: waterLevel,
+      terrain: terrainRef.current
+    });
     kmlLiveWaterRef.current?.setBasinExaggeration(bx);
     if (permanentWaterRef.current && kmlLiveWaterRef.current) {
       kmlLiveWaterRef.current.alignToLiveWater(permanentWaterRef.current);
@@ -959,6 +1002,27 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   useEffect(() => {
     hydroRef.current?.setTributariesVisible(tributariesVisible);
   }, [tributariesVisible]);
+
+  useEffect(() => {
+    const wr = waterRefOf(data);
+    const bx = basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null;
+    const layer = etLayerRef.current;
+    if (!layer) return;
+    layer.setSceneTransform({
+      verticalExaggeration,
+      waterRefLevel: wr,
+      basinExaggeration: bx,
+      waterLevelM: waterLevel,
+      terrain: terrainRef.current
+    });
+    layer.setPayload(etPayload ?? null);
+    layer.setVariable(etVariable);
+    layer.setSelected(etSelectedId ?? null);
+    layer.setFullValues(etFullValues);
+    layer.setCellsVisible(etVisible);
+    layer.setPolygonsVisible(etPolygonsVisible);
+    layer.setPointsVisible(etPointsVisible);
+  }, [etPayload, etVisible, etPolygonsVisible, etPointsVisible, etVariable, etSelectedId, etFullValues, verticalExaggeration, basinExaggeration, data, waterLevel]);
 
   useEffect(() => {
     kmlTribRef.current?.setVisible(kmlTributariesVisible);
@@ -1326,6 +1390,14 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(mouse, cameraRef.current);
 
+    if (etVisible && etLayerRef.current) {
+      const etCell = etLayerRef.current.pick(raycaster);
+      if (etCell) {
+        onEtCellPick?.(etCell, event.clientX, event.clientY);
+        return;
+      }
+    }
+
     // Intersect with terrain, water surface, dam structure, or silt layer
     const roots = pickRoots();
     const intersects = intersectVisible(raycaster, roots.length ? roots : sceneRef.current.children);
@@ -1539,7 +1611,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
       onPointInspected(inspection);
     }
-  }, [activeTool, waterLevel, verticalExaggeration, sampleMode, siltVisible, onPointInspected, onTransectDrawn, siltData, siltMonth, isPickable, waterDepthData, cutaway, pickRoots, hudLayout]);
+  }, [activeTool, waterLevel, verticalExaggeration, sampleMode, siltVisible, onPointInspected, onTransectDrawn, siltData, siltMonth, isPickable, waterDepthData, cutaway, pickRoots, hudLayout, etVisible, onEtCellPick]);
 
   // Hover Raycaster for Quick Tooltip
   const pickHover = useCallback((clientX: number, clientY: number) => {
@@ -1621,6 +1693,43 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       targetLookAt
     };
   }, []);
+
+  useEffect(() => {
+    if (!etVisible || !etSelectedId || !etFocusAt) return;
+    const layer = etLayerRef.current;
+    if (!layer) return;
+    let look = layer.worldPosition(etSelectedId);
+    if (!look) return;
+    let cam: THREE.Vector3;
+    if (etFocusZoom === 'out') {
+      const overview = layer.overviewPose();
+      if (overview) {
+        cam = overview.cam;
+        look = overview.look;
+      } else {
+        cam = new THREE.Vector3(look.x, look.y + 920, look.z + 40);
+      }
+    } else {
+      cam = new THREE.Vector3(look.x, look.y + 620, look.z + 28);
+    }
+    chainageFollowRef.current = null;
+    viewCamLockRef.current = true;
+    smoothTransitionTo(cam, look, 780);
+    const snap = window.setTimeout(() => {
+      if (cameraRef.current && controlsRef.current) {
+        cameraRef.current.position.copy(cam);
+        controlsRef.current.target.copy(look);
+        controlsRef.current.update();
+      }
+    }, 800);
+    const unlock = window.setTimeout(() => {
+      viewCamLockRef.current = false;
+    }, 900);
+    return () => {
+      window.clearTimeout(snap);
+      window.clearTimeout(unlock);
+    };
+  }, [etFocusAt, etSelectedId, etVisible, etFocusZoom, smoothTransitionTo]);
 
   useEffect(() => {
     if (hudLayout !== 'pimpalgaon') {

@@ -131,18 +131,28 @@
                     <span id="emptyHoursEl" class="text-lg font-mono-tech font-bold text-amber-300">—</span>
                     <span class="text-[10px] text-slate-400">hours</span>
                 </div>
-                <div class="text-[10px] font-mono-tech text-slate-500 mt-0.5">at 5 × 100% with today’s head</div>
+                <div class="text-[10px] font-mono-tech text-slate-500 mt-0.5">storage curve · 5 gates full open</div>
             </div>
         </div>
     </div>
 
+    <button id="wrdRestoreBtn" type="button" class="fixed top-14 sm:top-3 left-3 z-20 glass-panel px-3 py-2 rounded-2xl text-[11px] font-mono-tech font-bold tracking-widest uppercase text-sky-400 items-center gap-2 cursor-pointer" style="display:none">
+        <span>Live reservoir (WRD)</span>
+        <span id="wrdRestoreGates" class="normal-case tracking-normal font-medium text-slate-300">0/5</span>
+        <span class="text-sky-300">▢</span>
+    </button>
+
     <!-- Left WRD Spillway SCADA Telemetry & Radial Gate Control Drawer -->
     <aside id="controlDrawer" class="fixed top-14 sm:top-3 left-3 bottom-20 sm:bottom-auto sm:max-h-[calc(100vh-2rem)] w-[calc(100vw-1.5rem)] max-w-[345px] z-20 glass-panel rounded-2xl p-3.5 flex flex-col gap-3 overflow-y-auto custom-scroll transition-transform duration-300">
         <!-- Section Title -->
-        <div class="flex items-center justify-between border-b border-slate-700/70 pb-2">
-            <span class="text-[11px] font-mono-tech font-bold tracking-widest uppercase text-sky-400">WRD Spillway Telemetry</span>
-            <span id="activeGatesBadge" class="text-[11px] font-mono-tech text-slate-300">0 / 5 GATES OPEN</span>
+        <div class="flex items-center justify-between gap-2 border-b border-slate-700/70 pb-2">
+            <span class="text-[11px] font-mono-tech font-bold tracking-widest uppercase text-sky-400">Live reservoir (WRD)</span>
+            <div class="flex items-center gap-2">
+                <span id="activeGatesBadge" class="text-[11px] font-mono-tech text-slate-300">0 / 5 GATES OPEN</span>
+                <button id="wrdMinimizeBtn" type="button" title="Minimize Live Reservoir (WRD)" class="flex h-6 w-6 items-center justify-center rounded-md border border-white/15 bg-slate-900/70 text-[15px] leading-none text-slate-200 hover:bg-slate-800 hover:text-white cursor-pointer">–</button>
+            </div>
         </div>
+        <div id="wrdBulletinEl" class="text-[10px] font-mono-tech text-emerald-400/90">Fetching today’s WRD bulletin…</div>
 
         <!-- Live Discharge & Storage Readouts -->
         <div class="grid grid-cols-3 gap-2">
@@ -203,7 +213,7 @@
                     685.24 m · 65.86 / 110.15 Mcum
                 </span>
             </div>
-            <input id="reservoirSlider" type="range" min="0" max="100" step="0.01" value="59.79">
+            <input id="reservoirSlider" type="range" min="0" max="100" step="0.01" value="59.16">
             <div class="flex justify-between text-[10px] font-mono-tech text-slate-400">
                 <span>Dead 682.29 m</span>
                 <span>Min 682.29 m</span>
@@ -231,7 +241,7 @@
         <!-- Individual Radial Tainter Gate Controls (5 Bays: 12m x 5m) -->
         <div class="flex items-center justify-between pt-1">
             <span class="text-[11px] font-mono-tech font-semibold uppercase text-slate-300">Radial Gates (12m × 5m × 5 Nos.)</span>
-            <span class="text-[10px] font-mono-tech text-slate-400">Cap: 229 m³/s ea</span>
+            <span class="text-[10px] font-mono-tech text-slate-400">12×5 m · orifice Q</span>
         </div>
 
         <div id="gatesContainer" class="flex flex-col gap-2.5"></div>
@@ -352,20 +362,89 @@
         const SPILLWAY_HALF_SPAN = 20.5;
         const gateBayX = [-16.0, -8.0, 0.0, 8.0, 16.0];
 
-        // WRD live storage (drawable) — MDDL 682.29 m to FRL 686.93 m, capacity 110.15 Mcum
+        // Live pool: WRD volumes + model storage curve (not a linear MDDL–FRL mix)
         const DEAD_M = 682.29;
         const FRL_M = 686.93;
-        const SILL_M = 681.93; // 5 m gate height below FRL (same as 12×5 m radial gates)
-        const LIVE_CAP_MCM = 110.15;
-        const DEFAULT_LIVE_MCM = 65.86;
+        const SILL_M = 681.93;
+        const DEAD_MCM = 125.19;
+        let LIVE_CAP_MCM = 110.15;
+        const GATE_W_M = 12;
+        const GATE_H_M = 5;
+        const GATE_CD = 0.60;
+        const G_MS2 = 9.80665;
+        const DEFAULT_LIVE_MCM = 65.17;
         const DEFAULT_STORAGE_PCT = (DEFAULT_LIVE_MCM / LIVE_CAP_MCM) * 100;
-        const Y_DEAD = 15.8;   // scene Y at MDDL (empty live — still a dead pool)
-        const Y_FRL = 20.3;    // scene Y at FRL (100% live)
-        const Y_DRY = 3.15;    // lake gone from the dam face when live storage is finished
+        const Y_DEAD = 15.8;
+        const Y_FRL = 20.3;
+        const Y_DRY = 3.15;
+        const BED_M = 656.8;
+        const HILL_PEAK_M = 748;
+        const TERRAIN_SIZE = 1850;
         const NUM_GATES = 5;
-        const MAX_GATE_Q = 229.0; // m³/s per 12m x 5m radial gate at FRL
-        /** Demo time-lapse so the lake falls in seconds (real 900 m³/s would take hours). */
-        const DRAWDOWN_TIME_SCALE = 3600;
+        // Gross Mcum vs elevation on the twin storage curve (MDDL–FRL)
+        const STORAGE_CURVE = [
+            { e: 682.29, v: 125.149 }, { e: 682.5, v: 129.319 }, { e: 682.75, v: 134.373 },
+            { e: 683.0, v: 139.522 }, { e: 683.25, v: 144.761 }, { e: 683.5, v: 150.085 },
+            { e: 683.75, v: 155.476 }, { e: 684.0, v: 160.926 }, { e: 684.25, v: 166.441 },
+            { e: 684.5, v: 172.023 }, { e: 684.75, v: 178.375 }, { e: 685.0, v: 184.781 },
+            { e: 685.25, v: 191.229 }, { e: 685.5, v: 197.713 }, { e: 685.75, v: 204.232 },
+            { e: 686.0, v: 210.776 }, { e: 686.25, v: 217.347 }, { e: 686.5, v: 223.944 },
+            { e: 686.75, v: 230.575 }, { e: 686.93, v: 235.370 }
+        ];
+        function lerpCurve(x, keyIn, keyOut) {
+            const pts = STORAGE_CURVE;
+            if (x <= pts[0][keyIn]) return pts[0][keyOut];
+            const last = pts[pts.length - 1];
+            if (x >= last[keyIn]) return last[keyOut];
+            for (let i = 0; i < pts.length - 1; i++) {
+                const a = pts[i], b = pts[i + 1];
+                if (x >= a[keyIn] && x <= b[keyIn]) {
+                    const t = (x - a[keyIn]) / Math.max(1e-9, b[keyIn] - a[keyIn]);
+                    return a[keyOut] + t * (b[keyOut] - a[keyOut]);
+                }
+            }
+            return last[keyOut];
+        }
+        function elevFromLiveMcm(liveMcm) {
+            return lerpCurve(DEAD_MCM + Math.max(0, liveMcm), 'v', 'e');
+        }
+        function liveMcmFromElev(elev) {
+            return Math.max(0, lerpCurve(elev, 'e', 'v') - DEAD_MCM);
+        }
+        /** Radial-gate orifice at this opening and head. Q = 0 if closed or below sill. */
+        function gateDischarge_m3s(openFrac, elevM) {
+            const H = elevM - SILL_M;
+            if (!(openFrac > 0.004) || H <= 0.05) return 0;
+            const a = Math.min(Math.max(0, openFrac) * GATE_H_M, H);
+            return GATE_CD * GATE_W_M * a * Math.sqrt(2 * G_MS2 * H);
+        }
+        function hoursToEmptyAlongCurve(liveMcm) {
+            let live = Math.max(0, liveMcm);
+            let hours = 0;
+            for (let i = 0; i < 500 && live > 0.04; i++) {
+                const q = NUM_GATES * gateDischarge_m3s(1, elevFromLiveMcm(live));
+                if (q < 0.8) break;
+                const step = Math.min(live, Math.max(0.04, live * 0.025));
+                hours += (step * 1e6) / q / 3600;
+                live -= step;
+            }
+            return hours;
+        }
+        function drainForSeconds(liveStart, seconds, fracs) {
+            let live = Math.max(0, liveStart);
+            let out = 0;
+            const steps = Math.max(40, Math.min(400, Math.round(seconds / 30)));
+            const dt = seconds / steps;
+            for (let i = 0; i < steps && live > 0.001; i++) {
+                const elev = elevFromLiveMcm(live);
+                let q = 0;
+                for (const f of fracs) q += gateDischarge_m3s(f, elev);
+                const d = Math.min(live, q * dt / 1e6);
+                out += d;
+                live -= d;
+            }
+            return { out, remain: live };
+        }
 
         // Simulation State: Default Storage 85.78% & All 5 Spillway Gates Closed (OFF) by Default
         let startLiveMcm = DEFAULT_LIVE_MCM;
@@ -394,7 +473,7 @@
         const container = document.getElementById('canvas-container');
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0xc7d9e5);
-        scene.fog = new THREE.FogExp2(0xc7d9e5, 0.00055);
+        scene.fog = new THREE.FogExp2(0xb7c9d4, 0.00072);
 
         const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1.0, 3500);
         const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -414,7 +493,7 @@
         controls.maxDistance = 1250;
 
         // Lighting
-        const hemiLight = new THREE.HemisphereLight(0xeef6ff, 0x4d6b47, 0.92);
+        const hemiLight = new THREE.HemisphereLight(0xe8f0f6, 0x5a4a38, 0.88);
         scene.add(hemiLight);
 
         const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.25);
@@ -521,157 +600,303 @@
         // =========================================================================
         // 4. SAHYADRI TERRAIN MESH & VEGETATION (CARVED BASIN, CHUTE & NALLAH)
         // =========================================================================
+        function fract(v) { return v - Math.floor(v); }
+        function hash2(x, z) {
+            return fract(Math.sin(x * 127.1 + z * 311.7) * 43758.5453123);
+        }
+        function valueNoise(x, z) {
+            const ix = Math.floor(x), iz = Math.floor(z);
+            const fx = x - ix, fz = z - iz;
+            const ux = fx * fx * (3 - 2 * fx);
+            const uz = fz * fz * (3 - 2 * fz);
+            const a = hash2(ix, iz), b = hash2(ix + 1, iz);
+            const c = hash2(ix, iz + 1), d = hash2(ix + 1, iz + 1);
+            return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+        }
+        function fbm(x, z, oct) {
+            let v = 0, a = 1, f = 1, s = 0;
+            for (let i = 0; i < oct; i++) {
+                v += a * valueNoise(x * f, z * f);
+                s += a;
+                a *= 0.5;
+                f *= 2.05;
+            }
+            return v / s;
+        }
+        function ridgeN(x, z) {
+            const n = fbm(x, z, 5);
+            return 1 - Math.abs(2 * n - 1);
+        }
+
+        function elevToY(elevM) {
+            return Y_DEAD + (elevM - DEAD_M) * (Y_FRL - Y_DEAD) / (FRL_M - DEAD_M);
+        }
+
         function getTerrainHeight(x, z) {
             const { lx, lz } = worldToDamLocal(x, z);
             const inRes = isPointInPolygon(x, z, reservoirPolyWorld);
             const dShore = distToPolygonBoundary(x, z, reservoirPolyWorld);
+            const nDetail = fbm(x * 0.028, z * 0.028, 3);
+            const nHills = fbm(x * 0.0048 + 2.1, z * 0.0048 - 1.4, 5);
+            const nRidge = ridgeN(x * 0.0031 + 8.0, z * 0.0034);
+            const yFrl = elevToY(FRL_M);
+            const yBed = elevToY(BED_M);
+            const yHill = elevToY(698 + nHills * (HILL_PEAK_M - 698) + nRidge * 18);
 
-            // Base Sahyadri hills around the KML reservoir valley
-            const hill1 = Math.sin(x * 0.0085 + 0.6) * Math.cos(z * 0.0085 - 0.3) * 26.0;
-            const hill2 = Math.sin(x * 0.019 - z * 0.014) * 11.0;
-            const ridgeBoost = Math.max(0, (dShore - 25.0) * 0.14);
-            let h = 4.2 + Math.max(0, hill1 + hill2) + Math.min(48.0, ridgeBoost);
+            let h = yHill + (nDetail - 0.5) * 2.4;
 
-            // Flatten downstream river plain near the dam
-            if (lz > -15 && lz < 240 && Math.abs(lx) < 160) {
-                const plainBlend = 1 - Math.min(1, Math.max(0, (lz - 40) / 200));
-                h = h * (1 - plainBlend * 0.85) + 3.0 * (plainBlend * 0.85);
-            }
-
-            // Carve Deep Reservoir Basin inside KML Polygon
             if (inRes) {
-                const depth = Math.min(14.0, 2.2 + dShore * 0.38);
-                h = 15.8 - depth;
-            } else if (dShore < 24.0 && lz <= 4.0) {
-                const shoreT = dShore / 24.0;
-                h = 15.8 * (1 - shoreT) + h * shoreT;
+                const t = Math.min(1, dShore / 95);
+                h = THREE.MathUtils.lerp(yFrl - 0.12, yBed + nDetail * 1.2, Math.pow(t, 0.62));
+            } else if (dShore < 70) {
+                const shoreT = Math.pow(dShore / 70, 0.72);
+                h = THREE.MathUtils.lerp(yFrl, Math.max(h, yFrl + 2.0), shoreT);
             }
 
-            // Carve Wide Curved Spillway Chute Channel Downstream of Gates
+            if (lz > 8 && lz < 70 && Math.abs(lx) < 70) {
+                const t = 1 - Math.min(1, Math.max(0, (Math.abs(lx) - 32) / 38));
+                h = THREE.MathUtils.lerp(h, 3.4 + nDetail * 1.1, t * 0.75);
+            }
+
             if (lz > 8.0 && lz < 215.0) {
                 const chuteCx = getSpillwayChuteCenterLx(lz);
                 const dChute = Math.abs(lx - chuteCx);
                 if (dChute < 28.0) {
                     const chuteFactor = 1 - Math.max(0, Math.min(1, (dChute - 21.5) / 6.5));
-                    h = h * (1 - chuteFactor) + 1.25 * chuteFactor;
+                    h = THREE.MathUtils.lerp(h, 1.25, chuteFactor);
                 }
             }
 
-            // Carve Winding Left/North Bank Canal / Nallah Trough (Separated North of Spillway Chute)
             if (lz > 6.5 && lz < 162.0) {
                 const dCanal = getDistToCanalNallah(lx, lz);
                 if (dCanal < 12.5) {
                     const canalFactor = 1 - Math.max(0, Math.min(1, (dCanal - 6.0) / 6.5));
-                    h = h * (1 - canalFactor) + 0.25 * canalFactor;
+                    h = THREE.MathUtils.lerp(h, 0.25, canalFactor);
                 }
+            }
+
+            if (lz > -2 && lz < 22 && Math.abs(lx) < 80) {
+                const pad = 1 - Math.min(1, Math.max(Math.max(0, lz) / 22, Math.abs(lx) / 80));
+                h = THREE.MathUtils.lerp(h, 3.0, pad * pad);
             }
 
             return h;
         }
 
+        let heightMapTex = null;
+        let lakeMaskTex = null;
+
+        function bakeHydroMaps() {
+            const res = 256;
+            const hData = new Uint8Array(res * res * 4);
+            const mData = new Uint8Array(res * res * 4);
+            for (let j = 0; j < res; j++) {
+                for (let i = 0; i < res; i++) {
+                    const x = (i / (res - 1) - 0.5) * TERRAIN_SIZE;
+                    const z = (j / (res - 1) - 0.5) * TERRAIN_SIZE;
+                    const y = getTerrainHeight(x, z);
+                    const packed = Math.max(0, Math.min(255, Math.round(((y + 20) / 120) * 255)));
+                    const idx = (j * res + i) * 4;
+                    hData[idx] = packed;
+                    hData[idx + 1] = packed;
+                    hData[idx + 2] = packed;
+                    hData[idx + 3] = 255;
+                    const { lx, lz } = worldToDamLocal(x, z);
+                    const wet = isPointInPolygon(x, z, reservoirPolyWorld) || (lz < 8 && lz > -30 && Math.abs(lx) < 80);
+                    mData[idx] = wet ? 255 : 0;
+                    mData[idx + 1] = 0;
+                    mData[idx + 2] = 0;
+                    mData[idx + 3] = 255;
+                }
+            }
+            heightMapTex = new THREE.DataTexture(hData, res, res, THREE.RGBAFormat);
+            heightMapTex.needsUpdate = true;
+            heightMapTex.minFilter = THREE.LinearFilter;
+            heightMapTex.magFilter = THREE.LinearFilter;
+            lakeMaskTex = new THREE.DataTexture(mData, res, res, THREE.RGBAFormat);
+            lakeMaskTex.needsUpdate = true;
+            lakeMaskTex.minFilter = THREE.LinearFilter;
+            lakeMaskTex.magFilter = THREE.LinearFilter;
+        }
+
         function buildSahyadriTerrain() {
-            const size = 1850;
-            const segs = 220;
+            const size = TERRAIN_SIZE;
+            const segs = 260;
             const geo = new THREE.PlaneGeometry(size, size, segs, segs);
             geo.rotateX(-Math.PI / 2);
 
             const pos = geo.attributes.position;
-            const colors = [];
-            const colGrass = new THREE.Color(0x6d9358);
-            const colLush = new THREE.Color(0x527942);
-            const colRock = new THREE.Color(0x7c8279);
-            const colBed = new THREE.Color(0x5b615c);
+            const colSilt = new THREE.Color(0x4a5c48);
+            const colMud = new THREE.Color(0x5a6a4a);
+            const colLaterite = new THREE.Color(0x7a6a48);
+            const colDryGrass = new THREE.Color(0x6d9358);
+            const colMonsoon = new THREE.Color(0x4f7d42);
+            const colScrub = new THREE.Color(0x527942);
+            const colBasalt = new THREE.Color(0x7c8279);
+            const colCobble = new THREE.Color(0x6c7275);
+            const colApron = new THREE.Color(0x8f948e);
 
             for (let i = 0; i < pos.count; i++) {
-                const x = pos.getX(i);
-                const z = pos.getZ(i);
-                const y = getTerrainHeight(x, z);
-                pos.setY(i, y);
+                pos.setY(i, getTerrainHeight(pos.getX(i), pos.getZ(i)));
+            }
+            geo.computeVertexNormals();
+            const nrm = geo.attributes.normal;
+            const colors = new Float32Array(pos.count * 3);
 
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+                const { lx, lz } = worldToDamLocal(x, z);
+                const inRes = isPointInPolygon(x, z, reservoirPolyWorld);
+                const dShore = distToPolygonBoundary(x, z, reservoirPolyWorld);
+                const ny = nrm.getY(i);
+                const slope = 1 - Math.max(0, Math.min(1, ny));
+                const speck = hash2(Math.floor(x * 0.35), Math.floor(z * 0.35));
                 const c = new THREE.Color();
-                if (y < 2.2) {
-                    c.copy(colBed);
-                } else if (y > 26.0) {
-                    c.copy(colRock).lerp(colLush, 0.35);
+
+                if (inRes) {
+                    c.copy(colSilt).lerp(colMud, speck);
+                } else if (lz > 8 && lz < 215 && Math.abs(lx - getSpillwayChuteCenterLx(lz)) < 24) {
+                    c.copy(colCobble).lerp(colApron, 0.4);
+                } else if (lz > 6 && lz < 162 && getDistToCanalNallah(lx, lz) < 10) {
+                    c.copy(colMud).lerp(colCobble, 0.35);
+                } else if (slope > 0.28 || y > 32) {
+                    c.copy(colBasalt).lerp(colScrub, 0.4);
                 } else {
-                    const n = 0.5 + 0.5 * Math.sin(x * 0.04) * Math.cos(z * 0.04);
-                    c.copy(colGrass).lerp(colLush, n);
+                    c.copy(colDryGrass).lerp(colMonsoon, 0.4 + speck * 0.35);
+                    c.lerp(colScrub, fbm(x * 0.02, z * 0.02, 2) * 0.25);
                 }
-                colors.push(c.r, c.g, c.b);
+                colors[i * 3] = c.r;
+                colors[i * 3 + 1] = c.g;
+                colors[i * 3 + 2] = c.b;
             }
 
             geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-            geo.computeVertexNormals();
-
             const mat = new THREE.MeshStandardMaterial({
                 vertexColors: true,
-                roughness: 0.92,
-                metalness: 0.02
+                roughness: 0.94,
+                metalness: 0.03,
+                flatShading: false
             });
             const terrainMesh = new THREE.Mesh(geo, mat);
             terrainMesh.receiveShadow = true;
             scene.add(terrainMesh);
+            bakeHydroMaps();
 
-            // Subtle KML AOI Perimeter Line on Terrain
             const aoiPts = [...aoiPolyWorld, aoiPolyWorld[0]].map(p => {
-                const ty = getTerrainHeight(p.x, p.z) + 0.6;
-                return new THREE.Vector3(p.x, ty, p.z);
+                return new THREE.Vector3(p.x, getTerrainHeight(p.x, p.z) + 0.7, p.z);
             });
-            const aoiLineGeo = new THREE.BufferGeometry().setFromPoints(aoiPts);
-            const aoiLineMat = new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.45 });
-            scene.add(new THREE.Line(aoiLineGeo, aoiLineMat));
+            scene.add(new THREE.Line(
+                new THREE.BufferGeometry().setFromPoints(aoiPts),
+                new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.4 })
+            ));
         }
 
         function buildSahyadriVegetation() {
-            const treeCount = 460;
-            const trunkGeo = new THREE.CylinderGeometry(0.25, 0.42, 2.2, 6);
-            const crownGeo = new THREE.DodecahedronGeometry(2.1, 1);
-            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.9 });
-            const crownMat = new THREE.MeshStandardMaterial({ color: 0x385e2c, roughness: 0.85 });
-
+            const treeCount = 720;
+            const trunkGeo = new THREE.CylinderGeometry(0.18, 0.38, 3.4, 5);
+            const crownA = new THREE.ConeGeometry(2.05, 4.4, 7);
+            const crownB = new THREE.SphereGeometry(1.85, 6, 5);
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3d2a1c, roughness: 0.92 });
+            const palettes = [
+                new THREE.MeshStandardMaterial({ color: 0x2f5a28, roughness: 0.86 }),
+                new THREE.MeshStandardMaterial({ color: 0x4a6b32, roughness: 0.88 }),
+                new THREE.MeshStandardMaterial({ color: 0x1f4a2e, roughness: 0.84 }),
+                new THREE.MeshStandardMaterial({ color: 0x6a7a38, roughness: 0.9 })
+            ];
             const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-            const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
+            const crowns = palettes.map((m) => new THREE.InstancedMesh(crownA, m, treeCount));
+            const bushes = new THREE.InstancedMesh(crownB, palettes[1], 380);
             trunks.castShadow = true;
-            crowns.castShadow = true;
+            crowns.forEach((c) => { c.castShadow = true; });
+            bushes.castShadow = true;
+            bushes.receiveShadow = true;
 
             const dummy = new THREE.Object3D();
-            let placed = 0;
-            let seed = 42;
+            let seed = 91;
             function rand() {
                 seed = (seed * 1664525 + 1013904223) % 4294967296;
                 return seed / 4294967296;
             }
-
-            for (let attempt = 0; attempt < 2500 && placed < treeCount; attempt++) {
-                const x = (rand() - 0.5) * 1450;
-                const z = (rand() - 0.5) * 1450;
+            const counts = [0, 0, 0, 0];
+            let placed = 0;
+            for (let attempt = 0; attempt < 4200 && placed < treeCount; attempt++) {
+                const x = (rand() - 0.5) * 1500;
+                const z = (rand() - 0.5) * 1500;
                 if (isPointInPolygon(x, z, reservoirPolyWorld)) continue;
-
                 const { lx, lz } = worldToDamLocal(x, z);
-                if (Math.abs(lz) < 22 && Math.abs(lx) < 88) continue;
-                if (lz > 6 && lz < 215 && Math.abs(lx - getSpillwayChuteCenterLx(lz)) < 29) continue;
-                if (lz > 6 && lz < 162 && getDistToCanalNallah(lx, lz) < 12.5) continue;
-
+                if (Math.abs(lz) < 28 && Math.abs(lx) < 92) continue;
+                if (lz > 6 && lz < 215 && Math.abs(lx - getSpillwayChuteCenterLx(lz)) < 32) continue;
+                if (lz > 6 && lz < 162 && getDistToCanalNallah(lx, lz) < 14) continue;
+                const dShore = distToPolygonBoundary(x, z, reservoirPolyWorld);
                 const y = getTerrainHeight(x, z);
-                if (y < 3.1 || y > 36.0) continue;
+                if (y < elevToY(FRL_M) + 1.5 || y > 95) continue;
+                if (dShore < 10) continue;
+                if (y < 12 && rand() > 0.28) continue;
 
-                const s = 0.75 + rand() * 0.85;
-                dummy.position.set(x, y + 1.0 * s, z);
+                const s = 0.55 + rand() * 1.15;
+                dummy.position.set(x, y + 1.55 * s, z);
                 dummy.scale.set(s, s, s);
-                dummy.rotation.y = rand() * Math.PI * 2;
+                dummy.rotation.set(0, rand() * Math.PI * 2, 0);
                 dummy.updateMatrix();
                 trunks.setMatrixAt(placed, dummy.matrix);
 
-                dummy.position.set(x, y + 2.8 * s, z);
-                dummy.scale.set(s * 1.15, s * 0.95, s * 1.15);
+                const pal = Math.min(3, Math.floor(rand() * 4));
+                dummy.position.set(x, y + (2.2 + pal * 0.15) * s, z);
+                dummy.scale.set(s * (0.85 + rand() * 0.45), s * (0.9 + rand() * 0.4), s * (0.85 + rand() * 0.45));
                 dummy.updateMatrix();
-                crowns.setMatrixAt(placed, dummy.matrix);
+                crowns[pal].setMatrixAt(counts[pal], dummy.matrix);
+                counts[pal]++;
                 placed++;
             }
             trunks.count = placed;
-            crowns.count = placed;
             scene.add(trunks);
-            scene.add(crowns);
+            crowns.forEach((mesh, i) => { mesh.count = counts[i]; scene.add(mesh); });
+
+            let b = 0;
+            seed = 210;
+            for (let attempt = 0; attempt < 1800 && b < 380; attempt++) {
+                const x = (rand() - 0.5) * 1400;
+                const z = (rand() - 0.5) * 1400;
+                if (isPointInPolygon(x, z, reservoirPolyWorld)) continue;
+                const { lx, lz } = worldToDamLocal(x, z);
+                if (Math.abs(lz) < 24 && Math.abs(lx) < 80) continue;
+                if (lz > 6 && lz < 210 && Math.abs(lx - getSpillwayChuteCenterLx(lz)) < 30) continue;
+                const y = getTerrainHeight(x, z);
+                if (y < 5 || y > 30) continue;
+                const s = 0.45 + rand() * 0.9;
+                dummy.position.set(x, y + 0.7 * s, z);
+                dummy.scale.set(s * 1.4, s * 0.7, s * 1.4);
+                dummy.rotation.y = rand() * 6.28;
+                dummy.updateMatrix();
+                bushes.setMatrixAt(b++, dummy.matrix);
+            }
+            bushes.count = b;
+            scene.add(bushes);
+
+            const rockGeo = new THREE.DodecahedronGeometry(1.1, 0);
+            const rockMat = new THREE.MeshStandardMaterial({ color: 0x6e675c, roughness: 0.95, flatShading: true });
+            const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 260);
+            rocks.castShadow = true;
+            rocks.receiveShadow = true;
+            let r = 0;
+            seed = 77;
+            for (let attempt = 0; attempt < 1600 && r < 260; attempt++) {
+                const x = (rand() - 0.5) * 900;
+                const z = (rand() - 0.5) * 900;
+                const { lx, lz } = worldToDamLocal(x, z);
+                const dShore = distToPolygonBoundary(x, z, reservoirPolyWorld);
+                const nearChute = lz > 10 && lz < 80 && Math.abs(lx - getSpillwayChuteCenterLx(lz)) > 22 && Math.abs(lx - getSpillwayChuteCenterLx(lz)) < 40;
+                if (!nearChute && !(dShore > 2 && dShore < 18 && lz < 8)) continue;
+                if (isPointInPolygon(x, z, reservoirPolyWorld) && dShore > 16) continue;
+                const y = getTerrainHeight(x, z);
+                dummy.position.set(x, y + 0.35, z);
+                dummy.scale.set(0.6 + rand() * 1.8, 0.4 + rand() * 1.1, 0.6 + rand() * 1.8);
+                dummy.rotation.set(rand(), rand() * 6, rand());
+                dummy.updateMatrix();
+                rocks.setMatrixAt(r++, dummy.matrix);
+            }
+            rocks.count = r;
+            scene.add(rocks);
         }
 
         buildSahyadriTerrain();
@@ -691,7 +916,7 @@
             const concreteMat = new THREE.MeshStandardMaterial({ color: 0x8f948e, roughness: 0.78, metalness: 0.08 });
             const darkConcreteMat = new THREE.MeshStandardMaterial({ color: 0x5c615d, roughness: 0.85, metalness: 0.1 });
             const earthSlopeMat = new THREE.MeshStandardMaterial({ color: 0x678a53, roughness: 0.92 });
-            const riprapMat = new THREE.MeshStandardMaterial({ color: 0x6c7275, roughness: 0.88 });
+            const riprapMat = new THREE.MeshStandardMaterial({ color: 0x6a6560, roughness: 0.9 });
             const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x222933, roughness: 0.45, metalness: 0.75 });
             const hoistYellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4, metalness: 0.4 });
             const roadAsphaltMat = new THREE.MeshStandardMaterial({ color: 0x333840, roughness: 0.85 });
@@ -917,82 +1142,134 @@
         // =========================================================================
         // 6. RESERVOIR WATER, OGEE WATERFALLS, FOGGY FOAM & ALWAYS-FLOWING NALLAH
         // =========================================================================
-        let reservoirMesh, reservoirMat;
+        let reservoirMesh, reservoirMat, waterVolumeMesh, waterVolumeMat;
         const ogeeWaterfallMeshes = [];
         let chuteMesh, chuteMat;
         let canalNallahMat, nallahOutletMat;
         let sprayParticles, sprayGeo, sprayVelocities;
 
         function buildWaterAndSpillwayFlows() {
-            // A. KML Georeferenced Pushpavati Reservoir Water Surface
-            const resShape = new THREE.Shape();
-            reservoirPolyWorld.forEach((pt, idx) => {
-                if (idx === 0) resShape.moveTo(pt.x, -pt.z);
-                else resShape.lineTo(pt.x, -pt.z);
-            });
-            resShape.closePath();
-
-            const resGeo = new THREE.ShapeGeometry(resShape, 32);
-            resGeo.rotateX(-Math.PI / 2);
+            const startY = sceneYFromElev(elevFromLiveMcm(DEFAULT_LIVE_MCM));
+            const hydroUniforms = {
+                uTime: { value: 0 },
+                uIsDusk: { value: 0 },
+                uWaterY: { value: startY },
+                uSize: { value: TERRAIN_SIZE },
+                uHeight: { value: heightMapTex },
+                uMask: { value: lakeMaskTex }
+            };
 
             reservoirMat = new THREE.ShaderMaterial({
-                uniforms: {
-                    uTime: { value: 0 },
-                    uIsDusk: { value: 0 }
-                },
+                uniforms: hydroUniforms,
                 vertexShader: `
                     uniform float uTime;
+                    uniform float uWaterY;
                     varying vec2 vWorldXZ;
                     varying float vChop;
                     void main() {
                         vec4 wp = modelMatrix * vec4(position, 1.0);
                         vWorldXZ = wp.xz;
-                        float h = sin(wp.x * 2.6 + wp.z * 0.4 + uTime * 1.15) * 0.07
-                                + cos(wp.z * 3.2 - wp.x * 0.35 - uTime * 0.95) * 0.05
-                                + sin((wp.x + wp.z) * 5.4 + uTime * 1.7) * 0.025;
+                        float h = sin(wp.x * 1.4 + wp.z * 0.25 + uTime * 0.35) * 0.028
+                                + cos(wp.z * 1.8 - wp.x * 0.2 - uTime * 0.28) * 0.018;
                         vChop = h;
-                        wp.y += h;
+                        wp.y = uWaterY + h;
                         gl_Position = projectionMatrix * viewMatrix * wp;
                     }
                 `,
                 fragmentShader: `
                     uniform float uTime;
                     uniform float uIsDusk;
+                    uniform float uWaterY;
+                    uniform float uSize;
+                    uniform sampler2D uHeight;
+                    uniform sampler2D uMask;
                     varying vec2 vWorldXZ;
                     varying float vChop;
                     float wave(vec2 p, vec2 dir, float freq, float speed, float amp) {
                         return sin(dot(p, normalize(dir)) * freq + uTime * speed) * amp;
                     }
                     void main() {
+                        vec2 uv = vWorldXZ / uSize + 0.5;
+                        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+                        float bed = texture2D(uHeight, uv).r * 120.0 - 20.0;
+                        float mask = texture2D(uMask, uv).r;
+                        float depth = uWaterY - bed;
+                        if (mask < 0.12 || depth < 0.06) discard;
+                        float shore = smoothstep(0.06, 1.6, depth);
                         vec2 p = vWorldXZ;
                         float n = 0.0;
                         n += wave(p, vec2(1.0, 0.22), 3.1, 1.15, 0.32);
                         n += wave(p, vec2(-0.28, 1.0), 4.2, 0.92, 0.24);
                         n += wave(p, vec2(0.72, 0.68), 6.8, 1.55, 0.14);
-                        n += wave(p, vec2(-0.85, 0.42), 9.6, 2.05, 0.08);
                         n += sin(p.x * 18.0 + p.y * 15.0 + uTime * 2.4) * 0.03;
                         n = n * 0.52 + 0.48;
-
                         vec3 deepWater = vec3(0.04, 0.22, 0.34);
-                        vec3 midWater = vec3(0.10, 0.40, 0.50);
-                        vec3 skyReflection = vec3(0.62, 0.80, 0.86);
+                        vec3 midWater = vec3(0.08, 0.46, 0.60);
+                        vec3 shallow = vec3(0.22, 0.58, 0.62);
+                        vec3 skyReflection = vec3(0.45, 0.68, 0.78);
                         if (uIsDusk > 0.5) {
                             deepWater = vec3(0.05, 0.10, 0.18);
                             midWater = vec3(0.12, 0.18, 0.28);
+                            shallow = vec3(0.22, 0.28, 0.32);
                             skyReflection = vec3(0.42, 0.32, 0.30);
                         }
-                        vec3 waterCol = mix(deepWater, midWater, n);
+                        vec3 waterCol = mix(shallow, mix(midWater, deepWater, smoothstep(2.0, 16.0, depth)), shore);
                         float spec = pow(smoothstep(0.62, 0.96, n + vChop * 2.5), 6.0);
-                        waterCol = mix(waterCol, skyReflection, spec * 0.55);
-                        gl_FragColor = vec4(waterCol, 0.92);
+                        waterCol = mix(waterCol, skyReflection, spec * 0.5 * shore);
+                        gl_FragColor = vec4(waterCol, 0.88 * shore);
                     }
                 `,
-                transparent: true
+                transparent: true,
+                depthWrite: true,
+                side: THREE.DoubleSide
             });
 
+            const resGeo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, 96, 96);
+            resGeo.rotateX(-Math.PI / 2);
             reservoirMesh = new THREE.Mesh(resGeo, reservoirMat);
-            reservoirMesh.position.y = Y_DEAD + (DEFAULT_STORAGE_PCT / 100) * (Y_FRL - Y_DEAD);
+            reservoirMesh.renderOrder = 2;
             scene.add(reservoirMesh);
+
+            waterVolumeMat = new THREE.ShaderMaterial({
+                uniforms: hydroUniforms,
+                vertexShader: `
+                    varying vec3 vWorld;
+                    void main() {
+                        vec4 wp = modelMatrix * vec4(position, 1.0);
+                        vWorld = wp.xyz;
+                        gl_Position = projectionMatrix * viewMatrix * wp;
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uWaterY;
+                    uniform float uSize;
+                    uniform float uIsDusk;
+                    uniform sampler2D uHeight;
+                    uniform sampler2D uMask;
+                    varying vec3 vWorld;
+                    void main() {
+                        vec2 uv = vWorld.xz / uSize + 0.5;
+                        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+                        float bed = texture2D(uHeight, uv).r * 120.0 - 20.0;
+                        float mask = texture2D(uMask, uv).r;
+                        if (mask < 0.18) discard;
+                        if (vWorld.y > uWaterY - 0.04) discard;
+                        if (vWorld.y < bed + 0.04) discard;
+                        float depth = uWaterY - vWorld.y;
+                        vec3 col = mix(vec3(0.16, 0.48, 0.56), vec3(0.03, 0.16, 0.26), smoothstep(0.4, 22.0, depth));
+                        if (uIsDusk > 0.5) col = mix(vec3(0.10, 0.16, 0.22), vec3(0.03, 0.07, 0.12), smoothstep(0.4, 22.0, depth));
+                        float edge = smoothstep(0.04, 1.2, uWaterY - bed);
+                        gl_FragColor = vec4(col, 0.42 * edge);
+                    }
+                `,
+                transparent: true,
+                depthWrite: false,
+                side: THREE.DoubleSide
+            });
+            waterVolumeMesh = new THREE.Mesh(new THREE.BoxGeometry(TERRAIN_SIZE, 70, TERRAIN_SIZE, 1, 32, 1), waterVolumeMat);
+            waterVolumeMesh.position.y = 12;
+            waterVolumeMesh.renderOrder = 1;
+            scene.add(waterVolumeMesh);
 
             // B. 5 Volumetric Striated Ogee Waterfall Curtains (Cleanly in front of Ogee slope)
             function createOgeeSheetGeometry(width) {
@@ -1105,8 +1382,8 @@
             chuteMat = new THREE.ShaderMaterial({
                 uniforms: {
                     uTime: { value: 0 },
-                    uGateFlows: { value: [0, 0.5, 0.75, 0.5, 0] },
-                    uTotalFlow: { value: 0.35 }
+                    uGateFlows: { value: [0, 0, 0, 0, 0] },
+                    uTotalFlow: { value: 0 }
                 },
                 vertexShader: `
                     varying vec2 vUv;
@@ -1386,6 +1663,7 @@
                     gate.targetPct = 0;
                 }
                 syncGateUI(idx);
+                if (gate.enabled) showSpillwayIfOpening();
             });
 
             slider.addEventListener('input', (e) => {
@@ -1393,6 +1671,7 @@
                 gate.targetPct = val;
                 gate.enabled = val > 0;
                 syncGateUI(idx);
+                if (gate.enabled) showSpillwayIfOpening();
             });
 
             gateControlsUI.push({ toggleBtn, slider, pctSpan, qSpan, dotSpan });
@@ -1425,21 +1704,25 @@
             return (state.storagePct / 100) * LIVE_CAP_MCM;
         }
         function elevFromPct(pct) {
-            return DEAD_M + (pct / 100) * (FRL_M - DEAD_M);
+            return elevFromLiveMcm((pct / 100) * LIVE_CAP_MCM);
         }
-        function sceneYFromPct(pct) {
-            if (pct <= 0.02) return Y_DRY;
-            if (pct < 8) return Y_DRY + (Y_DEAD - Y_DRY) * (pct / 8);
-            return Y_DEAD + ((pct - 8) / 92) * (Y_FRL - Y_DEAD);
+        function sceneYFromElev(elevM) {
+            if (elevM <= DEAD_M + 0.02) return Y_DEAD;
+            const t = Math.min(1, Math.max(0, (elevM - DEAD_M) / (FRL_M - DEAD_M)));
+            return Y_DEAD + t * (Y_FRL - Y_DEAD);
         }
         function lakeIsEmpty() {
-            return state.storagePct <= 0.02 || startLiveMcm - dispatchedMcm <= 0.01;
+            const live = liveMcmNow();
+            return live <= 0.05 || state.storagePct <= 0.05 || elevFromLiveMcm(live) <= DEAD_M + 0.04;
+        }
+        function gateFracsNow() {
+            return state.gates.map((g) => (g.enabled ? g.currentPct : g.targetPct) / 100);
         }
         function updateReservoirStorageUI() {
             const pct = state.storagePct;
             const live = liveMcmNow();
             const empty = Math.max(0, LIVE_CAP_MCM - live);
-            const elevM = elevFromPct(pct);
+            const elevM = elevFromLiveMcm(live);
             reservoirLevelText.textContent = `${elevM.toFixed(2)} m · live ${live.toFixed(2)} / ${LIVE_CAP_MCM.toFixed(2)} Mcum`;
             storagePctDisplay.textContent = `${pct.toFixed(2)}%`;
             elevBadgeText.textContent = `${elevM.toFixed(2)} m`;
@@ -1470,8 +1753,8 @@
             }
             if (waterOutEl) waterOutEl.textContent = waterOutRealMcm.toFixed(3);
             if (emptyHrsEl) {
-                const qAll = NUM_GATES * MAX_GATE_Q * Math.max(0.25, Math.sqrt(Math.max(0, elevM - SILL_M) / Math.max(0.2, FRL_M - SILL_M)));
-                emptyHrsEl.textContent = qAll > 1 ? (live * 1e6 / qAll / 3600).toFixed(1) : '—';
+                const hrs = hoursToEmptyAlongCurve(live);
+                emptyHrsEl.textContent = hrs > 0.05 ? hrs.toFixed(1) : '—';
             }
         }
 
@@ -1484,15 +1767,11 @@
         function applyTypedGateTime() {
             timeManualHold = true;
             gatesOpenElapsed_s = readGateTimeSeconds();
-            const elevM = elevFromPct(state.storagePct);
-            const headFactor = Math.sqrt(Math.max(0, elevM - SILL_M) / Math.max(0.2, FRL_M - SILL_M));
-            const qNow = lastTotalQ > 0.5
-                ? lastTotalQ
-                : NUM_GATES * MAX_GATE_Q * Math.max(0.25, headFactor);
-            waterOutRealMcm = qNow * gatesOpenElapsed_s / 1e6;
-            dispatchedMcm = Math.min(startLiveMcm, waterOutRealMcm);
-            const remain = Math.max(0, startLiveMcm - dispatchedMcm);
-            state.storagePct = Math.max(0, 100 * remain / LIVE_CAP_MCM);
+            const fracs = state.gates.map((g) => (g.enabled ? Math.max(g.targetPct, g.currentPct) : 0) / 100);
+            const drain = drainForSeconds(startLiveMcm, gatesOpenElapsed_s, fracs);
+            waterOutRealMcm = drain.out;
+            dispatchedMcm = drain.out;
+            state.storagePct = Math.max(0, 100 * drain.remain / LIVE_CAP_MCM);
             updateReservoirStorageUI();
         }
         ['gateHoursIn', 'gateMinsIn', 'gateSecsIn'].forEach((id) => {
@@ -1512,8 +1791,33 @@
             updateReservoirStorageUI();
         });
         updateReservoirStorageUI();
-        fetch('/api/wrd-daily-report').then((r) => r.ok ? r.json() : null).then((row) => {
-            if (!row || !Number.isFinite(row.todayLive_mcm) || !Number.isFinite(row.designedLive_mcm) || row.designedLive_mcm <= 0) return;
+        let lastWrdKey = '';
+        let wrdFailStreak = 0;
+        let wrdTimer;
+        function wrdTodayIso() {
+            return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+        }
+        function wrdDateIso(d) {
+            const m = String(d || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+        }
+        function wrdPollWaitMs(row) {
+            if (wrdFailStreak > 0) return Math.min(5 * 60 * 1000, 15000 * Math.pow(2, Math.min(wrdFailStreak - 1, 5)));
+            const today = row && wrdDateIso(row.date) === wrdTodayIso();
+            if (!today) {
+                const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(new Date()));
+                return h >= 7 && h <= 13 ? 45000 : 120000;
+            }
+            return 15 * 60 * 1000;
+        }
+        function applyWrdRow(row) {
+            if (!row || !Number.isFinite(row.todayLive_mcm) || !Number.isFinite(row.designedLive_mcm) || row.designedLive_mcm <= 0) return false;
+            const key = `${row.date}|${row.time}|${row.todayLive_mcm}|${row.todayGross_mcm}`;
+            const note = document.getElementById('wrdBulletinEl');
+            if (note) note.textContent = `${row.date}${row.time ? ' ' + row.time : ''} IST · auto`;
+            if (key === lastWrdKey) return true;
+            lastWrdKey = key;
+            LIVE_CAP_MCM = row.designedLive_mcm;
             startLiveMcm = row.todayLive_mcm;
             dispatchedMcm = 0;
             gatesOpenElapsed_s = 0;
@@ -1521,7 +1825,35 @@
             timeManualHold = false;
             state.storagePct = Math.max(0, Math.min(100, 100 * row.todayLive_mcm / row.designedLive_mcm));
             updateReservoirStorageUI();
-        }).catch(() => {});
+            return true;
+        }
+        function scheduleWrd(row) {
+            if (wrdTimer) clearTimeout(wrdTimer);
+            wrdTimer = setTimeout(pullWrdLive, wrdPollWaitMs(row));
+        }
+        function pullWrdLive() {
+            const tryUrl = (url) => fetch(url, { cache: 'no-store' }).then((r) => r.ok ? r.json() : Promise.reject(new Error(String(r.status))));
+            tryUrl('/api/wrd-daily-report?refresh=1')
+                .catch(() => tryUrl('/wrd-pimpalgaon.json'))
+                .then((row) => {
+                    wrdFailStreak = applyWrdRow(row) ? 0 : wrdFailStreak + 1;
+                    scheduleWrd(row);
+                })
+                .catch(() => {
+                    wrdFailStreak += 1;
+                    const note = document.getElementById('wrdBulletinEl');
+                    if (note && !lastWrdKey) note.textContent = 'WRD bulletin retrying…';
+                    scheduleWrd(null);
+                });
+        }
+        pullWrdLive();
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pullWrdLive(); });
+        window.addEventListener('online', pullWrdLive);
+        window.addEventListener('message', (ev) => {
+            const data = ev.data;
+            if (!data || data.type !== 'wrd-live' || !data.row) return;
+            applyWrdRow(data.row);
+        });
 
         // Preset Buttons
         document.getElementById('presetAllOff').addEventListener('click', () => {
@@ -1534,16 +1866,26 @@
                 g.targetPct = on ? (i === 2 ? 75 : 50) : 0;
                 syncGateUI(i);
             });
+            showSpillwayIfOpening();
         });
         document.getElementById('presetAll100').addEventListener('click', () => {
             state.gates.forEach((g, i) => { g.enabled = true; g.targetPct = 100; syncGateUI(i); });
+            showSpillwayIfOpening();
         });
 
         // Mobile Drawer Toggle
         const controlDrawer = document.getElementById('controlDrawer');
+        const wrdRestoreBtn = document.getElementById('wrdRestoreBtn');
+        const wrdRestoreGates = document.getElementById('wrdRestoreGates');
+        const setWrdDrawerOpen = (open) => {
+            controlDrawer.style.display = open ? '' : 'none';
+            wrdRestoreBtn.style.display = open ? 'none' : 'flex';
+        };
         document.getElementById('togglePanelBtn').addEventListener('click', () => {
-            controlDrawer.classList.toggle('-translate-x-[115%]');
+            setWrdDrawerOpen(controlDrawer.style.display === 'none');
         });
+        document.getElementById('wrdMinimizeBtn').addEventListener('click', () => setWrdDrawerOpen(false));
+        wrdRestoreBtn.addEventListener('click', () => setWrdDrawerOpen(true));
 
         // Dusk / Day Theme Toggle
         const themeToggleBtn = document.getElementById('themeToggleBtn');
@@ -1603,6 +1945,10 @@
         };
 
         let camAnim = null;
+        function showSpillwayIfOpening() {
+            if (state.activeCam === 'spillway') return;
+            setCameraPreset('spillway');
+        }
         function setCameraPreset(key) {
             state.activeCam = key;
             const p = cameraPresets[key]();
@@ -1736,40 +2082,35 @@
             }
             controls.update();
 
-            // Head above radial-gate sill. When live water is finished, head and Q go to zero.
             const empty = lakeIsEmpty();
-            const elevM = empty ? DEAD_M : elevFromPct(state.storagePct);
-            const headAboveSill = empty ? 0 : Math.max(0, elevM - SILL_M);
-            const headFactor = empty ? 0 : Math.sqrt(headAboveSill / Math.max(0.2, FRL_M - SILL_M));
+            const elevM = empty ? DEAD_M : elevFromLiveMcm(liveMcmNow());
 
             let totalQ = 0;
             let openCount = 0;
             const gateFlows = [];
 
             state.gates.forEach((gate, i) => {
-                // Smooth actuator hoist movement
                 gate.currentPct += (gate.targetPct - gate.currentPct) * Math.min(1, dt * 4.5);
                 if (Math.abs(gate.targetPct - gate.currentPct) < 0.05) gate.currentPct = gate.targetPct;
 
-                const openFrac = gate.currentPct / 100;
-                const q = empty ? 0 : openFrac * MAX_GATE_Q * headFactor;
+                const openFrac = gate.enabled ? gate.currentPct / 100 : 0;
+                const q = empty ? 0 : gateDischarge_m3s(openFrac, elevM);
                 gate.qM3s = q;
                 totalQ += q;
-                if (gate.currentPct > 0.5) openCount++;
+                if (openFrac > 0.005) openCount++;
 
                 gateControlsUI[i].qSpan.textContent = `${q.toFixed(1)} m³/s`;
 
-                // Rotate Radial Tainter Gate upward around trunnion pivot
                 if (radialGatePivots[i]) {
                     radialGatePivots[i].rotation.x = -openFrac * 0.52;
                 }
 
-                // Update Ogee Waterfall Curtain
                 const wfMesh = ogeeWaterfallMeshes[i];
                 if (wfMesh) {
-                    const effectiveFlow = empty ? 0 : openFrac * headFactor;
+                    const qMax = gateDischarge_m3s(1, FRL_M);
+                    const effectiveFlow = qMax > 0 ? q / qMax : 0;
                     gateFlows.push(effectiveFlow);
-                    wfMesh.visible = effectiveFlow > 0.005;
+                    wfMesh.visible = q > 0.4;
                     wfMesh.scale.x = 0.45 + effectiveFlow * 0.55;
                     wfMesh.material.uniforms.uTime.value = elapsed;
                     wfMesh.material.uniforms.uFlow.value = effectiveFlow;
@@ -1777,22 +2118,13 @@
             });
 
             lastTotalQ = totalQ;
-            // Clock time gates have been open, and real Mcum that left in that time
-            if (!timeManualHold && openCount > 0) {
-                gatesOpenElapsed_s += dt;
-                waterOutRealMcm += totalQ * dt / 1e6;
+            const targetWaterY = empty ? Y_DRY : sceneYFromElev(elevM);
+            if (reservoirMat) {
+                reservoirMat.uniforms.uWaterY.value += (targetWaterY - reservoirMat.uniforms.uWaterY.value) * Math.min(1, dt * 4.0);
+                reservoirMesh.visible = !empty;
             }
-            // Live water leaving the dam: remaining live storage and 3D lake drop with outflow
-            if (totalQ > 0 && dispatchedMcm < startLiveMcm) {
-                dispatchedMcm = Math.min(startLiveMcm, dispatchedMcm + totalQ * dt * DRAWDOWN_TIME_SCALE / 1e6);
-                const remain = Math.max(0, startLiveMcm - dispatchedMcm);
-                state.storagePct = Math.max(0, 100 * remain / LIVE_CAP_MCM);
-            }
-            const targetWaterY = sceneYFromPct(state.storagePct);
-            if (reservoirMesh) {
-                reservoirMesh.position.y += (targetWaterY - reservoirMesh.position.y) * Math.min(1, dt * 3.2);
-                reservoirMesh.visible = state.storagePct > 0.02 || reservoirMesh.position.y > Y_DRY + 0.4;
-            }
+            if (waterVolumeMesh) waterVolumeMesh.visible = !empty;
+            if (chuteMesh) chuteMesh.visible = !empty && totalQ > 0.4;
             const dispatchedNowEl = document.getElementById('dispatchedNowEl');
             if (dispatchedNowEl) dispatchedNowEl.textContent = totalQ.toFixed(1);
             if (performance.now() - lastBalanceUi > 120) {
@@ -1804,13 +2136,15 @@
             totalOutflowM3sEl.textContent = totalQ.toFixed(1);
             totalOutflowCfsEl.textContent = Math.round(totalQ * 35.3147).toLocaleString('en-US');
             activeGatesBadgeEl.textContent = `${openCount} / ${NUM_GATES} GATES OPEN`;
+            if (wrdRestoreGates) wrdRestoreGates.textContent = `${openCount}/${NUM_GATES}`;
 
             // Update Water Shaders
             if (reservoirMat) reservoirMat.uniforms.uTime.value = elapsed;
             if (canalNallahMat) canalNallahMat.uniforms.uTime.value = elapsed;
             if (nallahOutletMat) nallahOutletMat.uniforms.uTime.value = elapsed;
 
-            const normalizedTotalFlow = totalQ / (NUM_GATES * MAX_GATE_Q);
+            const qFrlOne = gateDischarge_m3s(1, FRL_M);
+            const normalizedTotalFlow = qFrlOne > 0 ? totalQ / (NUM_GATES * qFrlOne) : 0;
             if (chuteMat) {
                 chuteMat.uniforms.uTime.value = elapsed;
                 chuteMat.uniforms.uGateFlows.value = gateFlows;

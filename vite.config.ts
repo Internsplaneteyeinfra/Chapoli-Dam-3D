@@ -27,6 +27,11 @@ export default defineConfig({
         target: 'https://naditwin-production.up.railway.app',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/naditwin/, '')
+      },
+      '/jalnetra': {
+        target: 'https://jalnetra-software-production.up.railway.app',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/jalnetra/, '')
       }
     },
     fs: {
@@ -43,6 +48,13 @@ export default defineConfig({
     allowedHosts: [
       'chapoli-dam-3d-q1dk.onrender.com',
       '.onrender.com'
-    ]
+    ],
+    proxy: {
+      '/jalnetra': {
+        target: 'https://jalnetra-software-production.up.railway.app',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/jalnetra/, '')
+      }
+    }
   }
 });

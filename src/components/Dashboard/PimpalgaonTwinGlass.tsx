@@ -10,15 +10,20 @@ interface TwinCenterLogoProps {
   onOpen: () => void;
   children?: React.ReactNode;
   markVisible?: boolean;
+  etActive?: boolean;
+  onEtToggle?: () => void;
 }
 
 /** Top-centre glassy pulse mark, Pimpalgaon only. */
 export const TwinCenterLogo: React.FC<TwinCenterLogoProps> = ({
   onOpen,
   children,
-  markVisible = true
+  markVisible = true,
+  etActive = false,
+  onEtToggle
 }) => (
   <div className="twin-center-stack">
+    <div className="twin-center-marks">
     {markVisible ? (
     <button
       type="button"
@@ -38,6 +43,27 @@ export const TwinCenterLogo: React.FC<TwinCenterLogoProps> = ({
       </svg>
     </button>
     ) : null}
+    {onEtToggle ? (
+    <button
+      type="button"
+      className={`twin-center-logo twin-et-logo${etActive ? ' on' : ''}`}
+      onClick={onEtToggle}
+      title="Evapotranspiration — AquaTerra GIS"
+      aria-label="Evapotranspiration"
+      aria-pressed={etActive}
+    >
+      <svg viewBox="0 0 64 64" fill="none" aria-hidden>
+        <circle cx="32" cy="18" r="7" stroke="#ffe566" strokeWidth="2.6" />
+        <path
+          d="M32 28 C22 36 18 46 24 54 C28 50 32 46 32 40 C32 46 36 50 40 54 C46 46 42 36 32 28 Z"
+          stroke="#7dd4d1"
+          strokeWidth="2.6"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+    ) : null}
+    </div>
     {children}
   </div>
 );

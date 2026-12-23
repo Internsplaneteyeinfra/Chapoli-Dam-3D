@@ -46,6 +46,19 @@ import type { ChainagePayload } from './types/chainage';
 import { HydroControls } from './components/Dashboard/OutletDischargeControl';
 import { PimpalgaonSceneLoader, PimpalgaonLoadPhase } from './components/Dashboard/PimpalgaonSceneLoader';
 import { PimpalgaonTwinGlassBox, TwinCenterLogo } from './components/Dashboard/PimpalgaonTwinGlass';
+import { AquaTerraGis, EtExcelStage } from './components/Dashboard/AquaTerraGis';
+import './components/Dashboard/aqua-terra-gis.css';
+import type { EtCell } from './utils/evapotranspiration';
+import {
+  EtPayload,
+  EtVariable,
+  ET_POLL_MS,
+  buildEtCells,
+  cachedEvapotranspiration,
+  etKpis,
+  istToday,
+  loadEvapotranspiration
+} from './utils/evapotranspiration';
 import { ChainageNavigator } from './components/Dashboard/ChainageNavigator';
 import { buildChainageLandmarks, landmarkNear } from './utils/chainageProfile';
 import { fetchNadiTwinReach, qAtChainage, type GlofasReach } from './utils/basinLive';
@@ -365,7 +378,82 @@ export const App: React.FC = () => {
   const [isDepthBathymetryOpen, setIsDepthBathymetryOpen] = useState<boolean>(false);
   const [isDepthChartOpen, setIsDepthChartOpen] = useState<boolean>(false);
   const [isDamSimulatorOpen, setIsDamSimulatorOpen] = useState<boolean>(false);
+  const damSimFrameRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    if (!isDamSimulatorOpen || !wrdLive?.liveStorage_MCM) return;
+    const win = damSimFrameRef.current?.contentWindow;
+    if (!win) return;
+    const obs = wrdLive.lastObservation || '';
+    const dm = obs.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+    const tm = obs.match(/(\d{1,2}:\d{2}\s*[AP]M)/i);
+    win.postMessage(
+      {
+        type: 'wrd-live',
+        row: {
+          todayLive_mcm: wrdLive.liveStorage_MCM,
+          todayGross_mcm: wrdLive.reportedStorage_MCM,
+          designedLive_mcm: wrdLive.designedLive_MCM ?? 110.15,
+          designedGross_mcm: wrdLive.designedGross_MCM ?? 235.34,
+          todayLivePercent: wrdLive.livePercent,
+          date: dm?.[1] ?? '',
+          time: tm?.[1] ?? ''
+        }
+      },
+      window.location.origin
+    );
+  }, [isDamSimulatorOpen, wrdLive]);
   const [twinGlassOpen, setTwinGlassOpen] = useState<boolean>(false);
+  const [etOpen, setEtOpen] = useState(false);
+  const [etPayload, setEtPayload] = useState<EtPayload | null>(() => cachedEvapotranspiration());
+  const [etLoading, setEtLoading] = useState(false);
+  const [etError, setEtError] = useState<string | null>(null);
+  const [etVariable, setEtVariable] = useState<EtVariable>('ET0');
+  const [etCellsOn, setEtCellsOn] = useState(true);
+  const [etPointsOn, setEtPointsOn] = useState(true);
+  const [etSelectedId, setEtSelectedId] = useState<string | null>(null);
+  const [etFocusAt, setEtFocusAt] = useState<number | null>(null);
+  const [etFocusZoom, setEtFocusZoom] = useState<'in' | 'out'>('in');
+  const [etZoomedIn, setEtZoomedIn] = useState(false);
+  const [etFullValues, setEtFullValues] = useState(false);
+  const [etExcelOpen, setEtExcelOpen] = useState(false);
+  const [etTip, setEtTip] = useState<{ x: number; y: number; cell: EtCell } | null>(null);
+  const [etIstDay, setEtIstDay] = useState(istToday);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setEtIstDay(istToday()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (siteId !== 'pimpalgaon' || !etOpen) return;
+    let stop = false;
+    const run = async (force: boolean) => {
+      setEtLoading(true);
+      try {
+        const next = await loadEvapotranspiration(force);
+        if (!stop) {
+          setEtPayload(next);
+          setEtError(null);
+        }
+      } catch (err) {
+        if (!stop) setEtError(err instanceof Error ? err.message : 'Evapotranspiration failed');
+      } finally {
+        if (!stop) setEtLoading(false);
+      }
+    };
+    void run(false);
+    const id = window.setInterval(() => void run(true), ET_POLL_MS);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, [siteId, etOpen, etIstDay]);
+
+  const etCells = useMemo(() => {
+    if (!etPayload) return [];
+    return buildEtCells(etPayload, etIstDay);
+  }, [etPayload, etIstDay]);
 
   useEffect(() => {
     const handleBathymetryMessage = (event: MessageEvent) => {
@@ -601,7 +689,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`app-shell site-${siteId}`}
+      className={`app-shell site-${siteId}${siteId === 'pimpalgaon' && etOpen ? ' et-gis-open' : ''}`}
       data-site={siteId}
       style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
     >
@@ -634,9 +722,32 @@ export const App: React.FC = () => {
         <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: '#0b111a', animation: 'depthBathymetryEnter 220ms cubic-bezier(0.2, 0.75, 0.25, 1) both' }}>
           <style>{'@keyframes depthBathymetryEnter { from { opacity: 0; transform: translateY(8px) scale(0.995); } to { opacity: 1; transform: translateY(0) scale(1); } }'}</style>
           <iframe
+            ref={damSimFrameRef}
             title="Pimpalgaon Joge Dam 3D Engineering Simulator"
             src="/pimpalgaon-dam-simulator.html"
             style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
+            onLoad={() => {
+              const tel = wrdLiveRef.current;
+              if (!tel?.liveStorage_MCM || !damSimFrameRef.current?.contentWindow) return;
+              const obs = tel.lastObservation || '';
+              const dm = obs.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+              const tm = obs.match(/(\d{1,2}:\d{2}\s*[AP]M)/i);
+              damSimFrameRef.current.contentWindow.postMessage(
+                {
+                  type: 'wrd-live',
+                  row: {
+                    todayLive_mcm: tel.liveStorage_MCM,
+                    todayGross_mcm: tel.reportedStorage_MCM,
+                    designedLive_mcm: tel.designedLive_MCM ?? 110.15,
+                    designedGross_mcm: tel.designedGross_MCM ?? 235.34,
+                    todayLivePercent: tel.livePercent,
+                    date: dm?.[1] ?? '',
+                    time: tm?.[1] ?? ''
+                  }
+                },
+                window.location.origin
+              );
+            }}
           />
           <button
             onClick={() => setIsDamSimulatorOpen(false)}
@@ -731,6 +842,21 @@ export const App: React.FC = () => {
             }
             hudLayout={siteId === 'pimpalgaon' ? 'pimpalgaon' : 'default'}
             onOpenDamSimulator={siteId === 'pimpalgaon' ? () => setIsDamSimulatorOpen(true) : undefined}
+            etPayload={siteId === 'pimpalgaon' && etOpen ? etPayload : null}
+            etVisible={siteId === 'pimpalgaon' && etOpen}
+            etPolygonsVisible={etCellsOn}
+            etPointsVisible={etPointsOn}
+            etVariable={etVariable}
+            etSelectedId={etSelectedId}
+            etFocusAt={etFocusAt}
+            etFocusZoom={etFocusZoom}
+            etFullValues={etFullValues}
+            onEtCellPick={(cell, x, y) => {
+              setEtSelectedId(cell.id);
+              setEtZoomedIn(false);
+              setEtFullValues(false);
+              setEtTip({ x, y, cell });
+            }}
             introHold={siteId === 'pimpalgaon' && siteLoading}
             onSceneReady={() => {
               if (siteId === 'pimpalgaon') setSceneReady(true);
@@ -834,6 +960,11 @@ export const App: React.FC = () => {
 
           {siteId === 'pimpalgaon' ? (
             <TwinCenterLogo markVisible={!twinGlassOpen}
+              etActive={etOpen}
+              onEtToggle={() => {
+                setEtOpen((v) => !v);
+                setEtTip(null);
+              }}
               onOpen={() => {
                 setTwinGlassOpen(true);
                 handleSelectViewPreset('perspective');
@@ -861,6 +992,75 @@ export const App: React.FC = () => {
               landmarks={chainageLandmarks}
               nearbyName={chainageNearby?.name}
               part="rail"
+            />
+          ) : null}
+
+          {siteId === 'pimpalgaon' && etOpen && !etPayload ? (
+            <div className="at-gis">
+              <aside className="at-gis-side at-gis-left">
+                <div className="at-gis-brand">
+                  <strong>AQUATERRA GIS</strong>
+                  <span>Untitled polygon_1</span>
+                </div>
+                <div className="at-gis-status">
+                  {etLoading ? 'Fetching live Open-Meteo ET…' : etError || 'No ET data'}
+                </div>
+              </aside>
+            </div>
+          ) : null}
+          {siteId === 'pimpalgaon' && etOpen && etPayload ? (
+            <AquaTerraGis
+              payload={etPayload}
+              cells={etCells}
+              variable={etVariable}
+              cellsOn={etCellsOn}
+              pointsOn={etPointsOn}
+              selectedId={etSelectedId}
+              tooltip={etTip}
+              loading={etLoading}
+              error={etError}
+              onVariable={setEtVariable}
+              onCellsOn={setEtCellsOn}
+              onPointsOn={setEtPointsOn}
+              onSelect={(id) => {
+                setEtSelectedId(id);
+                setEtZoomedIn(false);
+                setEtFullValues(false);
+                const cell = etCells.find((c) => c.id === id);
+                if (cell) setEtTip({ x: 320, y: 120, cell });
+              }}
+              onFlyTo={(id) => {
+                setEtSelectedId(id);
+                setEtFullValues(false);
+                setEtFocusZoom('in');
+                setEtZoomedIn(true);
+                setEtFocusAt(Date.now());
+                const cell = etCells.find((c) => c.id === id);
+                if (cell) setEtTip({ x: 320, y: 120, cell });
+              }}
+              zoomedIn={etZoomedIn}
+              onToggleZoom={() => {
+                if (!etSelectedId) return;
+                const next = etZoomedIn ? 'out' : 'in';
+                setEtFocusZoom(next);
+                setEtFocusAt(Date.now());
+                setEtZoomedIn(!etZoomedIn);
+              }}
+              fullValues={etFullValues}
+              onShowAllValues={() => setEtFullValues(true)}
+              onOpenExcel={() => setEtExcelOpen(true)}
+            />
+          ) : null}
+          {siteId === 'pimpalgaon' && etExcelOpen && etPayload ? (
+            <EtExcelStage
+              payload={etPayload}
+              selectedId={etSelectedId}
+              onSelect={(id) => {
+                setEtSelectedId(id);
+                const cell = id ? etCells.find((c) => c.id === id) : null;
+                setEtTip(cell ? { x: 320, y: 120, cell } : null);
+              }}
+              onClose={() => setEtExcelOpen(false)}
             />
           ) : null}
 
@@ -1003,6 +1203,7 @@ export const App: React.FC = () => {
           </div>
 
           {/* Floating Left Panel: Reservoir Basin Overview & 3D Point Inspector (RIVER.EYE) */}
+          {!(siteId === 'pimpalgaon' && etOpen) ? (
           <ReservoirOverviewAndInspectorPanel
             inspection={inspectedPoint}
             onClearInspection={() => setInspectedPoint(null)}
@@ -1021,6 +1222,7 @@ export const App: React.FC = () => {
             verticalExaggeration={verticalExaggeration}
             compact={siteId === 'pimpalgaon'}
           />
+          ) : null}
 
           {/* Tool Active Instruction Banner */}
           {activeTool === 'transect' && (
