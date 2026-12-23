@@ -41,7 +41,7 @@ function shouldUseCache(force: boolean): boolean {
   if (force || !cache) return false;
   const age = Date.now() - cache.at;
   if (!isTodayReport(cache.reportDate)) return false;
-  return age < 2 * 3600 * 1000;
+  return age < 15 * 60 * 1000;
 }
 
 function downloadPdf(url = WRD_DAILY_REPORT_URL, hops = 0): Promise<Buffer> {
@@ -169,11 +169,14 @@ async function extractTokens(pdf: Buffer, pages?: number[]): Promise<Token[]> {
   return tokens;
 }
 
+const PUBLIC_SNAPSHOT = path.join(process.cwd(), 'public', 'wrd-pimpalgaon.json');
+
 function remember(body: string, reportDate: string) {
   cache = { istDate: istDateKey(), reportDate, body, at: Date.now() };
   try {
     fs.mkdirSync(path.dirname(DISK_CACHE), { recursive: true });
     fs.writeFileSync(DISK_CACHE, body);
+    fs.writeFileSync(PUBLIC_SNAPSHOT, body);
   } catch {
     /* ignore disk cache errors */
   }

@@ -4,6 +4,7 @@ import { ChapoliData, LiveTelemetry } from '../../types/reservoir';
 import {
   buildDepthRaster, DEPTH_CLASSES, depthClassIndex, DRY_FOOTPRINT_COLOR, makeGridSampler, paintDepthRaster, waterStats
 } from '../../utils/depthClasses';
+import { areaFromGrossMcm } from '../../utils/wrdDailyReport';
 
 interface DepthChartModalProps {
   isOpen: boolean;
@@ -43,10 +44,19 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<ProfileMode>('across');
   const live = liveTelemetry ?? data.live_telemetry;
+  // Official WRD height when the bulletin is in; otherwise the live 3D level
   const chartLevel = live?.reportedLevel_m ?? waterLevel;
   const date = observationDate(live?.lastObservation);
   const sampler = useMemo(() => makeGridSampler(data), [data]);
   const stats = useMemo(() => waterStats(data, chartLevel), [data, chartLevel]);
+  const officialAreaHa =
+    live?.reportedStorage_MCM != null
+      ? areaFromGrossMcm(data.storage_curve, live.reportedStorage_MCM)
+      : null;
+  const officialVolumeM3 =
+    live?.reportedStorage_MCM != null ? live.reportedStorage_MCM * 1e6 : null;
+  const areaM2 = officialAreaHa != null ? officialAreaHa * 1e4 : stats.areaM2;
+  const volumeM3 = officialVolumeM3 ?? stats.volumeM3;
   const hasModelledBed = useMemo(() => data.cells.some((c) => c.provenance === 'MODELLED'), [data]);
 
   // Map extent: the reservoir footprint plus a margin, north up
@@ -293,7 +303,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
               <canvas ref={canvasRef} style={{ display: 'block', margin: '0 auto', maxWidth: '100%', maxHeight: '54vh', width: 'auto', height: 'auto' }} />
               <div style={{ position: 'absolute', top: 10, right: 10, background: '#fff', border: '1px solid #334155', padding: '6px 10px', fontSize: 12, lineHeight: 1.35, maxWidth: 320 }}>
                 <div style={{ fontWeight: 700 }}>Depth chart · {site}</div>
-                <div>Water level {chartLevel.toFixed(2)} m MSL ({(chartLevel * FT).toFixed(1)} ft){date ? ` · ${date}` : ''}</div>
+                <div>Water level {chartLevel.toFixed(2)} m MSL ({(chartLevel * FT).toFixed(1)} ft){live?.lastObservation ? ` · ${live.lastObservation}` : date ? ` · ${date}` : ''}</div>
               </div>
             </div>
 
@@ -323,9 +333,9 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
                   <tbody>
                     <StatRow label="Greatest depth" value={`${stats.maxDepth.toFixed(1)} m (${(stats.maxDepth * FT).toFixed(1)} ft)`} />
                     <StatRow label="Perimeter (shoreline)" value={`≈ ${fmt(stats.perimeterM)} m`} />
-                    <StatRow label="Water area" value={`${fmt(stats.areaM2 / 1e4, 1)} ha`} />
-                    <StatRow label="Volume" value={`${fmt(stats.volumeM3)} m³ (${(stats.volumeM3 / 1e6).toFixed(2)} Mcum)`} />
-                    <StatRow label="Mean depth" value={`${stats.areaM2 ? (stats.volumeM3 / stats.areaM2).toFixed(1) : '0'} m`} />
+                    <StatRow label="Water area" value={`${fmt(areaM2 / 1e4, 1)} ha`} />
+                    <StatRow label="Volume" value={`${fmt(volumeM3)} m³ (${(volumeM3 / 1e6).toFixed(2)} Mcum)`} />
+                    <StatRow label="Mean depth" value={`${areaM2 ? (volumeM3 / areaM2).toFixed(1) : '0'} m`} />
                     {live?.reportedStorage_MCM != null && (
                       <StatRow
                         label={date ? `Today's storage (${date})` : "Today's storage"}
@@ -348,7 +358,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
                   </svg>
                   <div style={{ border: '1px solid #166534', fontSize: 11, textAlign: 'center', color: '#166534', flex: 1 }}>
                     <div style={{ borderBottom: '1px solid #166534', padding: 3 }}>Reservoir<br /><b>{site}</b></div>
-                    <div style={{ padding: 3 }}>Water level {chartLevel.toFixed(2)} m{date ? ` · ${date}` : ''}</div>
+                    <div style={{ padding: 3 }}>Water level {chartLevel.toFixed(2)} m{live?.lastObservation ? ` · ${live.lastObservation}` : date ? ` · ${date}` : ''}</div>
                   </div>
                 </div>
               </div>

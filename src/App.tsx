@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import rawData from './data/chapoli_data.json';
 import rawVarthur from './data/varthur_data.json';
 import rawSiltData from './data/silt_series.json';
@@ -11,10 +11,12 @@ import { ChapoliData, InspectionResult, ImportedSurvey, DtmSurfaceMode, LiveTele
 import {
   areaFromGrossMcm,
   fetchWrdPimpalgaonRow,
+  readStoredWrdLive,
+  wrdObservationIso,
   wrdPollIntervalMs,
-  wrdReportDateIso,
   wrdRowToTelemetry,
-  wrdTodayIso
+  shouldApplyWrdRow,
+  writeStoredWrdLive
 } from './utils/wrdDailyReport';
 import { SiltSeriesPayload, SiltVisualMode } from './types/silt';
 import { SedimentAnalysisEngine } from './utils/sedimentAnalysis';
@@ -109,7 +111,9 @@ const getWeatherEmoji = (weather: LiveWeather | null): string => {
 export const App: React.FC = () => {
   const [siteId, setSiteId] = useState<SiteId>('chapoli');
   const [pimpalgaon, setPimpalgaon] = useState<PimpalgaonBundle | null>(null);
-  const [wrdLive, setWrdLive] = useState<LiveTelemetry | null>(null);
+  const [wrdLive, setWrdLive] = useState<LiveTelemetry | null>(() => readStoredWrdLive());
+  const wrdLiveRef = useRef(wrdLive);
+  wrdLiveRef.current = wrdLive;
   const urlSite = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('site') : null;
   const [siteLoading, setSiteLoading] = useState<boolean>(urlSite === 'pimpalgaon');
   const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(urlSite === 'pimpalgaon' ? 'data' : 'scene');
@@ -138,52 +142,56 @@ export const App: React.FC = () => {
     if (siteId !== 'pimpalgaon' || !pimpalgaon) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let lastKey = '';
-    let quickRetry = true;
+    let failStreak = 0;
+    let latestRow: Awaited<ReturnType<typeof fetchWrdPimpalgaonRow>> | null = null;
 
     const applyRow = (row: Awaited<ReturnType<typeof fetchWrdPimpalgaonRow>>) => {
+      if (!shouldApplyWrdRow(row, wrdLiveRef.current)) return row;
       const tel = wrdRowToTelemetry(row, pimpalgaon.data.storage_curve, pimpalgaon.data.live_telemetry);
-      const key = `${tel.lastObservation}|${tel.reportedStorage_MCM}|${tel.liveStorage_MCM}`;
       setWrdLive(tel);
-      if (key !== lastKey) {
-        lastKey = key;
-        setWaterLevel(tel.reportedLevel_m);
-      }
+      writeStoredWrdLive(tel);
+      setWaterLevel(tel.reportedLevel_m);
+      latestRow = row;
       return row;
     };
 
     const pull = () => {
-      void fetchWrdPimpalgaonRow({ refresh: true })
+      void fetchWrdPimpalgaonRow({
+        refresh: true,
+        minDateIso: wrdObservationIso(wrdLiveRef.current?.lastObservation) || undefined
+      })
         .then((row) => {
           if (cancelled) return;
+          failStreak = 0;
           applyRow(row);
           schedule(row);
         })
         .catch((err) => {
           console.warn('[WRD] daily report unavailable', err);
-          if (!cancelled) schedule(null);
+          failStreak += 1;
+          if (!cancelled) schedule(latestRow);
         });
     };
 
     const schedule = (row: Awaited<ReturnType<typeof fetchWrdPimpalgaonRow>> | null) => {
       if (cancelled) return;
       if (timer) clearTimeout(timer);
-      const today = !!row && wrdReportDateIso(row.date) === wrdTodayIso();
-      const wait = !today && quickRetry ? 12_000 : wrdPollIntervalMs(row);
-      if (!today && quickRetry) quickRetry = false;
-      timer = setTimeout(pull, wait);
+      timer = setTimeout(pull, wrdPollIntervalMs(row, failStreak));
     };
 
     const onVisible = () => {
       if (document.visibilityState === 'visible') pull();
     };
+    const onOnline = () => pull();
 
     pull();
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
     };
   }, [siteId, pimpalgaon]);
 
@@ -1106,7 +1114,14 @@ export const App: React.FC = () => {
                   if (siteId === 'pimpalgaon' && pimpalgaon) {
                     void fetchWrdPimpalgaonRow({ refresh: true })
                       .then((row) => {
-                        setWrdLive(wrdRowToTelemetry(row, pimpalgaon.data.storage_curve, pimpalgaon.data.live_telemetry));
+                        const tel = wrdRowToTelemetry(
+                          row,
+                          pimpalgaon.data.storage_curve,
+                          pimpalgaon.data.live_telemetry
+                        );
+                        setWrdLive(tel);
+                        writeStoredWrdLive(tel);
+                        setWaterLevel(tel.reportedLevel_m);
                       })
                       .catch(() => {});
                   }

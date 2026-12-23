@@ -96,14 +96,56 @@ export function wrdRowToTelemetry(
   };
 }
 
-export async function fetchWrdPimpalgaonRow(opts?: { refresh?: boolean }): Promise<WrdPimpalgaonRow> {
-  const q = opts?.refresh ? '?refresh=1' : '';
-  const res = await fetch(`${WRD_API_PATH}${q}`, { cache: 'no-store' });
+const WRD_SNAPSHOT_PATH = '/wrd-pimpalgaon.json';
+const WRD_LIVE_STORE = 'pimpalgaon-wrd-live-v1';
+
+export function readStoredWrdLive(): LiveTelemetry | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(WRD_LIVE_STORE);
+    if (!raw) return null;
+    const t = JSON.parse(raw) as LiveTelemetry;
+    if (t?.damId === 'pimpalgaon' && Number.isFinite(t.reportedLevel_m) && t.lastObservation) return t;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function writeStoredWrdLive(t: LiveTelemetry) {
+  try {
+    window.localStorage.setItem(WRD_LIVE_STORE, JSON.stringify(t));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function readWrdJson(url: string): Promise<WrdPimpalgaonRow> {
+  const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) {
     const msg = await res.text().catch(() => res.statusText);
     throw new Error(`WRD daily report ${res.status}: ${msg.slice(0, 180)}`);
   }
   return res.json() as Promise<WrdPimpalgaonRow>;
+}
+
+export async function fetchWrdPimpalgaonRow(opts?: {
+  refresh?: boolean;
+  minDateIso?: string;
+}): Promise<WrdPimpalgaonRow> {
+  const q = opts?.refresh ? '?refresh=1' : '';
+  try {
+    return await readWrdJson(`${WRD_API_PATH}${q}`);
+  } catch (err) {
+    const snap = await readWrdJson(WRD_SNAPSHOT_PATH).catch(() => null);
+    if (
+      snap &&
+      (!opts?.minDateIso || wrdReportDateIso(snap.date) >= opts.minDateIso)
+    ) {
+      return snap;
+    }
+    throw err;
+  }
 }
 
 export function wrdReportDateIso(date: string): string {
@@ -121,8 +163,45 @@ export function wrdTodayIso(): string {
   }).format(new Date());
 }
 
-/** Tighter polls until today's WRD bulletin is on screen. */
-export function wrdPollIntervalMs(row: WrdPimpalgaonRow | null): number {
-  if (row?.date && wrdReportDateIso(row.date) === wrdTodayIso()) return 30 * 60 * 1000;
-  return 10 * 60 * 1000;
+export function wrdObservationIso(obs?: string | null): string {
+  if (!obs) return '';
+  const slash = obs.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+  if (slash) return wrdReportDateIso(slash[1]);
+  return obs.match(/(\d{4}-\d{2}-\d{2})/)?.[1] ?? '';
+}
+
+/** Keep a newer bulletin; still apply same-day revisions. */
+export function shouldApplyWrdRow(next: WrdPimpalgaonRow, current: LiveTelemetry | null): boolean {
+  if (!current) return true;
+  const n = wrdReportDateIso(next.date);
+  const c = wrdObservationIso(current.lastObservation);
+  if (n && c && n < c) return false;
+  return true;
+}
+
+function istHour(): number {
+  return Number(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: 'numeric',
+      hour12: false
+    }).format(new Date())
+  );
+}
+
+/**
+ * Keep pulling until today's WRD PDF is on screen, then keep checking for revisions.
+ * Never stops — the depth chart must follow the bulletin without anyone refreshing.
+ */
+export function wrdPollIntervalMs(row: WrdPimpalgaonRow | null, failStreak = 0): number {
+  if (failStreak > 0) {
+    return Math.min(5 * 60 * 1000, 15_000 * 2 ** Math.min(failStreak - 1, 5));
+  }
+  const today = !!row?.date && wrdReportDateIso(row.date) === wrdTodayIso();
+  if (!today) {
+    const h = istHour();
+    if (h >= 7 && h <= 13) return 45_000;
+    return 2 * 60 * 1000;
+  }
+  return 15 * 60 * 1000;
 }
