@@ -30,7 +30,7 @@ function wrdStamp(tel: LiveTelemetry | null): string {
   const dm = obs.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
   const tm = obs.match(/(\d{1,2}:\d{2}\s*[AP]M)/i);
   if (dm && tm) return `${dm[1]} ${tm[1].toUpperCase()} IST · auto`;
-  return '23/12/2026 07:50 AM IST · auto';
+  return 'waiting for today’s bulletin';
 }
 
 function aoiPath(): string {

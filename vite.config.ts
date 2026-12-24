@@ -45,10 +45,7 @@ export default defineConfig({
     port: 10000,
     host: '0.0.0.0',
     strictPort: false,
-    allowedHosts: [
-      'chapoli-dam-3d-q1dk.onrender.com',
-      '.onrender.com'
-    ],
+    allowedHosts: true,
     proxy: {
       '/jalnetra': {
         target: 'https://jalnetra-software-production.up.railway.app',

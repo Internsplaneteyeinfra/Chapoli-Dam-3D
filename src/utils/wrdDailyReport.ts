@@ -1,6 +1,7 @@
 import type { LiveTelemetry, StoragePoint } from '../types/reservoir';
+import { parsePimpalgaonFromTokens, WRD_DAILY_REPORT_URL } from './wrdPdfParse';
 
-export const WRD_DAILY_REPORT_URL = 'https://mwrdpravah.in/damsafety/control/pdfLatestReportEng';
+export { WRD_DAILY_REPORT_URL };
 export const WRD_API_PATH = '/api/wrd-daily-report';
 
 export interface WrdPimpalgaonRow {
@@ -143,22 +144,59 @@ function isLiveToday(row: WrdPimpalgaonRow): boolean {
   return wrdReportDateIso(row.date) === wrdTodayIso();
 }
 
+async function fetchWrdPdfDirect(): Promise<WrdPimpalgaonRow> {
+  const res = await fetch(WRD_DAILY_REPORT_URL, {
+    cache: 'no-store',
+    mode: 'cors'
+  });
+  if (!res.ok) throw new Error(`WRD PDF ${res.status}`);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await pdfjs.getDocument({
+    data: buf,
+    disableWorker: true,
+    isEvalSupported: false,
+    useSystemFonts: true
+  }).promise;
+  const tokens: { page: number; x: number; y: number; t: string }[] = [];
+  const prefer = [7, 6, 8, 5, 9].filter((p) => p >= 1 && p <= doc.numPages);
+  const pages = prefer.length ? prefer : Array.from({ length: doc.numPages }, (_, i) => i + 1);
+  const pull = async (list: number[]) => {
+    tokens.length = 0;
+    for (const i of list) {
+      const page = await doc.getPage(i);
+      const content = await page.getTextContent();
+      for (const item of content.items) {
+        if (!('str' in item) || !item.str.trim()) continue;
+        const t = item.transform;
+        tokens.push({ page: i, x: t[4], y: t[5], t: item.str.trim() });
+      }
+    }
+  };
+  await pull(pages);
+  try {
+    return parsePimpalgaonFromTokens(tokens, new Date().toISOString());
+  } catch {
+    await pull(Array.from({ length: doc.numPages }, (_, i) => i + 1));
+    return parsePimpalgaonFromTokens(tokens, new Date().toISOString());
+  }
+}
+
 export async function fetchWrdPimpalgaonRow(opts?: {
   refresh?: boolean;
   minDateIso?: string;
 }): Promise<WrdPimpalgaonRow> {
   const q = opts?.refresh ? '?refresh=1' : '';
-  try {
-    const row = await readWrdJson(`${WRD_API_PATH}${q}`);
-    if (isLiveToday(row)) return row;
-    const snap = await readWrdJson(WRD_SNAPSHOT_PATH).catch(() => null);
-    if (snap && isLiveToday(snap)) return snap;
-    return row;
-  } catch (err) {
-    const snap = await readWrdJson(WRD_SNAPSHOT_PATH).catch(() => null);
-    if (snap && isLiveToday(snap)) return snap;
-    throw err;
-  }
+  const api = await readWrdJson(`${WRD_API_PATH}${q}`).catch(() => null);
+  if (api && isLiveToday(api)) return api;
+  const pdf = await fetchWrdPdfDirect().catch(() => null);
+  if (pdf && isLiveToday(pdf)) return pdf;
+  const snap = await readWrdJson(WRD_SNAPSHOT_PATH).catch(() => null);
+  if (snap && isLiveToday(snap)) return snap;
+  if (api) return api;
+  if (pdf) return pdf;
+  if (snap) return snap;
+  throw new Error('WRD daily report unavailable');
 }
 
 export function wrdReportDateIso(date: string): string {
