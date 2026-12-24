@@ -1292,10 +1292,12 @@ input[type="range"]::-webkit-slider-thumb:hover {
   }
 
   .app-shell.site-pimpalgaon .weather-chip {
+    top: auto !important;
     left: 8px !important;
     bottom: 64px !important;
-    width: calc(100vw - 16px) !important;
+    width: max-content !important;
     max-width: calc(100vw - 16px) !important;
+    height: auto !important;
   }
 }
 

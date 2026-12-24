@@ -7,7 +7,7 @@
   --top-safe: 8px;
   --left-x: 10px;
   --emblem: 96px;
-  --telem-w: 468px;
+  --telem-w: 560px;
   --left-w: 268px;
   --rail-w: 36px;
   --station-w: 220px;
@@ -70,14 +70,16 @@
   align-items: center;
   gap: 10px;
   width: auto;
-  max-width: none;
-  height: var(--emblem);
+  max-width: calc(100vw - 360px);
+  height: auto;
+  min-height: var(--emblem);
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
   padding: 0;
   pointer-events: none;
+  flex-wrap: wrap;
 }
 
 .app-shell.site-pimpalgaon .pj-brand .app-logo,
@@ -96,21 +98,24 @@
 
 .app-shell.site-pimpalgaon .pj-q-now {
   pointer-events: none;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) 1.15fr;
-  align-items: center;
-  width: var(--telem-w);
-  min-width: var(--telem-w);
-  height: 64px;
-  padding: 8px 10px !important;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: stretch;
+  flex: 1 1 220px;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding: 0 !important;
   margin: 0 !important;
-  gap: 6px;
-  background: var(--hud-glass) !important;
-  backdrop-filter: blur(16px) !important;
-  -webkit-backdrop-filter: blur(16px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  border-radius: var(--radius) !important;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28) !important;
+  gap: 8px;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
 .app-shell.site-pimpalgaon .pj-q-now-lab {
@@ -124,41 +129,49 @@
 }
 
 .app-shell.site-pimpalgaon .pj-q-row {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  align-content: center;
+  column-gap: 4px;
+  row-gap: 4px;
+  min-width: 92px;
+  height: 64px;
+  padding: 8px 12px;
+  background: var(--hud-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.app-shell.site-pimpalgaon .pj-q-now-lab,
+.app-shell.site-pimpalgaon .pj-q-flow {
+  grid-column: 1 / -1;
 }
 
 .app-shell.site-pimpalgaon .pj-q-now b {
-  font-size: 14px;
-  font-weight: 750;
-  color: var(--hud-num);
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--cyan);
+  text-shadow: 0 0 10px rgba(34, 211, 238, 0.55);
   margin-left: 0;
   white-space: nowrap;
+  line-height: 1;
   font-family: var(--font-mono), ui-monospace, monospace;
 }
 
-.app-shell.site-pimpalgaon .pj-q-row:first-child b {
-  color: var(--cyan);
-  text-shadow: 0 0 10px rgba(34, 211, 238, 0.55);
-}
-
-.app-shell.site-pimpalgaon .pj-q-row-empty b {
-  color: #fbbf24;
-}
-
 .app-shell.site-pimpalgaon .pj-q-now-unit {
-  font-size: 10px;
-  font-weight: 650;
-  color: var(--hud-mute);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cyan);
 }
 
 .app-shell.site-pimpalgaon .pj-q-row-q {
   margin: 0;
-  padding: 0;
-  border: 0;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .app-shell.site-pimpalgaon .pj-q-flow {
@@ -168,7 +181,7 @@
 }
 
 .app-shell.site-pimpalgaon .pj-q-flow svg {
-  color: var(--flow);
+  color: var(--cyan);
   flex-shrink: 0;
 }
 
@@ -234,7 +247,7 @@
   top: calc(var(--top-safe) + var(--emblem) + 112px) !important;
   left: var(--left-x) !important;
   width: var(--left-w) !important;
-  max-height: calc(100dvh - var(--top-safe) - var(--emblem) - 108px - 52px) !important;
+  max-height: calc(100dvh - var(--top-safe) - var(--emblem) - 112px - 140px) !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   z-index: 30 !important;
@@ -367,24 +380,28 @@
 }
 
 .app-shell.site-pimpalgaon .twin-center-stack {
-  top: 6px;
+  top: 56px !important;
+  left: auto !important;
+  right: 92px !important;
+  transform: none !important;
+  align-items: flex-end;
   gap: 6px;
 }
 
-.app-shell.site-pimpalgaon .twin-center-logo {
-  width: var(--pulse) !important;
-  height: var(--pulse) !important;
-  border-radius: 0 !important;
-  border: none !important;
-  background: var(--slate) !important;
-  backdrop-filter: none !important;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28) !important;
-  display: flex !important;
+.app-shell.site-pimpalgaon:has(.scene-actions.drawer-open) .twin-center-stack {
+  right: 498px !important;
 }
 
-.app-shell.site-pimpalgaon .twin-center-logo svg {
-  width: 20px;
-  height: 20px;
+.app-shell.site-pimpalgaon .twin-hud-marks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.app-shell.site-pimpalgaon .scene-actions .twin-center-logo svg {
+  width: 30px;
+  height: 30px;
 }
 
 .app-shell.site-pimpalgaon .twin-et-logo.on {
@@ -442,20 +459,24 @@
 }
 
 .app-shell.site-pimpalgaon .weather-chip {
+  top: auto !important;
+  right: auto !important;
   left: calc(var(--left-x) + var(--left-w) + 12px) !important;
   bottom: 58px !important;
-  width: auto !important;
-  max-width: min(420px, calc(100vw - var(--left-w) - var(--rail-w) - 48px)) !important;
+  inset-block-start: auto !important;
+  width: max-content !important;
+  max-width: min(380px, calc(100vw - var(--left-w) - var(--rail-w) - 48px)) !important;
   height: auto !important;
+  max-height: none !important;
   padding: 8px 12px !important;
   gap: 10px !important;
   z-index: 25 !important;
-  overflow: visible;
-  white-space: normal;
+  overflow: hidden;
+  white-space: nowrap;
   flex-wrap: nowrap !important;
   align-items: center !important;
   color: var(--hud-ink) !important;
-  border-radius: 0 !important;
+  border-radius: 10px !important;
 }
 
 .app-shell.site-pimpalgaon .weather-chip .weather-details,
@@ -500,6 +521,14 @@
   border-radius: 10px !important;
 }
 
+.app-shell.site-pimpalgaon .scene-actions button.twin-center-logo {
+  width: 48px !important;
+  min-width: 48px !important;
+  height: 48px !important;
+  padding: 0 !important;
+  border-radius: 12px !important;
+}
+
 .app-shell.site-pimpalgaon .export-action {
   background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
   border-color: rgba(56, 189, 248, 0.45) !important;
@@ -509,7 +538,10 @@
 .scene-actions-row {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+  max-width: min(100%, calc(100vw - 110px));
 }
 
 .export-silt-vol {
@@ -706,10 +738,20 @@
 }
 
 @media (max-width: 1366px) {
-  .app-shell.site-pimpalgaon .pj-brand .app-logo,
-  .app-shell.site-pimpalgaon .app-logo {
-    width: var(--emblem) !important;
-    height: var(--emblem) !important;
+  .app-shell.site-pimpalgaon {
+    --emblem: 80px;
+    --left-w: 240px;
+    --telem-w: 480px;
+  }
+
+  .app-shell.site-pimpalgaon .pj-q-row {
+    min-width: 78px;
+    height: 56px;
+    padding: 6px 10px;
+  }
+
+  .app-shell.site-pimpalgaon .pj-q-now b {
+    font-size: 18px;
   }
 
   .app-shell.site-pimpalgaon .scene-actions,
@@ -719,7 +761,16 @@
   }
 
   .app-shell.site-pimpalgaon .scene-actions.drawer-open {
-    right: 498px !important;
+    right: min(498px, calc(100vw - 220px)) !important;
+  }
+
+  .app-shell.site-pimpalgaon .twin-center-stack {
+    top: 62px;
+    right: 92px;
+  }
+
+  .app-shell.site-pimpalgaon:has(.scene-actions.drawer-open) .twin-center-stack {
+    right: min(498px, calc(100vw - 220px));
   }
 
   .app-shell.site-pimpalgaon .bottom-control-dock {
@@ -727,7 +778,163 @@
   }
 
   .app-shell.site-pimpalgaon .weather-chip {
+    top: auto !important;
+    right: auto !important;
     left: calc(var(--left-x) + var(--left-w) + 12px) !important;
     bottom: 58px !important;
+    width: max-content !important;
+    max-width: min(340px, calc(100vw - var(--left-w) - 80px)) !important;
+    height: auto !important;
+  }
+}
+
+@media (max-width: 1180px) {
+  .app-shell.site-pimpalgaon .pj-brand {
+    max-width: calc(100vw - 280px);
+  }
+
+  .app-shell.site-pimpalgaon .scene-actions button.twin-center-logo {
+    width: 40px !important;
+    min-width: 40px !important;
+    height: 40px !important;
+  }
+
+  .app-shell.site-pimpalgaon .depth-bathymetry-action span {
+    display: none;
+  }
+
+  .app-shell.site-pimpalgaon .reservoir-inspector-panel {
+    max-height: calc(100dvh - var(--top-safe) - var(--emblem) - 180px) !important;
+  }
+}
+
+@media (max-width: 900px) {
+  .app-shell.site-pimpalgaon {
+    --emblem: 64px;
+    --left-w: min(268px, calc(100vw - 24px));
+    --station-w: min(220px, calc(100vw - 120px));
+  }
+
+  .app-shell.site-pimpalgaon .pj-brand {
+    max-width: calc(100vw - 16px);
+  }
+
+  .app-shell.site-pimpalgaon .pj-q-row {
+    min-width: 70px;
+    height: 50px;
+    padding: 5px 8px;
+  }
+
+  .app-shell.site-pimpalgaon .pj-q-now b {
+    font-size: 16px;
+  }
+
+  .app-shell.site-pimpalgaon .site-selector {
+    top: calc(var(--top-safe) + var(--emblem) + 8px) !important;
+    left: var(--left-x) !important;
+  }
+
+  .app-shell.site-pimpalgaon .view-preset-controls {
+    top: calc(var(--top-safe) + var(--emblem) + 78px) !important;
+    left: var(--left-x) !important;
+    max-width: calc(100vw - 72px) !important;
+  }
+
+  .app-shell.site-pimpalgaon .reservoir-inspector-panel {
+    top: calc(var(--top-safe) + var(--emblem) + 150px) !important;
+    width: var(--left-w) !important;
+    max-height: min(42vh, calc(100dvh - 280px)) !important;
+  }
+
+  .app-shell.site-pimpalgaon .scene-actions,
+  .app-shell.site-pimpalgaon .scene-actions.drawer-open {
+    top: 8px !important;
+    right: 54px !important;
+  }
+
+  .app-shell.site-pimpalgaon .scene-actions button {
+    height: 32px !important;
+    padding: 0 8px !important;
+    font-size: 10px !important;
+  }
+
+  .app-shell.site-pimpalgaon .scene-actions button.twin-center-logo {
+    width: 32px !important;
+    min-width: 32px !important;
+    height: 32px !important;
+  }
+
+  .app-shell.site-pimpalgaon .scene-actions .twin-center-logo svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .app-shell.site-pimpalgaon .twin-center-stack {
+    top: 88px !important;
+    right: 54px !important;
+  }
+
+  .app-shell.site-pimpalgaon .weather-chip {
+    top: auto !important;
+    right: auto !important;
+    left: calc(var(--left-x) + var(--left-w) + 8px) !important;
+    bottom: calc(var(--ruler-h) + 18px) !important;
+    width: max-content !important;
+    max-width: min(360px, calc(100vw - var(--left-w) - 40px)) !important;
+    height: auto !important;
+    padding: 6px 10px !important;
+  }
+
+  .app-shell.site-pimpalgaon .weather-chip > span:nth-of-type(1) {
+    font-size: 18px !important;
+  }
+
+  .app-shell.site-pimpalgaon .bottom-control-dock {
+    left: var(--left-x) !important;
+    right: 8px !important;
+    bottom: calc(var(--ruler-h) + 56px) !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .app-shell.site-pimpalgaon {
+    --emblem: 52px;
+  }
+
+  .app-shell.site-pimpalgaon .pj-q-now-lab {
+    font-size: 7px;
+  }
+
+  .app-shell.site-pimpalgaon .pj-q-row {
+    min-width: 64px;
+    height: 46px;
+    padding: 4px 7px;
+  }
+
+  .app-shell.site-pimpalgaon .pj-q-now b {
+    font-size: 14px;
+  }
+
+  .app-shell.site-pimpalgaon .reservoir-inspector-panel {
+    display: none;
+  }
+
+  .app-shell.site-pimpalgaon .weather-chip {
+    display: none !important;
+  }
+
+  .app-shell.site-pimpalgaon .export-action span {
+    display: none;
+  }
+}
+
+@media (max-height: 700px) {
+  .app-shell.site-pimpalgaon .reservoir-inspector-panel {
+    max-height: calc(100dvh - 220px) !important;
+  }
+
+  .app-shell.site-pimpalgaon .weather-chip {
+    top: auto !important;
+    height: auto !important;
   }
 }

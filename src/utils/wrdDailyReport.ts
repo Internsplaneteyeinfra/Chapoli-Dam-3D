@@ -188,20 +188,25 @@ async function fetchWrdPdfDirect(): Promise<WrdPimpalgaonRow> {
   }
 }
 
+function pickNewestRow(rows: (WrdPimpalgaonRow | null)[]): WrdPimpalgaonRow | null {
+  const ok = rows.filter((r): r is WrdPimpalgaonRow => !!r?.date);
+  if (!ok.length) return null;
+  ok.sort((a, b) => wrdReportDateIso(b.date).localeCompare(wrdReportDateIso(a.date)));
+  return ok[0];
+}
+
 export async function fetchWrdPimpalgaonRow(opts?: {
   refresh?: boolean;
   minDateIso?: string;
 }): Promise<WrdPimpalgaonRow> {
   const q = opts?.refresh ? '?refresh=1' : '';
   const api = await readWrdJson(`${WRD_API_PATH}${q}`).catch(() => null);
-  if (api && isLiveToday(api)) return api;
   const pdf = await fetchWrdPdfDirect().catch(() => null);
-  if (pdf && isLiveToday(pdf)) return pdf;
   const snap = await readWrdJson(WRD_SNAPSHOT_PATH).catch(() => null);
-  if (snap && isLiveToday(snap)) return snap;
-  if (api) return api;
-  if (pdf) return pdf;
-  if (snap) return snap;
+  const today = [api, pdf, snap].find((r) => r && isLiveToday(r));
+  if (today) return today;
+  const newest = pickNewestRow([api, pdf, snap]);
+  if (newest) return newest;
   throw new Error('WRD daily report unavailable');
 }
 
@@ -233,7 +238,12 @@ export function shouldApplyWrdRow(next: WrdPimpalgaonRow, current: LiveTelemetry
   const n = wrdReportDateIso(next.date);
   const c = wrdObservationIso(current.lastObservation);
   if (n && c && n < c) return false;
-  return true;
+  if (n && c && n > c) return true;
+  return (
+    next.todayLive_mcm !== current.liveStorage_MCM ||
+    next.todayGross_mcm !== current.reportedStorage_MCM ||
+    next.todayLivePercent !== current.livePercent
+  );
 }
 
 function istHour(): number {

@@ -156,6 +156,8 @@ export interface ReservoirCanvasProps {
   /** Usable water that can still be released (Mcum), shown as a slab against the dam. */
   liveDrawMcm?: number | null;
   liveDrawToFillMcm?: number | null;
+  /** WRD PDF date/time; crest scale follows this bulletin, not a simulated value. */
+  wrdBulletin?: string | null;
 }
 
 // Home view shown on load, by Perspective and by Reset: elevated from the west,
@@ -268,6 +270,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   followChainageLabel = null,
   liveDrawMcm = null,
   liveDrawToFillMcm = null,
+  wrdBulletin = null,
   osmVisible = true,
   tributariesVisible = true,
   kmlTributaries = null,
@@ -548,6 +551,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       verticalExaggeration,
       visible: damVisible,
       waterRefLevel,
+      liveLevel_m: waterLevel,
+      wrdBulletin,
       basinExaggeration: basinEx,
       crestGap: simulatorCrestGap(osmData?.outlets, data.dam_geometry?.centreline_local)
     }, engineRef.current);
@@ -1132,7 +1137,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     });
     const wr = waterRefOf(data);
     chainageRef.current?.setWaterLevel(waterLevel, wr);
-  }, [waterLevel, data, liveDrawMcm, liveDrawToFillMcm, verticalExaggeration, basinExaggeration]);
+    damRef.current?.setLiveWaterLevel(waterLevel, wrdBulletin);
+  }, [waterLevel, wrdBulletin, data, liveDrawMcm, liveDrawToFillMcm, verticalExaggeration, basinExaggeration]);
 
   // Basin Depth view (sites without the satellite water-depth layer): see-through water and the
   // bed coloured by each vertex's own depth below the current water level.

@@ -45,7 +45,7 @@ import type { LiveWaterOverlay } from './types/liveWater';
 import type { ChainagePayload } from './types/chainage';
 import { HydroControls } from './components/Dashboard/OutletDischargeControl';
 import { PimpalgaonSceneLoader, PimpalgaonLoadPhase } from './components/Dashboard/PimpalgaonSceneLoader';
-import { PimpalgaonTwinGlassBox, TwinCenterLogo } from './components/Dashboard/PimpalgaonTwinGlass';
+import { PimpalgaonTwinGlassBox, TwinCenterLogo, TwinHudMarks } from './components/Dashboard/PimpalgaonTwinGlass';
 import { AquaTerraGis, EtExcelStage } from './components/Dashboard/AquaTerraGis';
 import './components/Dashboard/aqua-terra-gis.css';
 import type { EtCell } from './utils/evapotranspiration';
@@ -60,7 +60,8 @@ import {
   loadEvapotranspiration
 } from './utils/evapotranspiration';
 import { ChainageNavigator } from './components/Dashboard/ChainageNavigator';
-import { buildChainageLandmarks, landmarkNear } from './utils/chainageProfile';
+import { buildChainageLandmarks, chainageIndexAt, formatChainage, landmarkNear } from './utils/chainageProfile';
+import { formatSiltK } from './utils/siltMonthDelta';
 import { fetchNadiTwinReach, qAtChainage, type GlofasReach } from './utils/basinLive';
 
 const chapoliSiltData = (rawSiltData as unknown) as SiltSeriesPayload;
@@ -109,6 +110,10 @@ const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
   };
 };
 
+/** Start Pimpalgaon data fetch as soon as the app module loads — not after Chapoli paints. */
+const pimpalgaonBoot: Promise<PimpalgaonBundle> | null =
+  typeof window !== 'undefined' ? loadPimpalgaon() : null;
+
 const getWeatherEmoji = (weather: LiveWeather | null): string => {
   if (!weather || !weather.ok) return '🌦️';
   if (weather.precipitationMm > 0) {
@@ -122,14 +127,17 @@ const getWeatherEmoji = (weather: LiveWeather | null): string => {
 };
 
 export const App: React.FC = () => {
-  const [siteId, setSiteId] = useState<SiteId>('chapoli');
+  const urlSite = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('site') : null;
+  const bootPimpalgaon = urlSite !== 'chapoli' && urlSite !== 'varthur';
+  const [siteId, setSiteId] = useState<SiteId>(
+    bootPimpalgaon ? 'pimpalgaon' : urlSite === 'varthur' ? 'varthur' : 'chapoli'
+  );
   const [pimpalgaon, setPimpalgaon] = useState<PimpalgaonBundle | null>(null);
   const [wrdLive, setWrdLive] = useState<LiveTelemetry | null>(() => readStoredWrdLive());
   const wrdLiveRef = useRef(wrdLive);
   wrdLiveRef.current = wrdLive;
-  const urlSite = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('site') : null;
-  const [siteLoading, setSiteLoading] = useState<boolean>(urlSite === 'pimpalgaon');
-  const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(urlSite === 'pimpalgaon' ? 'data' : 'scene');
+  const [siteLoading, setSiteLoading] = useState<boolean>(bootPimpalgaon);
+  const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(bootPimpalgaon ? 'data' : 'scene');
   const [sceneReady, setSceneReady] = useState<boolean>(false);
   const siteDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): ChapoliData =>
     id === 'pimpalgaon' && bundle ? bundle.data : ((id === 'varthur' ? rawVarthur : rawData) as unknown) as ChapoliData;
@@ -159,12 +167,12 @@ export const App: React.FC = () => {
     let latestRow: Awaited<ReturnType<typeof fetchWrdPimpalgaonRow>> | null = null;
 
     const applyRow = (row: Awaited<ReturnType<typeof fetchWrdPimpalgaonRow>>) => {
+      latestRow = row;
       if (!shouldApplyWrdRow(row, wrdLiveRef.current)) return row;
       const tel = wrdRowToTelemetry(row, pimpalgaon.data.storage_curve, pimpalgaon.data.live_telemetry);
       setWrdLive(tel);
       writeStoredWrdLive(tel);
       setWaterLevel(tel.reportedLevel_m);
-      latestRow = row;
       return row;
     };
 
@@ -200,9 +208,25 @@ export const App: React.FC = () => {
     pull();
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
+    const msToNextIstMidnight = () => {
+      const now = Date.now();
+      const ist = new Date(now + (5 * 60 + 30) * 60_000);
+      const next = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 1, 0, 0, 20);
+      return Math.max(8_000, next - (now + (5 * 60 + 30) * 60_000));
+    };
+    let midnightTimer: ReturnType<typeof setTimeout> | undefined;
+    const armMidnight = () => {
+      midnightTimer = setTimeout(() => {
+        if (cancelled) return;
+        pull();
+        armMidnight();
+      }, msToNextIstMidnight());
+    };
+    armMidnight();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      if (midnightTimer) clearTimeout(midnightTimer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onOnline);
     };
@@ -284,7 +308,8 @@ export const App: React.FC = () => {
 
   // fromUrl: the ?site= link starts with the loader already up (siteLoading true), so it must not be blocked by it
   const selectSite = async (nextId: SiteId, fromUrl = false) => {
-    if (nextId === siteId || (siteLoading && !fromUrl)) return;
+    if (nextId === siteId && (nextId !== 'pimpalgaon' || pimpalgaon)) return;
+    if (siteLoading && !fromUrl && nextId === siteId) return;
     let bundle = pimpalgaon;
     if (nextId === 'pimpalgaon') {
       setSiteLoading(true);
@@ -292,7 +317,7 @@ export const App: React.FC = () => {
       setLoadPhase('data');
       try {
         if (!bundle) {
-          bundle = await loadPimpalgaon();
+          bundle = await (pimpalgaonBoot ?? loadPimpalgaon());
           setPimpalgaon(bundle);
         }
         setLoadPhase('scene');
@@ -356,10 +381,15 @@ export const App: React.FC = () => {
     }
   };
 
-  // ?site=varthur | pimpalgaon opens that site directly
+  // Default start is Pimpalgaon. ?site=chapoli | varthur | pimpalgaon still works.
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('site');
-    if (requested === 'varthur' || requested === 'pimpalgaon') void selectSite(requested, true);
+    if (requested === 'chapoli') return;
+    if (requested === 'varthur') {
+      void selectSite('varthur', true);
+      return;
+    }
+    void selectSite('pimpalgaon', true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -426,10 +456,10 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (siteId !== 'pimpalgaon' || !etOpen) return;
+    if (siteId !== 'pimpalgaon') return;
     let stop = false;
     const run = async (force: boolean) => {
-      setEtLoading(true);
+      if (etOpen) setEtLoading(true);
       try {
         const next = await loadEvapotranspiration(force);
         if (!stop) {
@@ -570,6 +600,39 @@ export const App: React.FC = () => {
   }, [siteId]);
 
   const liveChainageQ = qAtChainage(nadiReach, chainageM);
+  const wet0AtChainage = useMemo(() => {
+    if (!etCells.length) return null;
+    const pts = chainagePayload?.points;
+    if (!chainagePayload || !pts?.length) {
+      return etCells.reduce((s, c) => s + c.wet0, 0) / etCells.length;
+    }
+    const p = pts[chainageIndexAt(chainagePayload, chainageM)];
+    let best = etCells[0];
+    let bestD = Infinity;
+    for (const c of etCells) {
+      const d = (c.lon - p.lon) ** 2 + (c.lat - p.lat) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best.wet0;
+  }, [etCells, chainagePayload, chainageM]);
+  const soilLoss = useMemo(() => {
+    const tl = siltData.timeline;
+    if (tl.length < 2) return null;
+    const first = tl[0];
+    const last = tl[tl.length - 1];
+    const firstRec = siltData.months[first.key];
+    const lastRec = siltData.months[last.key];
+    return {
+      m3: last.volumeM3 - first.volumeM3,
+      from: first.month,
+      to: last.month,
+      fromFull: firstRec?.dateLabel || first.fullName || first.month,
+      toFull: lastRec?.dateLabel || last.fullName || last.month
+    };
+  }, [siltData]);
 
   const hydroControls = useMemo<HydroControls | undefined>(() => {
     const hasOsm = Boolean(siteOsm && ((siteOsm.tributaries?.length ?? 0) > 0 || (siteOsm.outlets?.length ?? 0) > 0));
@@ -814,6 +877,7 @@ export const App: React.FC = () => {
             chainageData={chainagePayload}
             followChainageM={chainagePayload ? chainageM : null}
             followChainageLabel={chainageNearby?.id === 'dam' ? null : chainageNearby?.name ?? null}
+            wrdBulletin={siteId === 'pimpalgaon' ? wrdLive?.lastObservation ?? null : null}
             liveDrawMcm={siteId === 'pimpalgaon' ? wrdLive?.liveStorage_MCM ?? null : null}
             liveDrawToFillMcm={
               siteId === 'pimpalgaon' &&
@@ -897,35 +961,31 @@ export const App: React.FC = () => {
                     : 'Waiting for today’s reservoir bulletin'
                 }
               >
-                <div className="pj-q-row" title="Live (usable) water in the dam today">
-                  <span className="pj-q-now-lab">Live</span>
+                <div
+                  className="pj-q-row"
+                  title={
+                    wrdLive?.lastObservation
+                      ? `Live usable water ${wrdLive.lastObservation}`
+                      : 'Live usable water from today’s WRD bulletin'
+                  }
+                >
+                  <span className="pj-q-now-lab">Live water</span>
                   <b>
-                    {wrdLive?.liveStorage_MCM != null && Number.isFinite(wrdLive.liveStorage_MCM)
-                      ? wrdLive.liveStorage_MCM.toFixed(2)
-                      : '—'}
+                    {wrdLive?.livePercent != null && Number.isFinite(wrdLive.livePercent)
+                      ? wrdLive.livePercent.toFixed(1)
+                      : wrdLive?.liveStorage_MCM != null &&
+                          wrdLive?.designedLive_MCM != null &&
+                          wrdLive.designedLive_MCM > 0
+                        ? ((100 * wrdLive.liveStorage_MCM) / wrdLive.designedLive_MCM).toFixed(1)
+                        : '—'}
                   </b>
-                  <span className="pj-q-now-unit">Mcum</span>
+                  <span className="pj-q-now-unit">%</span>
                 </div>
                 <div className="pj-q-row" title="How much usable water the dam can hold">
                   <span className="pj-q-now-lab">Capacity</span>
                   <b>
                     {wrdLive?.designedLive_MCM != null && Number.isFinite(wrdLive.designedLive_MCM)
                       ? wrdLive.designedLive_MCM.toFixed(2)
-                      : '—'}
-                  </b>
-                  <span className="pj-q-now-unit">Mcum</span>
-                </div>
-                <div
-                  className="pj-q-row"
-                  title="How much more usable water can still go in"
-                >
-                  <span className="pj-q-now-lab">To fill</span>
-                  <b>
-                    {wrdLive?.liveStorage_MCM != null &&
-                    wrdLive?.designedLive_MCM != null &&
-                    Number.isFinite(wrdLive.liveStorage_MCM) &&
-                    Number.isFinite(wrdLive.designedLive_MCM)
-                      ? Math.max(0, wrdLive.designedLive_MCM - wrdLive.liveStorage_MCM).toFixed(2)
                       : '—'}
                   </b>
                   <span className="pj-q-now-unit">Mcum</span>
@@ -954,22 +1014,42 @@ export const App: React.FC = () => {
                     <span className="pj-q-now-unit">m³/s</span>
                   </span>
                 </div>
+                <div
+                  className="pj-q-row"
+                  title={
+                    wet0AtChainage != null
+                      ? `WET0 at ${formatChainage(chainageM)} from JalNetra (mm/day)`
+                      : 'WET0 loads with the live ET feed'
+                  }
+                >
+                  <span className="pj-q-now-lab">WET0 {formatChainage(chainageM)}</span>
+                  <b>{wet0AtChainage != null && Number.isFinite(wet0AtChainage) ? wet0AtChainage.toFixed(2) : '—'}</b>
+                  <span className="pj-q-now-unit">mm/d</span>
+                </div>
+                <div
+                  className="pj-q-row"
+                  title={
+                    soilLoss
+                      ? `Silt volume change ${soilLoss.fromFull} → ${soilLoss.toFull} (soil into the reservoir)`
+                      : 'Needs first and latest silt entries'
+                  }
+                >
+                  <span className="pj-q-now-lab">
+                    Soil loss {soilLoss ? `${soilLoss.from}→${soilLoss.to}` : ''}
+                  </span>
+                  <b>
+                    {soilLoss
+                      ? `${soilLoss.m3 >= 0 ? '+' : '−'}${formatSiltK(Math.abs(soilLoss.m3))}`
+                      : '—'}
+                  </b>
+                  <span className="pj-q-now-unit">m³</span>
+                </div>
               </div>
             ) : null}
           </div>
 
           {siteId === 'pimpalgaon' ? (
-            <TwinCenterLogo markVisible={!twinGlassOpen}
-              etActive={etOpen}
-              onEtToggle={() => {
-                setEtOpen((v) => !v);
-                setEtTip(null);
-              }}
-              onOpen={() => {
-                setTwinGlassOpen(true);
-                handleSelectViewPreset('perspective');
-              }}
-            >
+            <TwinCenterLogo>
               {chainagePayload ? (
                 <ChainageNavigator
                   payload={chainagePayload}
@@ -1114,9 +1194,9 @@ export const App: React.FC = () => {
                 minWidth: 220
               }}
             >
+              <option value="pimpalgaon">Pimpalgaon Joga Dam</option>
               <option value="chapoli">Chapoli M.I. Tank</option>
               <option value="varthur">Varthur Lake</option>
-              <option value="pimpalgaon">Pimpalgaon Joga Dam</option>
             </select>
             <span style={{ fontSize: 11, color: '#e2e8f0', textShadow: '0 1px 4px rgba(0,0,0,0.8)' }}>
               {siteLoading
@@ -1309,6 +1389,20 @@ export const App: React.FC = () => {
               <span style={{ transform: 'translateY(-0.5px)' }}>{getWeatherEmoji(liveWeather)}</span>
             </button>
 
+            {siteId === 'pimpalgaon' ? (
+              <TwinHudMarks
+                markVisible={!twinGlassOpen}
+                etActive={etOpen}
+                onOpen={() => {
+                  setTwinGlassOpen(true);
+                  handleSelectViewPreset('perspective');
+                }}
+                onEtToggle={() => {
+                  setEtOpen((v) => !v);
+                  setEtTip(null);
+                }}
+              />
+            ) : null}
             {siteId !== 'chapoli' && (
               <button
                 onClick={() => {

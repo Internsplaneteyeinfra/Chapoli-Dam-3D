@@ -26,6 +26,10 @@ export interface DamEmbankmentOptions {
   showAnnotations?: boolean;
   /** Water plane (m MSL) for hybrid basin transform; null = landscape only */
   waterRefLevel?: number | null;
+  /** Today's WRD / operating level (m MSL) drawn on the original-elevation staff */
+  liveLevel_m?: number | null;
+  /** WRD bulletin stamp (date/time from the PDF), shown on the crest */
+  wrdBulletin?: string | null;
   /** Underwater-only vertical scale (Pimpalgaon excavated basin) */
   basinExaggeration?: number | null;
   /** Leave a crest-road opening for the gated simulator dam so earthfill does not cut the bays. */
@@ -50,6 +54,12 @@ export class DamEmbankment {
   private spillwayBays: SpillwayBayGeom[] = [];
   /** Optional scene-display ground (e.g. visually stretched bed); crest/engineering stay on real MSL. */
   private visualGroundFn: ((x: number, z: number) => number | null) | null = null;
+  private gaugeMat: THREE.MeshBasicMaterial | null = null;
+  private gaugeDamH = 0;
+  private gaugeBedElev = 0;
+  private gaugePins: THREE.Object3D[] = [];
+  private gaugeWaterLabels: THREE.Sprite[] = [];
+  private gaugeSy: ((e: number, role?: number) => number) | null = null;
 
   constructor(data: ChapoliData, options: DamEmbankmentOptions, engine: SedimentAnalysisEngine) {
     this.data = data;
@@ -1038,47 +1048,7 @@ export class DamEmbankment {
     this.group.add(nameSprite);
 
     this.markerObjects = [];
-    const sections = g.heightSections ?? [];
-    sections.forEach((sec, si) => {
-      let best = rings[0];
-      let bestD = Infinity;
-      for (const r of rings) {
-        const d = Math.abs(r.ch - sec.chainage_m);
-        if (d < bestD) { bestD = d; best = r; }
-      }
-      const refH = g.documentedHeight_m ?? 28.6;
-      const ok = Math.abs(sec.height_m - refH) <= 1.5 || sec.height_m < refH - 5;
-      const color = ok ? 0xfbbf24 : 0x7dd3fc;
-      const localH = Math.max(2.5, sec.height_m);
-      const out = hw + dsSlope * localH + 28;
-      const px = best.pts[iCrestDS].x + best.dx * out;
-      const pz = best.pts[iCrestDS].z + best.dz * out;
-      const mat = new THREE.LineBasicMaterial({ color, depthTest: true, transparent: true, opacity: 0.8 });
-      const bar = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(px, sy(sec.foundation_m, 2), pz),
-        new THREE.Vector3(px, sy(sec.crest_m), pz)
-      ]), mat);
-      bar.renderOrder = 28;
-      this.group.add(bar);
-      this.markerObjects.push(bar);
-      const txx = -best.dz;
-      const tzz = best.dx;
-      for (const e of [sec.foundation_m, sec.crest_m]) {
-        const tick = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(px - txx * 8, sy(e, 2), pz - tzz * 8),
-          new THREE.Vector3(px + txx * 8, sy(e, 2), pz + tzz * 8)
-        ]), mat);
-        tick.renderOrder = 28;
-        this.group.add(tick);
-        this.markerObjects.push(tick);
-      }
-      const shortName = sec.name.replace(/\s*section\s*/i, '').trim() || sec.name;
-      const label = this.heightLabel(`${sec.height_m.toFixed(2)} m`, shortName, true);
-      label.position.set(px, sy((sec.foundation_m + sec.crest_m) / 2, 2) + 6 + si * 2, pz);
-      this.group.add(label);
-      this.markerObjects.push(label);
-    });
-    for (const o of this.markerObjects) o.visible = this.markersVisible;
+    this.addInnerWallGauge(rings, iCrestUS, crest, sy);
   }
 
   private titleLabel(text: string): THREE.Sprite {
@@ -1106,6 +1076,39 @@ export class DamEmbankment {
     sprite.scale.set(h * (canvas.width / canvas.height), h, 1);
     sprite.renderOrder = 32;
     sprite.userData = { isDam: true, component: 'dam_name' };
+    return sprite;
+  }
+
+  private waterCoverTexture(filledM: number): THREE.CanvasTexture {
+    const stamp = (this.options.wrdBulletin || '').split(' IST')[0].trim();
+    const text = stamp ? `${stamp} · Water ${filledM.toFixed(2)} m` : `Water ${filledM.toFixed(2)} m`;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d')!;
+    const font = 'bold 42px Tahoma, Arial, sans-serif';
+    ctx.font = font;
+    canvas.width = Math.ceil(ctx.measureText(text).width + 48);
+    canvas.height = 64;
+    ctx.font = font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(40,28,18,0.85)';
+    ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+    return this.crispTex(canvas);
+  }
+
+  private waterCoverLabel(filledM: number): THREE.Sprite {
+    const tex = this.waterCoverTexture(filledM);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, depthTest: false, transparent: true, sizeAttenuation: false, opacity: 1
+    }));
+    const h = 0.038;
+    sprite.scale.set(h * ((tex.image as HTMLCanvasElement).width / (tex.image as HTMLCanvasElement).height), h, 1);
+    sprite.renderOrder = 40;
+    sprite.frustumCulled = false;
+    sprite.userData = { isDam: true, component: 'water_cover' };
     return sprite;
   }
 
@@ -1140,6 +1143,210 @@ export class DamEmbankment {
     sprite.scale.set(h * (canvas.width / canvas.height), h, 1);
     sprite.renderOrder = 31;
     return sprite;
+  }
+
+  private crispTex(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /** Transparent staff: v=0 bed, v=1 crest — live water mark sits on the water plane. */
+  private depthGaugeTexture(damH: number, filledM: number): THREE.CanvasTexture {
+    const ppm = Math.max(24, Math.min(72, Math.floor(4096 / Math.max(8, damH))));
+    const w = 360;
+    const h = Math.max(256, Math.round(damH * ppm));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, w, h);
+    const yOf = (m: number) => ((damH - m) / damH) * h;
+    const n = Math.floor(damH);
+    const cx = w / 2;
+    const wet = Math.min(damH, Math.max(0, filledM));
+    const wetY = yOf(wet);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.95)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(8, wetY);
+    ctx.lineTo(w - 8, wetY);
+    ctx.stroke();
+    for (let m = 1; m <= n; m++) {
+      const y = yOf(m);
+      const major = m % 5 === 0;
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = major ? 4 : 2;
+      ctx.beginPath();
+      ctx.moveTo(22, y);
+      ctx.lineTo(major ? 70 : 48, y);
+      ctx.moveTo(w - 22, y);
+      ctx.lineTo(major ? w - 70 : w - 48, y);
+      ctx.stroke();
+      ctx.font = `bold ${major ? 48 : 38}px Tahoma, Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(40,28,18,0.75)';
+      ctx.strokeText(`${m} m`, cx, y);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(`${m} m`, cx, y);
+    }
+    const tex = this.crispTex(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.premultiplyAlpha = true;
+    return tex;
+  }
+
+  private liveFilledM(bedElev: number, damH: number): number {
+    const live = this.options.liveLevel_m ?? this.data.live_telemetry?.reportedLevel_m ?? null;
+    const waterElev =
+      live != null && Number.isFinite(live) ? live : this.data.baseline_specs.frl_m;
+    return Math.max(0, Math.min(damH, waterElev - bedElev));
+  }
+
+  /**
+   * Depth scale on the full inner (upstream) brown wall, bed → crest.
+   * Metres match HUD depth (crest − deepest bed); live WRD sits on the waterline.
+   */
+  private addInnerWallGauge(
+    rings: { ch: number; found: number; ux: number; uz: number; pts: { x: number; z: number; e: number }[] }[],
+    iCrestUS: number,
+    crestElev: number,
+    sy: (e: number, role?: number) => number
+  ) {
+    if (rings.length < 2) return;
+    const bedElev =
+      this.data.baseline_specs.deepestBedLevel_m ??
+      this.damGeom.deepestBedLevel_m ??
+      rings.reduce((m, r) => Math.min(m, r.found), rings[0].found);
+    const damH = Math.max(1, crestElev - bedElev);
+    const filled = this.liveFilledM(bedElev, damH);
+    this.gaugeDamH = damH;
+    this.gaugeBedElev = bedElev;
+
+    const chMin = rings[0].ch;
+    const chMax = rings[rings.length - 1].ch;
+    const chSpan = Math.max(1, chMax - chMin);
+    const tex = this.depthGaugeTexture(damH, filled);
+    if (this.gaugeMat) {
+      this.gaugeMat.map?.dispose();
+      this.gaugeMat.dispose();
+    }
+    this.gaugeMat = new THREE.MeshBasicMaterial({
+      map: tex,
+      side: THREE.FrontSide,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      alphaTest: 0.08
+    });
+    this.gaugeSy = sy;
+    this.gaugePins = [];
+    this.gaugeWaterLabels = [];
+    const staffW = 130;
+    const halfW = staffW / 2;
+    const intoWater = 16;
+    const waterElev = this.gaugeBedElev + filled;
+    const centers = [chMin + chSpan * 0.18, chMin + chSpan * 0.5, chMin + chSpan * 0.82];
+    const pinGeo = new THREE.SphereGeometry(2.8, 14, 14);
+    const pinMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, depthTest: false });
+    for (const chC of centers) {
+      let ring = rings[0];
+      let best = Infinity;
+      for (const r of rings) {
+        const d = Math.abs(r.ch - chC);
+        if (d < best) {
+          best = d;
+          ring = r;
+        }
+      }
+      let wx = ring.pts[0].x;
+      let wz = ring.pts[0].z;
+      for (let r = 0; r < iCrestUS; r++) {
+        const a = ring.pts[r];
+        const b = ring.pts[r + 1];
+        const lo = Math.min(a.e, b.e);
+        const hi = Math.max(a.e, b.e);
+        if (waterElev < lo || waterElev > hi) continue;
+        const t = Math.abs(b.e - a.e) < 1e-4 ? 0 : (waterElev - a.e) / (b.e - a.e);
+        wx = a.x + (b.x - a.x) * t;
+        wz = a.z + (b.z - a.z) * t;
+        break;
+      }
+      const px = wx + ring.ux * intoWater;
+      const pz = wz + ring.uz * intoWater;
+      const ax = -ring.uz;
+      const az = ring.ux;
+      const alen = Math.hypot(ax, az) || 1;
+      const tx = ax / alen;
+      const tz = az / alen;
+      const pos: number[] = [];
+      const uv: number[] = [];
+      const idx: number[] = [];
+      const steps = Math.max(8, Math.ceil(damH));
+      for (let i = 0; i <= steps; i++) {
+        const m = (i / steps) * damH;
+        const y = sy(bedElev + m, 1);
+        const v = m / damH;
+        pos.push(px - tx * halfW, y, pz - tz * halfW, px + tx * halfW, y, pz + tz * halfW);
+        uv.push(1, v, 0, v);
+        if (i > 0) {
+          const a = (i - 1) * 2;
+          idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      const mesh = new THREE.Mesh(geo, this.gaugeMat);
+      mesh.renderOrder = 28;
+      mesh.frustumCulled = false;
+      mesh.userData = { isDam: true, component: 'elev_staff' };
+      this.group.add(mesh);
+      const pin = new THREE.Mesh(pinGeo, pinMat);
+      pin.position.set(px, sy(waterElev, 1), pz);
+      pin.renderOrder = 30;
+      pin.frustumCulled = false;
+      pin.userData = { isDam: true, component: 'elev_staff_pin' };
+      this.group.add(pin);
+      this.gaugePins.push(pin);
+      const crestPt = ring.pts[iCrestUS];
+      const label = this.waterCoverLabel(filled);
+      label.position.set(
+        crestPt.x + ring.ux * 4,
+        sy(crestElev, 0) + 14,
+        crestPt.z + ring.uz * 4
+      );
+      this.group.add(label);
+      this.gaugeWaterLabels.push(label);
+    }
+  }
+
+  public setLiveWaterLevel(level_m: number, bulletin?: string | null) {
+    this.options.liveLevel_m = level_m;
+    if (bulletin !== undefined) this.options.wrdBulletin = bulletin;
+    if (!this.gaugeMat || this.gaugeDamH <= 0) return;
+    const filled = this.liveFilledM(this.gaugeBedElev, this.gaugeDamH);
+    this.gaugeMat.map?.dispose();
+    this.gaugeMat.map = this.depthGaugeTexture(this.gaugeDamH, filled);
+    this.gaugeMat.needsUpdate = true;
+    const waterElev = this.gaugeBedElev + filled;
+    const y = this.gaugeSy ? this.gaugeSy(waterElev, 1) : null;
+    if (y != null) for (const pin of this.gaugePins) pin.position.y = y;
+    const coverTex = this.waterCoverTexture(filled);
+    for (const spr of this.gaugeWaterLabels) {
+      const mat = spr.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.map = coverTex;
+      mat.needsUpdate = true;
+    }
   }
 
   /**
