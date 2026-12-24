@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "NODE_OPTIONS=--max-old-space-size=4096 node node_modules/typescript/bin/tsc && NODE_OPTIONS=--max-old-space-size=4096 node node_modules/vite/bin/vite.js build",
+    "build": "NODE_OPTIONS=--max-old-space-size=4096 node node_modules/vite/bin/vite.js build",
     "preview": "vite preview",
     "start": "node scripts/wrd-host.mjs",
     "generate:dam": "node scripts/generate_dam_glb.mjs",

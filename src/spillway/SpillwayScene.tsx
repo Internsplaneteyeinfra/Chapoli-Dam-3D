@@ -270,7 +270,7 @@ function FoamSpray({ intensity }: { intensity: number }) {
   return (
     <points ref={ref}>
       <bufferGeometry>
-        <bufferAttribute attach="attributes-position" count={positions.length / 3} array={positions} itemSize={3} />
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
       </bufferGeometry>
       <pointsMaterial color="#f4fbff" size={0.28} transparent opacity={0.55 * Math.min(1, intensity)} depthWrite={false} />
     </points>

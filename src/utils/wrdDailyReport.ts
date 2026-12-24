@@ -152,7 +152,13 @@ async function fetchWrdPdfDirect(): Promise<WrdPimpalgaonRow> {
   if (!res.ok) throw new Error(`WRD PDF ${res.status}`);
   const buf = new Uint8Array(await res.arrayBuffer());
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const doc = await pdfjs.getDocument({
+  const getDocument = pdfjs.getDocument as (opts: {
+    data: Uint8Array;
+    disableWorker?: boolean;
+    isEvalSupported?: boolean;
+    useSystemFonts?: boolean;
+  }) => { promise: Promise<{ numPages: number; getPage: (n: number) => Promise<{ getTextContent: () => Promise<{ items: unknown[] }> }> }> };
+  const doc = await getDocument({
     data: buf,
     disableWorker: true,
     isEvalSupported: false,
