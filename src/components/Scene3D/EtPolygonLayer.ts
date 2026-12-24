@@ -11,7 +11,7 @@ import {
   EtVariable,
   buildEtCells,
   colorForVariable,
-  etKpis,
+  istToday,
   valueForCell
 } from '../../utils/evapotranspiration';
 import type { TerrainMesh } from './TerrainMesh';
@@ -291,8 +291,7 @@ export class EtPolygonLayer {
   private rebuild(): void {
     this.clearDrawn();
     if (!this.payload?.points?.length) return;
-    const kpis = etKpis(this.payload, []);
-    this.cells = buildEtCells(this.payload, kpis.today || this.payload.area_average?.[0]?.today);
+    this.cells = buildEtCells(this.payload, istToday());
     this.drawAoi();
     this.drawPolygons();
     this.rebuildPinsAndLabels();

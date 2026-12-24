@@ -1,7 +1,10 @@
 /** JalNetra Open-Meteo FAO-56 evapotranspiration for the Pimpalgaon Joga AOI. */
 
 export const ET_AOI_KML_URL = '/pimpalgaon-joga-et.kml';
+/** Local Vite / Render preview proxy. */
 export const JALNETRA_ORIGIN = '/jalnetra';
+/** Direct host so live sites still refresh when the proxy is not in front. */
+export const JALNETRA_HOST = 'https://jalnetra-software-production.up.railway.app';
 
 export type EtVariable = 'ET0' | 'WET0';
 
@@ -71,11 +74,19 @@ export interface EtCell {
   hourlyEt0: number;
 }
 
-const CACHE_KEY = 'pj-et-jalnetra-v1';
+const CACHE_KEY = 'pj-et-jalnetra-v2';
 const POLL_MS = 5 * 60 * 1000;
 
 export function istToday(): string {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+/** Newest daily date in the payload that is not after IST today (never a future forecast day). */
+export function dataDateForToday(payload: EtPayload, live = istToday()): string {
+  const dates = uniqueDates(payload);
+  if (dates.includes(live)) return live;
+  const past = dates.filter((d) => d <= live);
+  return past[past.length - 1] || live;
 }
 
 export function parseKmlOuterRing(kml: string): [number, number][] {
@@ -213,8 +224,7 @@ export function valueForCell(cell: EtCell, variable: EtVariable): number {
 }
 
 export function buildEtCells(payload: EtPayload, date: string): EtCell[] {
-  const dates = uniqueDates(payload);
-  const useDate = payload.daily.some((r) => r.date === date) ? date : dates[dates.length - 1];
+  const useDate = dataDateForToday(payload, date);
   const dailyByPoint = new Map<string, EtDailyRow>();
   for (const row of payload.daily) {
     if (row.date === useDate) dailyByPoint.set(row.point, row);
@@ -264,9 +274,7 @@ export function buildEtCells(payload: EtPayload, date: string): EtCell[] {
 
 export function etKpis(payload: EtPayload, cells: EtCell[]) {
   const avg = payload.area_average?.[0];
-  const live = istToday();
-  const dates = uniqueDates(payload);
-  const today = dates.includes(live) ? live : avg?.today || dates[dates.length - 1] || live;
+  const today = dataDateForToday(payload);
   const et0 = cells.length ? cells.reduce((s, c) => s + c.et0, 0) / cells.length : 0;
   const wet0 = cells.length ? cells.reduce((s, c) => s + c.wet0, 0) / cells.length : 0;
   const hours = (avg?.hourly ?? []).filter((h) => h.datetime_local.startsWith(today));
@@ -372,21 +380,28 @@ async function loadAoi(): Promise<[number, number][]> {
   return parseKmlOuterRing(txt);
 }
 
+async function postEvapotranspiration(kmlBlob: Blob, origin: string, signal: AbortSignal): Promise<Response> {
+  const form = new FormData();
+  form.append('kml', kmlBlob, 'Pimpalgaon joga Dam.kml');
+  return fetch(`${origin}/api/evapotranspiration`, {
+    method: 'POST',
+    body: form,
+    signal
+  });
+}
+
 export async function fetchEvapotranspiration(): Promise<EtPayload> {
   const kmlRes = await fetch(ET_AOI_KML_URL);
   if (!kmlRes.ok) throw new Error('Study-area KML missing');
   const kmlBlob = await kmlRes.blob();
-  const form = new FormData();
-  form.append('kml', kmlBlob, 'Pimpalgaon joga Dam.kml');
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), 180_000);
   let res: Response;
   try {
-    res = await fetch(`${JALNETRA_ORIGIN}/api/evapotranspiration`, {
-      method: 'POST',
-      body: form,
-      signal: ctrl.signal
-    });
+    res = await postEvapotranspiration(kmlBlob, JALNETRA_ORIGIN, ctrl.signal);
+    if (!res.ok) {
+      res = await postEvapotranspiration(kmlBlob, JALNETRA_HOST, ctrl.signal);
+    }
   } finally {
     window.clearTimeout(timer);
   }
@@ -399,12 +414,14 @@ export async function fetchEvapotranspiration(): Promise<EtPayload> {
 }
 
 export async function loadEvapotranspiration(force = false): Promise<EtPayload> {
+  const live = istToday();
   const cached = readCache();
   if (!force && cached?.as_of_utc) {
     const asOfIst = new Date(cached.as_of_utc).toLocaleDateString('en-CA', {
       timeZone: 'Asia/Kolkata'
     });
-    if (asOfIst === istToday()) return cached;
+    const dataDay = dataDateForToday(cached, live);
+    if (asOfIst === live && dataDay === live) return cached;
   }
   return fetchEvapotranspiration();
 }
@@ -416,8 +433,10 @@ export function cachedEvapotranspiration(): EtPayload | null {
 export const ET_POLL_MS = POLL_MS;
 
 export function excelUrl(payload: EtPayload): string {
-  if (payload.excel_download_url?.startsWith('http')) return payload.excel_download_url;
-  return `${JALNETRA_ORIGIN}${payload.excel_download_url}`;
+  const raw = payload.excel_download_url || '';
+  if (raw.startsWith('http')) return raw.replace(/^http:\/\//i, 'https://');
+  if (payload.excel_id) return `${JALNETRA_HOST}/api/evapotranspiration/excel/${payload.excel_id}`;
+  return `${JALNETRA_HOST}${raw.startsWith('/') ? raw : `/${raw}`}`;
 }
 
 export function cellsToGeoJson(cells: EtCell[], variable: EtVariable) {

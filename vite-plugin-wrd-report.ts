@@ -291,16 +291,20 @@ function middleware(req: IncomingMessage, res: ServerResponse, next: () => void)
   void serveReport(res, force);
 }
 
+function attachWrd(server: { middlewares: { use: (fn: typeof middleware) => void } }) {
+  server.middlewares.use(nadiTwinProxy);
+  server.middlewares.use(middleware);
+}
+
 export function wrdDailyReportPlugin(): Plugin {
   return {
     name: 'wrd-daily-report',
     configureServer(server) {
-      server.middlewares.use(nadiTwinProxy);
-      server.middlewares.use(middleware);
+      attachWrd(server);
     },
     configurePreviewServer(server) {
-      server.middlewares.use(nadiTwinProxy);
-      server.middlewares.use(middleware);
+      attachWrd(server);
+      return () => attachWrd(server);
     }
   };
 }

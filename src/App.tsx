@@ -248,7 +248,7 @@ export const App: React.FC = () => {
   const [treesVisible, setTreesVisible] = useState<boolean>(true); // 3D Trees and natural forest vegetation across catchment
   const [osmVisible, setOsmVisible] = useState<boolean>(true); // OpenStreetMap buildings, roads, rivers and labels
   const [tributariesVisible, setTributariesVisible] = useState<boolean>(true); // MERIT Hydro drainage
-  const [kmlTributariesVisible, setKmlTributariesVisible] = useState<boolean>(true);
+  const [kmlTributariesVisible, setKmlTributariesVisible] = useState<boolean>(false);
   const [kmlLiveWaterVisible, setKmlLiveWaterVisible] = useState<boolean>(true);
   const [outletsVisible, setOutletsVisible] = useState<boolean>(true); // release outlets and channels
   // Release scenario per outlet (m³/s). No measured discharge exists, so every outlet starts closed.

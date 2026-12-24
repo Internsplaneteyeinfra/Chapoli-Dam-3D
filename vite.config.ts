@@ -53,6 +53,7 @@ export default defineConfig({
       '/jalnetra': {
         target: 'https://jalnetra-software-production.up.railway.app',
         changeOrigin: true,
+        secure: true,
         rewrite: (p) => p.replace(/^\/jalnetra/, '')
       }
     }

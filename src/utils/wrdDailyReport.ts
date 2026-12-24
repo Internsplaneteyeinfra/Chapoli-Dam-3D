@@ -105,7 +105,9 @@ export function readStoredWrdLive(): LiveTelemetry | null {
     const raw = window.localStorage.getItem(WRD_LIVE_STORE);
     if (!raw) return null;
     const t = JSON.parse(raw) as LiveTelemetry;
-    if (t?.damId === 'pimpalgaon' && Number.isFinite(t.reportedLevel_m) && t.lastObservation) return t;
+    if (t?.damId !== 'pimpalgaon' || !Number.isFinite(t.reportedLevel_m) || !t.lastObservation) return null;
+    if (wrdObservationIso(t.lastObservation) !== wrdTodayIso()) return null;
+    return t;
   } catch {
     /* ignore */
   }
@@ -122,11 +124,23 @@ export function writeStoredWrdLive(t: LiveTelemetry) {
 
 async function readWrdJson(url: string): Promise<WrdPimpalgaonRow> {
   const res = await fetch(url, { cache: 'no-store' });
+  const ctype = res.headers.get('content-type') || '';
   if (!res.ok) {
     const msg = await res.text().catch(() => res.statusText);
     throw new Error(`WRD daily report ${res.status}: ${msg.slice(0, 180)}`);
   }
-  return res.json() as Promise<WrdPimpalgaonRow>;
+  if (ctype.includes('text/html')) {
+    throw new Error('WRD API returned HTML instead of JSON');
+  }
+  const row = (await res.json()) as WrdPimpalgaonRow & { error?: string };
+  if (!row?.date || row.error) {
+    throw new Error(row?.error || 'WRD row missing date');
+  }
+  return row;
+}
+
+function isLiveToday(row: WrdPimpalgaonRow): boolean {
+  return wrdReportDateIso(row.date) === wrdTodayIso();
 }
 
 export async function fetchWrdPimpalgaonRow(opts?: {
@@ -135,15 +149,14 @@ export async function fetchWrdPimpalgaonRow(opts?: {
 }): Promise<WrdPimpalgaonRow> {
   const q = opts?.refresh ? '?refresh=1' : '';
   try {
-    return await readWrdJson(`${WRD_API_PATH}${q}`);
+    const row = await readWrdJson(`${WRD_API_PATH}${q}`);
+    if (isLiveToday(row)) return row;
+    const snap = await readWrdJson(WRD_SNAPSHOT_PATH).catch(() => null);
+    if (snap && isLiveToday(snap)) return snap;
+    return row;
   } catch (err) {
     const snap = await readWrdJson(WRD_SNAPSHOT_PATH).catch(() => null);
-    if (
-      snap &&
-      (!opts?.minDateIso || wrdReportDateIso(snap.date) >= opts.minDateIso)
-    ) {
-      return snap;
-    }
+    if (snap && isLiveToday(snap)) return snap;
     throw err;
   }
 }

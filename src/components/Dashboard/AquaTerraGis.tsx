@@ -123,7 +123,7 @@ export const AquaTerraGis: React.FC<AquaTerraGisProps> = ({
               <strong>AquaTerra GIS</strong>
               <span className="at-gis-live">
                 <i />
-                Live {liveStamp} IST
+                Live {liveStamp} IST · ET {kpi.today}
               </span>
             </div>
           ) : null}
@@ -365,7 +365,10 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
   const ids = pointIds(payload);
   const kpi = etKpis(payload, []);
   const [tab, setTab] = useState<'daily' | 'hourly'>('daily');
-  const [date, setDate] = useState(kpi.today || dates[dates.length - 1]);
+  const [date, setDate] = useState(kpi.today);
+  useEffect(() => {
+    if (date > kpi.today) setDate(kpi.today);
+  }, [kpi.today, date]);
   const daily = dailySeries(payload, selectedId);
   const hourly = hourlySeries(payload, date, selectedId);
   const seriesA =

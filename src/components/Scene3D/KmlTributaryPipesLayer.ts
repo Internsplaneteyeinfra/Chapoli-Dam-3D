@@ -257,7 +257,7 @@ export class KmlTributaryPipesLayer {
 
     const fadeUniforms = {
       uTime: { value: 0 },
-      uShowAll: { value: 0 },
+      uShowAll: { value: 1 },
       uNear: { value: 1400 },
       uFar: { value: 2600 }
     };
@@ -265,6 +265,7 @@ export class KmlTributaryPipesLayer {
       uniforms: fadeUniforms,
       transparent: true,
       depthWrite: false,
+      depthTest: true,
       side: THREE.DoubleSide,
       toneMapped: false,
       vertexShader: `
@@ -283,30 +284,24 @@ export class KmlTributaryPipesLayer {
         }
       `,
       fragmentShader: `
-        uniform float uShowAll;
-        uniform float uNear;
-        uniform float uFar;
         varying vec3 vWorldN;
         varying vec3 vView;
         varying vec3 vCol;
-        varying float vCamDist;
         void main() {
-          float vis = mix(smoothstep(uFar, uNear, vCamDist), 1.0, uShowAll);
-          if (vis < 0.04) discard;
           vec3 n = normalize(vWorldN);
           vec3 v = normalize(vView);
           float fres = pow(1.0 - abs(dot(n, v)), 3.0);
-          float lit = 0.72 + 0.28 * max(0.0, dot(n, vec3(0.15, 0.95, 0.22)));
+          float lit = 0.78 + 0.22 * max(0.0, dot(n, vec3(0.15, 0.95, 0.22)));
           vec3 glass = vCol * lit;
           glass += vCol * fres * 0.35;
           glass += vec3(0.18) * pow(max(0.0, dot(n, v)), 40.0);
-          gl_FragColor = vec4(glass, (0.78 + fres * 0.14) * vis);
+          gl_FragColor = vec4(glass, 0.95 + fres * 0.05);
         }
       `
     });
     this.pipeMesh = new THREE.Mesh(pipeMerged, this.pipeMat);
     this.pipeMesh.name = 'TributaryPipes';
-    this.pipeMesh.renderOrder = 6;
+    this.pipeMesh.renderOrder = 18;
     this.group.add(this.pipeMesh);
 
     if (!ribbonGeos.length) return;
@@ -324,6 +319,7 @@ export class KmlTributaryPipesLayer {
       },
       transparent: true,
       depthWrite: false,
+      depthTest: true,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -340,23 +336,18 @@ export class KmlTributaryPipesLayer {
       `,
       fragmentShader: `
         uniform sampler2D map;
-        uniform float uShowAll;
-        uniform float uNear;
-        uniform float uFar;
         uniform vec2 uMapOffset;
         varying vec2 vUv;
-        varying float vCamDist;
         void main() {
-          float vis = mix(smoothstep(uFar, uNear, vCamDist), 1.0, uShowAll);
           vec4 t = texture2D(map, vUv + uMapOffset);
-          if (t.a < 0.2 || vis < 0.04) discard;
-          gl_FragColor = vec4(t.rgb, t.a * vis);
+          if (t.a < 0.2) discard;
+          gl_FragColor = vec4(t.rgb, t.a);
         }
       `
     });
     this.arrowMesh = new THREE.Mesh(ribbonMerged, this.arrowMat);
     this.arrowMesh.name = 'TributaryArrows';
-    this.arrowMesh.renderOrder = 8;
+    this.arrowMesh.renderOrder = 19;
     this.group.add(this.arrowMesh);
   }
 
@@ -379,25 +370,13 @@ export class KmlTributaryPipesLayer {
     this.rebuildMeshes();
   }
 
-  public animate(elapsed: number, camera?: THREE.Camera) {
-    const showAll = camera ? this.isOverview(camera) : 0;
-    if (this.pipeMat) {
+  public animate(elapsed: number, _camera?: THREE.Camera) {
+    if (this.pipeMat && this.pipeMat.uniforms.uTime) {
       this.pipeMat.uniforms.uTime.value = elapsed;
-      this.pipeMat.uniforms.uShowAll.value = showAll;
     }
     if (this.arrowMat) {
-      this.arrowMat.uniforms.uShowAll.value = showAll;
       this.arrowMat.uniforms.uMapOffset.value.set(0, -(elapsed * 0.22) % 1);
     }
-  }
-
-  /** Whole-basin view (top plan / zoomed out): keep every stream on. */
-  private isOverview(camera: THREE.Camera): number {
-    camera.getWorldDirection(this.lookDir);
-    const lookingDown = -this.lookDir.y;
-    const alt = camera.position.y;
-    const range = camera.position.length();
-    return lookingDown > 0.58 || alt > 2400 || range > 4800 ? 1 : 0;
   }
 
   public dispose() {
