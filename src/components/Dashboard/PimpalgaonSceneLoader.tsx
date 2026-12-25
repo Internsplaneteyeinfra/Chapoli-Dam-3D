@@ -1,21 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import pimpalgaonLogo from '../../assets/pimpalgaon-logo.png';
+import React, { useEffect, useRef } from 'react';
 import loaderVideo from '../../assets/pimpalgaon-loading.mp4';
 
 export type PimpalgaonLoadPhase = 'data' | 'scene';
-
-const DATA_STEPS = [
-  'Fetching basin survey and DEM',
-  'Loading Sentinel-2 water depth',
-  'Reading vegetation and OSM layers'
-];
-
-const SCENE_STEPS = [
-  'Building the 3D terrain mesh',
-  'Carving the reservoir basin',
-  'Placing Pimpalgaon Joga Dam',
-  'Lighting water, roads and catchment'
-];
 
 interface PimpalgaonSceneLoaderProps {
   phase: PimpalgaonLoadPhase;
@@ -24,12 +10,9 @@ interface PimpalgaonSceneLoaderProps {
 }
 
 export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
-  phase,
   sceneReady = false,
   onDone
 }) => {
-  const steps = phase === 'data' ? DATA_STEPS : SCENE_STEPS;
-  const [step, setStep] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
   const playedOnceRef = useRef(false);
   const doneRef = useRef(false);
@@ -38,14 +21,6 @@ export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
 
   sceneReadyRef.current = sceneReady;
   onDoneRef.current = onDone;
-
-  useEffect(() => {
-    setStep(0);
-    const id = window.setInterval(() => {
-      setStep((s) => Math.min(s + 1, steps.length - 1));
-    }, 2400);
-    return () => window.clearInterval(id);
-  }, [phase, steps.length]);
 
   useEffect(() => {
     if (doneRef.current) return;
@@ -121,11 +96,6 @@ export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
     };
   }, []);
 
-  const base = phase === 'data' ? 18 : 52;
-  const progress = sceneReady
-    ? 100
-    : Math.min(96, base + ((step + 1) / steps.length) * (phase === 'data' ? 28 : 42));
-
   return (
     <div className="pj-loader" role="status" aria-live="polite" aria-busy="true">
       <video
@@ -139,18 +109,6 @@ export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
         disablePictureInPicture
         aria-hidden
       />
-      <div className="pj-loader-veil" aria-hidden />
-      <div className="pj-loader-card">
-        <img className="pj-loader-mark" src={pimpalgaonLogo} alt="" />
-        <h1 className="pj-loader-title">Pimpalgaon Joga Dam</h1>
-        <p className="pj-loader-kicker">{sceneReady ? 'Opening the basin' : steps[step]}</p>
-        <div className="pj-loader-meter">
-          <div className="pj-loader-bar">
-            <div className="pj-loader-bar-fill" style={{ width: `${progress}%` }} />
-          </div>
-          <span className="pj-loader-pct">{Math.round(progress)}%</span>
-        </div>
-      </div>
     </div>
   );
 };

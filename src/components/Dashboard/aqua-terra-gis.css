@@ -39,9 +39,11 @@
 
 .at-gis-left {
   left: var(--left-x, 10px);
-  top: calc(var(--top-safe, 8px) + var(--emblem, 96px) + 118px);
+  top: calc(var(--top-safe, 8px) + var(--emblem, 96px) + 124px);
   bottom: auto;
   height: auto;
+  max-height: calc(100% - var(--top-safe, 8px) - var(--emblem, 96px) - 124px - var(--bottom-safe, 88px) - 86px);
+  overflow-y: auto;
   width: var(--left-w, 268px);
   border-radius: 16px;
   z-index: 50;
@@ -54,11 +56,11 @@
 }
 
 .at-gis-right {
-  top: 72px;
+  top: 126px;
   right: 56px;
   bottom: auto;
   height: auto;
-  max-height: calc(100% - 72px - var(--bottom-safe, 88px));
+  max-height: calc(100% - 126px - var(--bottom-safe, 88px) - 64px);
   width: min(292px, 28vw);
   padding: 10px 10px 8px;
   gap: 6px;

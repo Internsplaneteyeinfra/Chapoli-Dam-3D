@@ -45,7 +45,7 @@ import type { LiveWaterOverlay } from './types/liveWater';
 import type { ChainagePayload } from './types/chainage';
 import { HydroControls } from './components/Dashboard/OutletDischargeControl';
 import { PimpalgaonSceneLoader, PimpalgaonLoadPhase } from './components/Dashboard/PimpalgaonSceneLoader';
-import { PimpalgaonTwinGlassBox, TwinCenterLogo } from './components/Dashboard/PimpalgaonTwinGlass';
+import { PimpalgaonTwinGlassBox, TwinCenterLogo, TwinHudMarks } from './components/Dashboard/PimpalgaonTwinGlass';
 import { AquaTerraGis, EtExcelStage } from './components/Dashboard/AquaTerraGis';
 import './components/Dashboard/aqua-terra-gis.css';
 import type { EtCell } from './utils/evapotranspiration';
@@ -60,7 +60,10 @@ import {
   loadEvapotranspiration
 } from './utils/evapotranspiration';
 import { ChainageNavigator } from './components/Dashboard/ChainageNavigator';
-import { buildChainageLandmarks, landmarkNear } from './utils/chainageProfile';
+import { buildChainageLandmarks, chainageIndexAt, formatChainage, landmarkNear } from './utils/chainageProfile';
+import { formatSiltK } from './utils/siltMonthDelta';
+import { cachedBankErosion, loadBankErosion, type BankErosionPayload } from './utils/bankErosion';
+import { BankErosionPanel } from './components/Dashboard/BankErosionPanel';
 import { fetchNadiTwinReach, qAtChainage, type GlofasReach } from './utils/basinLive';
 
 const chapoliSiltData = (rawSiltData as unknown) as SiltSeriesPayload;
@@ -109,6 +112,10 @@ const loadPimpalgaon = async (): Promise<PimpalgaonBundle> => {
   };
 };
 
+const bootSite = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('site') : null;
+const pimpalgaonBoot: Promise<PimpalgaonBundle> | null =
+  typeof window !== 'undefined' && bootSite !== 'chapoli' && bootSite !== 'varthur' ? loadPimpalgaon() : null;
+
 const getWeatherEmoji = (weather: LiveWeather | null): string => {
   if (!weather || !weather.ok) return '🌦️';
   if (weather.precipitationMm > 0) {
@@ -128,8 +135,9 @@ export const App: React.FC = () => {
   const wrdLiveRef = useRef(wrdLive);
   wrdLiveRef.current = wrdLive;
   const urlSite = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('site') : null;
-  const [siteLoading, setSiteLoading] = useState<boolean>(urlSite === 'pimpalgaon');
-  const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(urlSite === 'pimpalgaon' ? 'data' : 'scene');
+  const bootPimpalgaon = urlSite !== 'chapoli' && urlSite !== 'varthur';
+  const [siteLoading, setSiteLoading] = useState<boolean>(bootPimpalgaon);
+  const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(bootPimpalgaon ? 'data' : 'scene');
   const [sceneReady, setSceneReady] = useState<boolean>(false);
   const siteDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): ChapoliData =>
     id === 'pimpalgaon' && bundle ? bundle.data : ((id === 'varthur' ? rawVarthur : rawData) as unknown) as ChapoliData;
@@ -292,7 +300,7 @@ export const App: React.FC = () => {
       setLoadPhase('data');
       try {
         if (!bundle) {
-          bundle = await loadPimpalgaon();
+          bundle = await (pimpalgaonBoot ?? loadPimpalgaon());
           setPimpalgaon(bundle);
         }
         setLoadPhase('scene');
@@ -356,10 +364,11 @@ export const App: React.FC = () => {
     }
   };
 
-  // ?site=varthur | pimpalgaon opens that site directly
+  // Default start is Pimpalgaon Joga; ?site=chapoli | varthur still opens those sites
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('site');
-    if (requested === 'varthur' || requested === 'pimpalgaon') void selectSite(requested, true);
+    if (requested === 'chapoli') return;
+    void selectSite(requested === 'varthur' ? 'varthur' : 'pimpalgaon', true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -419,6 +428,40 @@ export const App: React.FC = () => {
   const [etExcelOpen, setEtExcelOpen] = useState(false);
   const [etTip, setEtTip] = useState<{ x: number; y: number; cell: EtCell } | null>(null);
   const [etIstDay, setEtIstDay] = useState(istToday);
+  const [bankErosionOpen, setBankErosionOpen] = useState(false);
+  const [bankErosionPayload, setBankErosionPayload] = useState<BankErosionPayload | null>(() => cachedBankErosion());
+  const [bankErosionLoading, setBankErosionLoading] = useState(false);
+  const [bankErosionError, setBankErosionError] = useState<string | null>(null);
+  const bankErosionRequestRef = useRef(0);
+
+  const runBankErosion = async (force: boolean) => {
+    const req = ++bankErosionRequestRef.current;
+    setBankErosionLoading(true);
+    setBankErosionError(null);
+    try {
+      const payload = await loadBankErosion(force);
+      if (req === bankErosionRequestRef.current) setBankErosionPayload(payload);
+    } catch (err) {
+      if (req !== bankErosionRequestRef.current) return;
+      const msg = (err as Error).message || 'Bank erosion request failed';
+      setBankErosionError(
+        /50[24]|timed out|abort/i.test(msg)
+          ? 'JalNetra did not finish the 2016–2026 Landsat analysis in time (server timeout). Try again later.'
+          : msg
+      );
+    } finally {
+      if (req === bankErosionRequestRef.current) setBankErosionLoading(false);
+    }
+  };
+
+  const toggleBankErosion = () => {
+    if (bankErosionOpen) {
+      setBankErosionOpen(false);
+      return;
+    }
+    setBankErosionOpen(true);
+    if (!bankErosionPayload && !bankErosionLoading) void runBankErosion(false);
+  };
 
   useEffect(() => {
     const id = window.setInterval(() => setEtIstDay(istToday()), 15_000);
@@ -426,10 +469,10 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (siteId !== 'pimpalgaon' || !etOpen) return;
+    if (siteId !== 'pimpalgaon') return;
     let stop = false;
     const run = async (force: boolean) => {
-      setEtLoading(true);
+      if (etOpen) setEtLoading(true);
       try {
         const next = await loadEvapotranspiration(force);
         if (!stop) {
@@ -570,6 +613,39 @@ export const App: React.FC = () => {
   }, [siteId]);
 
   const liveChainageQ = qAtChainage(nadiReach, chainageM);
+  const wet0AtChainage = useMemo(() => {
+    if (!etCells.length) return null;
+    const pts = chainagePayload?.points;
+    if (!chainagePayload || !pts?.length) {
+      return etCells.reduce((s, c) => s + c.wet0, 0) / etCells.length;
+    }
+    const p = pts[chainageIndexAt(chainagePayload, chainageM)];
+    let best = etCells[0];
+    let bestD = Infinity;
+    for (const c of etCells) {
+      const d = (c.lon - p.lon) ** 2 + (c.lat - p.lat) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best.wet0;
+  }, [etCells, chainagePayload, chainageM]);
+  const soilLoss = useMemo(() => {
+    const tl = siltData.timeline;
+    if (tl.length < 2) return null;
+    const first = tl[0];
+    const last = tl[tl.length - 1];
+    const firstRec = siltData.months[first.key];
+    const lastRec = siltData.months[last.key];
+    return {
+      m3: last.volumeM3 - first.volumeM3,
+      from: first.month,
+      to: last.month,
+      fromFull: firstRec?.dateLabel || first.fullName || first.month,
+      toFull: lastRec?.dateLabel || last.fullName || last.month
+    };
+  }, [siltData]);
 
   const hydroControls = useMemo<HydroControls | undefined>(() => {
     const hasOsm = Boolean(siteOsm && ((siteOsm.tributaries?.length ?? 0) > 0 || (siteOsm.outlets?.length ?? 0) > 0));
@@ -766,7 +842,7 @@ export const App: React.FC = () => {
       {/* Main Workspace: 3D Viewport + Engineering Sidebars */}
       <div className="workspace-shell" style={{ flex: 1, position: 'relative', display: 'flex', overflow: 'hidden' }}>
         {/* Three.js Interactive 3D Canvas */}
-        <div className="scene-shell" style={{ flex: 1, height: '100%', position: 'relative' }}>
+        <div className="scene-shell" style={{ flex: 1, height: '100%', position: 'relative', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
           <ReservoirCanvas
             key={siteId}
             data={data}
@@ -844,6 +920,8 @@ export const App: React.FC = () => {
             onOpenDamSimulator={siteId === 'pimpalgaon' ? () => setIsDamSimulatorOpen(true) : undefined}
             etPayload={siteId === 'pimpalgaon' && etOpen ? etPayload : null}
             etVisible={siteId === 'pimpalgaon' && etOpen}
+            bankErosionPayload={siteId === 'pimpalgaon' ? bankErosionPayload : null}
+            bankErosionVisible={siteId === 'pimpalgaon' && bankErosionOpen}
             etPolygonsVisible={etCellsOn}
             etPointsVisible={etPointsOn}
             etVariable={etVariable}
@@ -897,35 +975,80 @@ export const App: React.FC = () => {
                     : 'Waiting for today’s reservoir bulletin'
                 }
               >
-                <div className="pj-q-row" title="Live (usable) water in the dam today">
-                  <span className="pj-q-now-lab">Live</span>
+                <div
+                  className="pj-q-row"
+                  title={
+                    wrdLive?.lastObservation
+                      ? `Live usable water ${wrdLive.lastObservation}`
+                      : 'Live usable water from today’s WRD bulletin'
+                  }
+                >
+                  <span className="pj-q-now-lab">Live water</span>
                   <b>
+                    {wrdLive?.livePercent != null && Number.isFinite(wrdLive.livePercent)
+                      ? wrdLive.livePercent.toFixed(1)
+                      : wrdLive?.liveStorage_MCM != null &&
+                          wrdLive?.designedLive_MCM != null &&
+                          wrdLive.designedLive_MCM > 0
+                        ? ((100 * wrdLive.liveStorage_MCM) / wrdLive.designedLive_MCM).toFixed(1)
+                        : '—'}
+                  </b>
+                  <span className="pj-q-now-unit">%</span>
+                </div>
+                <div
+                  className="pj-q-row"
+                  title={
+                    wrdLive?.liveStorage_MCM != null && Number.isFinite(wrdLive.liveStorage_MCM)
+                      ? `Total water today (Usable ${wrdLive.liveStorage_MCM.toFixed(2)} Mcum)`
+                      : 'Total water in the dam today'
+                  }
+                >
+                  <span className="pj-q-now-lab">
+                    Water today
                     {wrdLive?.liveStorage_MCM != null && Number.isFinite(wrdLive.liveStorage_MCM)
-                      ? wrdLive.liveStorage_MCM.toFixed(2)
+                      ? ` · Usable ${wrdLive.liveStorage_MCM.toFixed(2)}`
+                      : ''}
+                  </span>
+                  <b>
+                    {wrdLive?.reportedStorage_MCM != null && Number.isFinite(wrdLive.reportedStorage_MCM)
+                      ? wrdLive.reportedStorage_MCM.toFixed(2)
                       : '—'}
                   </b>
                   <span className="pj-q-now-unit">Mcum</span>
                 </div>
+                {(() => {
+                  const bedEl = data.storage_curve?.[0]?.elevation;
+                  const liveDepthM =
+                    bedEl != null && Number.isFinite(bedEl) && Number.isFinite(waterLevel)
+                      ? Math.max(0, waterLevel - bedEl)
+                      : null;
+                  const fullEl = wrdLive?.fullLevel_m ?? data.baseline_specs?.frl;
+                  const fullDepthM =
+                    bedEl != null && fullEl != null && Number.isFinite(fullEl)
+                      ? Math.max(0, fullEl - bedEl)
+                      : null;
+                  return (
+                    <div
+                      className="pj-q-row"
+                      title={
+                        liveDepthM != null
+                          ? `Live dam depth at today's fill (${waterLevel.toFixed(2)} m MSL)${fullDepthM != null ? ` · Full capacity depth ${fullDepthM.toFixed(1)} m` : ''}`
+                          : 'Live dam water depth from current fill and reservoir capacity'
+                      }
+                    >
+                      <span className="pj-q-now-lab">
+                        Live depth{fullDepthM != null ? ` / ${fullDepthM.toFixed(1)}m` : ''}
+                      </span>
+                      <b>{liveDepthM != null ? liveDepthM.toFixed(1) : '—'}</b>
+                      <span className="pj-q-now-unit">m</span>
+                    </div>
+                  );
+                })()}
                 <div className="pj-q-row" title="How much usable water the dam can hold">
                   <span className="pj-q-now-lab">Capacity</span>
                   <b>
                     {wrdLive?.designedLive_MCM != null && Number.isFinite(wrdLive.designedLive_MCM)
                       ? wrdLive.designedLive_MCM.toFixed(2)
-                      : '—'}
-                  </b>
-                  <span className="pj-q-now-unit">Mcum</span>
-                </div>
-                <div
-                  className="pj-q-row"
-                  title="How much more usable water can still go in"
-                >
-                  <span className="pj-q-now-lab">To fill</span>
-                  <b>
-                    {wrdLive?.liveStorage_MCM != null &&
-                    wrdLive?.designedLive_MCM != null &&
-                    Number.isFinite(wrdLive.liveStorage_MCM) &&
-                    Number.isFinite(wrdLive.designedLive_MCM)
-                      ? Math.max(0, wrdLive.designedLive_MCM - wrdLive.liveStorage_MCM).toFixed(2)
                       : '—'}
                   </b>
                   <span className="pj-q-now-unit">Mcum</span>
@@ -954,22 +1077,42 @@ export const App: React.FC = () => {
                     <span className="pj-q-now-unit">m³/s</span>
                   </span>
                 </div>
+                <div
+                  className="pj-q-row"
+                  title={
+                    wet0AtChainage != null
+                      ? `WET0 at ${formatChainage(chainageM)} from JalNetra (mm/day)`
+                      : 'WET0 loads with the live ET feed'
+                  }
+                >
+                  <span className="pj-q-now-lab">WET0 {formatChainage(chainageM)}</span>
+                  <b>{wet0AtChainage != null && Number.isFinite(wet0AtChainage) ? wet0AtChainage.toFixed(2) : '—'}</b>
+                  <span className="pj-q-now-unit">mm/d</span>
+                </div>
+                <div
+                  className="pj-q-row"
+                  title={
+                    soilLoss
+                      ? `Silt volume change ${soilLoss.fromFull} → ${soilLoss.toFull} (soil into the reservoir)`
+                      : 'Needs first and latest silt entries'
+                  }
+                >
+                  <span className="pj-q-now-lab">
+                    Soil loss {soilLoss ? `${soilLoss.from}→${soilLoss.to}` : ''}
+                  </span>
+                  <b>
+                    {soilLoss
+                      ? `${soilLoss.m3 >= 0 ? '+' : '−'}${formatSiltK(Math.abs(soilLoss.m3))}`
+                      : '—'}
+                  </b>
+                  <span className="pj-q-now-unit">m³</span>
+                </div>
               </div>
             ) : null}
           </div>
 
           {siteId === 'pimpalgaon' ? (
-            <TwinCenterLogo markVisible={!twinGlassOpen}
-              etActive={etOpen}
-              onEtToggle={() => {
-                setEtOpen((v) => !v);
-                setEtTip(null);
-              }}
-              onOpen={() => {
-                setTwinGlassOpen(true);
-                handleSelectViewPreset('perspective');
-              }}
-            >
+            <TwinCenterLogo>
               {chainagePayload ? (
                 <ChainageNavigator
                   payload={chainagePayload}
@@ -992,6 +1135,16 @@ export const App: React.FC = () => {
               landmarks={chainageLandmarks}
               nearbyName={chainageNearby?.name}
               part="rail"
+            />
+          ) : null}
+
+          {siteId === 'pimpalgaon' && bankErosionOpen ? (
+            <BankErosionPanel
+              payload={bankErosionPayload}
+              loading={bankErosionLoading}
+              error={bankErosionError}
+              onRefresh={() => void runBankErosion(true)}
+              onClose={() => setBankErosionOpen(false)}
             />
           ) : null}
 
@@ -1114,9 +1267,9 @@ export const App: React.FC = () => {
                 minWidth: 220
               }}
             >
+              <option value="pimpalgaon">Pimpalgaon Joga Dam</option>
               <option value="chapoli">Chapoli M.I. Tank</option>
               <option value="varthur">Varthur Lake</option>
-              <option value="pimpalgaon">Pimpalgaon Joga Dam</option>
             </select>
             <span style={{ fontSize: 11, color: '#e2e8f0', textShadow: '0 1px 4px rgba(0,0,0,0.8)' }}>
               {siteLoading
@@ -1308,6 +1461,24 @@ export const App: React.FC = () => {
             >
               <span style={{ transform: 'translateY(-0.5px)' }}>{getWeatherEmoji(liveWeather)}</span>
             </button>
+
+            {siteId === 'pimpalgaon' ? (
+              <TwinHudMarks
+                markVisible={!twinGlassOpen}
+                etActive={etOpen}
+                onOpen={() => {
+                  setTwinGlassOpen(true);
+                  handleSelectViewPreset('perspective');
+                }}
+                onEtToggle={() => {
+                  setEtOpen((v) => !v);
+                  setEtTip(null);
+                }}
+                bankErosionActive={bankErosionOpen}
+                bankErosionLoading={bankErosionLoading}
+                onBankErosionToggle={toggleBankErosion}
+              />
+            ) : null}
 
             {siteId !== 'chapoli' && (
               <button

@@ -10,6 +10,7 @@ import {
   etKpis,
   excelUrl,
   hourlySeries,
+  monthlySeries,
   pointIds,
   uniqueDates
 } from '../../utils/evapotranspiration';
@@ -209,7 +210,7 @@ export const AquaTerraGis: React.FC<AquaTerraGisProps> = ({
             ) : null}
 
             <button type="button" className="at-gis-excel" onClick={onOpenExcel}>
-              Daily / hourly reports
+              Daily / monthly / hourly reports
             </button>
           </>
         ) : null}
@@ -364,22 +365,34 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
   const dates = uniqueDates(payload);
   const ids = pointIds(payload);
   const kpi = etKpis(payload, []);
-  const [tab, setTab] = useState<'daily' | 'hourly'>('daily');
+  const [tab, setTab] = useState<'daily' | 'monthly' | 'hourly'>('daily');
   const [date, setDate] = useState(kpi.today);
   useEffect(() => {
     if (date > kpi.today) setDate(kpi.today);
   }, [kpi.today, date]);
   const daily = dailySeries(payload, selectedId);
+  const monthly = monthlySeries(payload);
   const hourly = hourlySeries(payload, date, selectedId);
   const seriesA =
     tab === 'daily'
       ? daily.map((r) => ({ x: prettyDate(r.date), y: r.et0, full: prettyDate(r.date) }))
-      : hourly.map((r) => ({ x: r.t, y: r.et0, full: `${prettyDate(date)} ${r.t}` }));
+      : tab === 'monthly'
+        ? monthly.map((r) => ({
+            x: r.short,
+            y: r.et0,
+            full: r.month,
+            waterLossMcm: r.waterLossMcm,
+            waterAreaKm2: r.waterAreaKm2,
+            days: r.days
+          }))
+        : hourly.map((r) => ({ x: r.t, y: r.et0, full: `${prettyDate(date)} ${r.t}` }));
   const seriesB =
     tab === 'daily'
       ? daily.map((r) => ({ x: prettyDate(r.date), y: r.wet0 }))
-      : hourly.map((r) => ({ x: r.t, y: r.wet0 }));
-  const unit = tab === 'daily' ? 'mm/day' : 'mm';
+      : tab === 'monthly'
+        ? monthly.map((r) => ({ x: r.short, y: r.wet0 }))
+        : hourly.map((r) => ({ x: r.t, y: r.wet0 }));
+  const unit = tab === 'daily' ? 'mm/day' : tab === 'monthly' ? 'mm/mo' : 'mm';
 
   return (
     <div className="at-excel at-excel-in" role="dialog" aria-label="Evapotranspiration reports">
@@ -391,12 +404,15 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
           </p>
           <h2>
             Water leaving the lake
-            <em>{selectedId ?? 'All points'}</em>
+            <em>{tab === 'monthly' ? 'Reservoir monthly' : selectedId ?? 'All points'}</em>
           </h2>
         </div>
         <div className="at-seg" role="tablist">
           <button type="button" className={tab === 'daily' ? 'on' : ''} onClick={() => setTab('daily')}>
             Daily
+          </button>
+          <button type="button" className={tab === 'monthly' ? 'on' : ''} onClick={() => setTab('monthly')}>
+            Monthly
           </button>
           <button type="button" className={tab === 'hourly' ? 'on' : ''} onClick={() => setTab('hourly')}>
             Hourly
@@ -415,52 +431,56 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
         </button>
       </header>
 
-      <div className="at-excel-rail">
-        <span>Point</span>
-        <div className="at-point-strip">
-          <button
-            type="button"
-            className={`at-all${!selectedId ? ' on' : ''}`}
-            onClick={() => onSelect?.(null)}
-          >
-            All
-          </button>
-          {ids.map((id) => (
-            <button
-              key={id}
-              type="button"
-              className={id === selectedId ? 'on' : ''}
-              onClick={() => onSelect?.(id)}
-            >
-              {id.replace(/^P0*/, '')}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="at-excel-rail at-day-rail">
-        <span>Day</span>
-        <div className="at-day-line">
-          {dates.map((d) => {
-            const label = prettyDate(d);
-            const [dayN, mon] = label.split(' ');
-            return (
+      {tab !== 'monthly' ? (
+        <>
+          <div className="at-excel-rail">
+            <span>Point</span>
+            <div className="at-point-strip">
               <button
-                key={d}
                 type="button"
-                className={d === date ? 'on' : ''}
-                onClick={() => {
-                  setDate(d);
-                  setTab('hourly');
-                }}
+                className={`at-all${!selectedId ? ' on' : ''}`}
+                onClick={() => onSelect?.(null)}
               >
-                <i />
-                <b>{dayN}</b>
-                <em>{mon}</em>
+                All
               </button>
-            );
-          })}
-        </div>
-      </div>
+              {ids.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={id === selectedId ? 'on' : ''}
+                  onClick={() => onSelect?.(id)}
+                >
+                  {id.replace(/^P0*/, '')}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="at-excel-rail at-day-rail">
+            <span>Day</span>
+            <div className="at-day-line">
+              {dates.map((d) => {
+                const label = prettyDate(d);
+                const [dayN, mon] = label.split(' ');
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    className={d === date ? 'on' : ''}
+                    onClick={() => {
+                      setDate(d);
+                      setTab('hourly');
+                    }}
+                  >
+                    <i />
+                    <b>{dayN}</b>
+                    <em>{mon}</em>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      ) : null}
 
       <div className="at-excel-body">
         <LineChart
@@ -468,7 +488,7 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
           seriesA={seriesA}
           seriesB={seriesB}
           unit={unit}
-          xKind={tab === 'daily' ? 'day' : 'hour'}
+          xKind={tab === 'daily' ? 'day' : tab === 'monthly' ? 'month' : 'hour'}
         />
         <div className="at-explain">
           <article>
@@ -497,10 +517,17 @@ function LineChart({
   unit,
   xKind
 }: {
-  seriesA: { x: string; y: number; full?: string }[];
+  seriesA: {
+    x: string;
+    y: number;
+    full?: string;
+    waterLossMcm?: number;
+    waterAreaKm2?: number;
+    days?: number;
+  }[];
   seriesB: { x: string; y: number }[];
   unit: string;
-  xKind: 'day' | 'hour';
+  xKind: 'day' | 'month' | 'hour';
 }) {
   const w = 920;
   const h = 420;
@@ -655,7 +682,9 @@ function LineChart({
       </div>
 
       <aside className="at-readout">
-        <p className="at-readout-k">{xKind === 'hour' ? 'This hour' : 'This day'}</p>
+        <p className="at-readout-k">
+          {xKind === 'hour' ? 'This hour' : xKind === 'month' ? 'This month' : 'This day'}
+        </p>
         <h3 key={a?.full ?? a?.x}>{a?.full ?? a?.x ?? '—'}</h3>
         <div className="at-read-val et">
           <span>ET0</span>
@@ -669,6 +698,15 @@ function LineChart({
             {b ? b.y.toFixed(2) : '—'} <small>{unit}</small>
           </b>
         </div>
+        {a?.waterLossMcm != null ? (
+          <div className="at-read-avg">
+            Reservoir evaporation loss
+            <div>
+              <span>Loss {a.waterLossMcm.toFixed(2)} MCM</span>
+              {a.waterAreaKm2 != null ? <span>Area {a.waterAreaKm2.toFixed(2)} km²</span> : null}
+            </div>
+          </div>
+        ) : null}
         <div className="at-read-avg">
           Average on this chart
           <div>

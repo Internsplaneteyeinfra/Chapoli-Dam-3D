@@ -6,24 +6,32 @@ import type { ReleaseOutlet } from '../../types/osm';
 import { PimpalgaonLiveBoard } from './PimpalgaonLiveBoard';
 import { formatChainage } from '../../utils/chainageProfile';
 
-interface TwinCenterLogoProps {
+/** Chainage station stack under the top-right actions, Pimpalgaon only. */
+export const TwinCenterLogo: React.FC<{ children?: React.ReactNode }> = ({ children }) => (
+  <div className="twin-center-stack">{children}</div>
+);
+
+interface TwinHudMarksProps {
   onOpen: () => void;
-  children?: React.ReactNode;
   markVisible?: boolean;
   etActive?: boolean;
   onEtToggle?: () => void;
+  bankErosionActive?: boolean;
+  bankErosionLoading?: boolean;
+  onBankErosionToggle?: () => void;
 }
 
-/** Top-centre glassy pulse mark, Pimpalgaon only. */
-export const TwinCenterLogo: React.FC<TwinCenterLogoProps> = ({
+/** Twin, ET and bank-erosion marks that sit beside the Depth Chart button. */
+export const TwinHudMarks: React.FC<TwinHudMarksProps> = ({
   onOpen,
-  children,
   markVisible = true,
   etActive = false,
-  onEtToggle
+  onEtToggle,
+  bankErosionActive = false,
+  bankErosionLoading = false,
+  onBankErosionToggle
 }) => (
-  <div className="twin-center-stack">
-    <div className="twin-center-marks">
+  <div className="twin-hud-marks">
     {markVisible ? (
     <button
       type="button"
@@ -63,8 +71,33 @@ export const TwinCenterLogo: React.FC<TwinCenterLogoProps> = ({
       </svg>
     </button>
     ) : null}
-    </div>
-    {children}
+    {onBankErosionToggle ? (
+    <button
+      type="button"
+      className={`twin-center-logo twin-bank-logo${bankErosionActive ? ' on' : ''}${bankErosionLoading ? ' busy' : ''}`}
+      onClick={onBankErosionToggle}
+      title="Bank erosion hotspots 2016–2026 (JalNetra)"
+      aria-label="Bank erosion"
+      aria-pressed={bankErosionActive}
+    >
+      <svg viewBox="0 0 64 64" fill="none" aria-hidden>
+        <path
+          d="M6 40 C16 34 24 44 34 38 C44 32 50 40 58 36"
+          stroke="#38bdf8"
+          strokeWidth="3"
+          strokeLinecap="round"
+        />
+        <path
+          d="M8 24 L20 18 L26 26 L36 16 L46 24 L56 20"
+          stroke="#f97316"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path d="M26 26 L28 34 M36 16 L38 30 M46 24 L44 32" stroke="#ef4444" strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+    </button>
+    ) : null}
   </div>
 );
 

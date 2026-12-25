@@ -31,6 +31,8 @@ export default defineConfig({
       '/jalnetra': {
         target: 'https://jalnetra-software-production.up.railway.app',
         changeOrigin: true,
+        timeout: 15 * 60 * 1000,
+        proxyTimeout: 15 * 60 * 1000,
         rewrite: (p) => p.replace(/^\/jalnetra/, '')
       }
     },

@@ -47,6 +47,8 @@ import type { ChainagePayload } from '../../types/chainage';
 import type { GateRuntimeState } from '../../simulator/types';
 import type { TributaryNetworkPayload } from '../../types/tributaries';
 import { EtPolygonLayer } from './EtPolygonLayer';
+import { BankErosionLayer } from './BankErosionLayer';
+import type { BankErosionPayload } from '../../utils/bankErosion';
 import type { EtCell, EtPayload, EtVariable } from '../../utils/evapotranspiration';
 
 /** OrbitControls damping: enough to soften the stop, small enough that the camera does not trail the mouse */
@@ -142,6 +144,8 @@ export interface ReservoirCanvasProps {
   etFocusZoom?: 'in' | 'out';
   etFullValues?: boolean;
   onEtCellPick?: (cell: EtCell, clientX: number, clientY: number) => void;
+  bankErosionPayload?: BankErosionPayload | null;
+  bankErosionVisible?: boolean;
   /** Site-specific HUD placement only (does not change the 3D scene). */
   hudLayout?: 'default' | 'pimpalgaon';
   /** Fires once after the first WebGL frame for this scene mount. */
@@ -288,7 +292,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   etFocusAt = null,
   etFocusZoom = 'in',
   etFullValues = false,
-  onEtCellPick
+  onEtCellPick,
+  bankErosionPayload = null,
+  bankErosionVisible = false
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -315,6 +321,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const kmlTribRef = useRef<KmlTributaryPipesLayer | null>(null);
   const kmlLiveWaterRef = useRef<KmlLiveWaterLayer | null>(null);
   const etLayerRef = useRef<EtPolygonLayer | null>(null);
+  const bankErosionRef = useRef<BankErosionLayer | null>(null);
   const spillwayRef = useRef<SpillwayReleaseLayer | null>(null);
   const outletDischargeRef = useRef(outletDischarge);
   outletDischargeRef.current = outletDischarge;
@@ -380,7 +387,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   // scale bar, never this whole component
   const cameraDistanceStore = useMemo(() => createValueStore(1400), []);
   const cameraRotationStore = useMemo(() => createValueStore(0), []);
-  const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; text: string; color?: string } | null>(null);
   const pointerBusyRef = useRef(false);
 
   // Smooth cinematic camera transition state
@@ -771,6 +778,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     scene.add(etLayer.group);
     etLayerRef.current = etLayer;
 
+    const bankErosion = new BankErosionLayer(data);
+    scene.add(bankErosion.group);
+    bankErosionRef.current = bankErosion;
+
     // 7. Animation Loop
     const clock = new THREE.Clock();
     let animId: number;
@@ -877,13 +888,17 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       const h = containerRef.current.clientHeight;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      if (!w || !h) return;
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
 
     return () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
+      resizeObserver.disconnect();
       controls.dispose();
       terrain.dispose();
       water.dispose();
@@ -917,6 +932,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       transectVisual.dispose();
       etLayer.dispose();
       etLayerRef.current = null;
+      bankErosion.dispose();
+      bankErosionRef.current = null;
       renderer.dispose();
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
@@ -1023,6 +1040,19 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     layer.setPolygonsVisible(etPolygonsVisible);
     layer.setPointsVisible(etPointsVisible);
   }, [etPayload, etVisible, etPolygonsVisible, etPointsVisible, etVariable, etSelectedId, etFullValues, verticalExaggeration, basinExaggeration, data, waterLevel]);
+
+  useEffect(() => {
+    const layer = bankErosionRef.current;
+    if (!layer) return;
+    layer.setSceneTransform({
+      verticalExaggeration,
+      waterRefLevel: waterRefOf(data),
+      basinExaggeration: basinExaggeration != null && basinExaggeration > 1 ? basinExaggeration : null,
+      waterLevelM: waterLevel
+    });
+    layer.setPayload(bankErosionPayload ?? null);
+    layer.setVisible(bankErosionVisible && !!bankErosionPayload);
+  }, [bankErosionPayload, bankErosionVisible, verticalExaggeration, basinExaggeration, data, waterLevel]);
 
   useEffect(() => {
     kmlTribRef.current?.setVisible(kmlTributariesVisible);
@@ -1625,6 +1655,19 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(mouse, cameraRef.current);
+
+    const erosion = bankErosionRef.current?.pick(raycaster);
+    if (erosion) {
+      const c = erosion.category;
+      setHoverInfo({
+        x: clientX - rect.left,
+        y: clientY - rect.top,
+        color: c.color,
+        text: `${c.name} · ${c.erosion_years_range} erosion yrs · ${c.area_ha.toFixed(2)} ha (${c.percent.toFixed(1)}%) | ${erosion.lat.toFixed(4)}°N, ${erosion.lon.toFixed(4)}°E`
+      });
+      return;
+    }
+
     const roots = pickRoots();
     const intersects = intersectVisible(raycaster, roots.length ? roots : sceneRef.current.children);
     const validHit = intersects.find(isPickable);
@@ -2555,9 +2598,24 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
             color: '#e2e8f0',
             pointerEvents: 'none',
             zIndex: 60,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.6)'
+            boxShadow: '0 4px 12px rgba(0,0,0,0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6
           }}
         >
+          {hoverInfo.color ? (
+            <span
+              style={{
+                width: 12,
+                height: 12,
+                borderRadius: 3,
+                background: hoverInfo.color,
+                border: '1px solid rgba(255,255,255,0.6)',
+                flexShrink: 0
+              }}
+            />
+          ) : null}
           {hoverInfo.text}
         </div>
       )}

@@ -316,42 +316,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                   </div>
                 </div>}
 
-                {/* Hydrological Status Tag */}
-                {!siltVisible && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: 13, fontWeight: 600, color: '#cbd5e1' }}>Status:</span>
-                  {isCurrentlySubmerged && currentWaterDepth > 0 ? (
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        padding: '3px 10px',
-                        borderRadius: 5,
-                        background: 'rgba(2, 132, 199, 0.3)',
-                        color: '#38bdf8',
-                        border: '1px solid rgba(56, 189, 248, 0.55)',
-                        letterSpacing: '0.04em',
-                        boxShadow: '0 0 10px rgba(56, 189, 248, 0.25)'
-                      }}
-                    >
-                      SUBMERGED BASIN
-                    </span>
-                  ) : (
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        padding: '3px 10px',
-                        borderRadius: 5,
-                        background: 'rgba(100, 116, 139, 0.25)',
-                        color: '#cbd5e1',
-                        border: '1px solid rgba(148, 163, 184, 0.45)',
-                        letterSpacing: '0.04em'
-                      }}
-                    >
-                      {inspection.inTank ? 'EXPOSED BED / SHORELINE' : 'DRY SURROUNDING TERRAIN'}
-                    </span>
-                  )}
-                </div>}
+                {/* Hydrological Status Tag removed */}
 
                 {/* Elevation & Depth Metrics (Glassy card, 2x bigger numbers, removed pre-impoundment/sediment rows) */}
                 {!siltVisible && <div

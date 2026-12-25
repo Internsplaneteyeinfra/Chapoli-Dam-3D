@@ -5,6 +5,8 @@ import {
   buildDepthRaster, DEPTH_CLASSES, depthClassIndex, DRY_FOOTPRINT_COLOR, makeGridSampler, paintDepthRaster, waterStats
 } from '../../utils/depthClasses';
 import { areaFromGrossMcm } from '../../utils/wrdDailyReport';
+import pimpalgaonLogo from '../../assets/pimpalgaon-logo.png';
+import planeteyeFarmLogo from '../../assets/planeteye-farm-ai-logo.png';
 
 interface DepthChartModalProps {
   isOpen: boolean;
@@ -15,16 +17,32 @@ interface DepthChartModalProps {
   liveTelemetry?: LiveTelemetry | null;
 }
 
-function observationDate(obs?: string | null): string | null {
-  if (!obs) return null;
-  const slash = obs.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
-  if (slash) return slash[1];
-  const iso = obs.match(/(\d{4}-\d{2}-\d{2})/);
-  if (iso) {
-    const [y, m, d] = iso[1].split('-');
-    return `${d}/${m}/${y}`;
-  }
-  return obs.slice(0, 10);
+function formatTodayDate(d = new Date()): string {
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function useTodayDate(): string {
+  const [today, setToday] = useState<string>(() => formatTodayDate());
+
+  useEffect(() => {
+    let timerId: number;
+    const scheduleNextMidnight = () => {
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+      const ms = Math.max(1000, nextMidnight.getTime() - now.getTime());
+      timerId = window.setTimeout(() => {
+        setToday(formatTodayDate());
+        scheduleNextMidnight();
+      }, ms);
+    };
+    scheduleNextMidnight();
+    return () => window.clearTimeout(timerId);
+  }, []);
+
+  return today;
 }
 
 const FT = 3.28084;
@@ -46,7 +64,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
   const live = liveTelemetry ?? data.live_telemetry;
   // Official WRD height when the bulletin is in; otherwise the live 3D level
   const chartLevel = live?.reportedLevel_m ?? waterLevel;
-  const date = observationDate(live?.lastObservation);
+  const date = useTodayDate();
   const sampler = useMemo(() => makeGridSampler(data), [data]);
   const stats = useMemo(() => waterStats(data, chartLevel), [data, chartLevel]);
   const officialAreaHa =
@@ -295,6 +313,41 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
             {DEPTH_CLASSES.map((c, i) => (
               <Swatch key={c.label} color={c.color} label={c.label} faded={i > maxClass} />
             ))}
+            <div
+              style={{
+                marginTop: 'auto',
+                paddingTop: 14,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 10,
+                background: 'transparent'
+              }}
+            >
+              <img
+                src={pimpalgaonLogo}
+                alt="Pimpalgaon Joga Dam"
+                style={{
+                  width: 96,
+                  height: 96,
+                  objectFit: 'contain',
+                  background: 'transparent',
+                  display: 'block'
+                }}
+              />
+              <img
+                src={planeteyeFarmLogo}
+                alt="PlanetEye Farm AI"
+                style={{
+                  width: 136,
+                  height: 'auto',
+                  maxHeight: 64,
+                  objectFit: 'contain',
+                  background: 'transparent',
+                  display: 'block'
+                }}
+              />
+            </div>
           </div>
 
           <div style={{ minWidth: 0 }}>
@@ -303,7 +356,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
               <canvas ref={canvasRef} style={{ display: 'block', margin: '0 auto', maxWidth: '100%', maxHeight: '54vh', width: 'auto', height: 'auto' }} />
               <div style={{ position: 'absolute', top: 10, right: 10, background: '#fff', border: '1px solid #334155', padding: '6px 10px', fontSize: 12, lineHeight: 1.35, maxWidth: 320 }}>
                 <div style={{ fontWeight: 700 }}>Depth chart · {site}</div>
-                <div>Water level {chartLevel.toFixed(2)} m MSL ({(chartLevel * FT).toFixed(1)} ft){live?.lastObservation ? ` · ${live.lastObservation}` : date ? ` · ${date}` : ''}</div>
+                <div>Water level {chartLevel.toFixed(2)} m MSL ({(chartLevel * FT).toFixed(1)} ft) · {date}</div>
               </div>
             </div>
 
@@ -358,7 +411,7 @@ export const DepthChartModal: React.FC<DepthChartModalProps> = ({ isOpen, onClos
                   </svg>
                   <div style={{ border: '1px solid #166534', fontSize: 11, textAlign: 'center', color: '#166534', flex: 1 }}>
                     <div style={{ borderBottom: '1px solid #166534', padding: 3 }}>Reservoir<br /><b>{site}</b></div>
-                    <div style={{ padding: 3 }}>Water level {chartLevel.toFixed(2)} m{live?.lastObservation ? ` · ${live.lastObservation}` : date ? ` · ${date}` : ''}</div>
+                    <div style={{ padding: 3 }}>Water level {chartLevel.toFixed(2)} m · {date}</div>
                   </div>
                 </div>
               </div>

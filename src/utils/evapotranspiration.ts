@@ -34,6 +34,17 @@ export interface EtHourlyRow {
   type?: string;
 }
 
+export interface EtMonthlyRow {
+  month: string;
+  days?: number;
+  ET0_mm: number;
+  water_ET_mm: number;
+  water_area_km2?: number;
+  area_source?: string;
+  water_loss_m3?: number;
+  water_loss_MCM?: number;
+}
+
 export interface EtAreaAverage {
   timezone: string;
   start_date: string;
@@ -53,6 +64,7 @@ export interface EtPayload {
   points: EtPointMeta[];
   hourly: EtHourlyRow[];
   daily: EtDailyRow[];
+  monthly?: EtMonthlyRow[];
   area_average: EtAreaAverage[];
   kml_id: string;
   kml_download_url: string;
@@ -354,6 +366,31 @@ export function hourlySeries(
       t: r.datetime_local.slice(11, 16),
       et0: r.ET0_mm,
       wet0: r.water_ET_mm
+    }));
+}
+
+export function monthlySeries(payload: EtPayload): {
+  month: string;
+  short: string;
+  days?: number;
+  et0: number;
+  wet0: number;
+  waterAreaKm2?: number;
+  waterLossMcm?: number;
+  areaSource?: string;
+}[] {
+  const rows = payload.monthly ?? [];
+  return rows
+    .filter((r) => r && r.month && !/^total|annual/i.test(r.month.trim()))
+    .map((r) => ({
+      month: r.month,
+      short: r.month.replace(/-\d{4}$/, ''),
+      days: r.days,
+      et0: Number(r.ET0_mm) || 0,
+      wet0: Number(r.water_ET_mm) || 0,
+      waterAreaKm2: r.water_area_km2,
+      waterLossMcm: r.water_loss_MCM,
+      areaSource: r.area_source
     }));
 }
 
