@@ -550,6 +550,10 @@ export class HydroNetworkLayer {
     this.outletGroup.visible = visible;
   }
 
+  public collectSprites(): THREE.Sprite[] {
+    return this.labels.map((label) => label.sprite);
+  }
+
   public dispose() {
     for (const { mesh } of this.meshes) {
       mesh.geometry.dispose();

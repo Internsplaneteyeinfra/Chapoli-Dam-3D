@@ -16,8 +16,16 @@ import {
   wrdPollIntervalMs,
   wrdRowToTelemetry,
   shouldApplyWrdRow,
-  writeStoredWrdLive
+  writeStoredWrdLive,
+  wrdTodayIso
 } from './utils/wrdDailyReport';
+import {
+  WATER_DEPTH_POLL_MS,
+  apiDepthIsAccurate,
+  fetchLiveWaterDepth,
+  readCachedWaterDepth,
+  type LiveWaterDepth
+} from './utils/liveWaterDepth';
 import { SiltSeriesPayload, SiltVisualMode } from './types/silt';
 import { SedimentAnalysisEngine } from './utils/sedimentAnalysis';
 import { ReservoirCanvas } from './components/Scene3D/ReservoirCanvas';
@@ -36,6 +44,7 @@ import { ExportReportModal } from './components/Dashboard/ExportReportModal';
 import { DamElevationProfileModal } from './components/Dashboard/DamElevationProfileModal';
 import { DepthChartModal } from './components/Dashboard/DepthChartModal';
 import './components/hud/pimpalgaon-hud.css';
+import { KpiCarousel } from './components/hud/KpiCarousel';
 import chapoliLogo from './assets/chapoli-logo.png';
 import pimpalgaonLogo from './assets/pimpalgaon-logo.png';
 import { VegetationPayload } from './types/vegetation';
@@ -144,7 +153,9 @@ export const App: React.FC = () => {
   const siltDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): SiltSeriesPayload =>
     id === 'pimpalgaon' && bundle ? bundle.silt : id === 'varthur' ? varthurSiltData : chapoliSiltData;
   const data = siteDataFor(siteId);
-  const liveTelemetry = siteId === 'pimpalgaon' ? wrdLive ?? data.live_telemetry : data.live_telemetry;
+  // Pimpalgaon water figures come only from the live WRD bulletin, never the packed older report.
+  const liveTelemetry = siteId === 'pimpalgaon' ? wrdLive : data.live_telemetry;
+  const [satDepth, setSatDepth] = useState<LiveWaterDepth | null>(() => readCachedWaterDepth());
   const siltData = siltDataFor(siteId);
   const chapoliWaterDepthData = (rawWaterDepthData as unknown) as WaterDepthPayload;
   const waterDepthData: WaterDepthPayload | undefined =
@@ -156,7 +167,29 @@ export const App: React.FC = () => {
   const [nadiReach, setNadiReach] = useState<GlofasReach | null>(null);
 
   useEffect(() => {
-    fetchLiveWeather(data.origin.lat, data.origin.lon).then(w => setLiveWeather(w)).catch(() => {});
+    let cancelled = false;
+    let busy = false;
+    const refresh = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const weather = await fetchLiveWeather(data.origin.lat, data.origin.lon);
+        if (!cancelled) setLiveWeather(weather);
+      } finally {
+        busy = false;
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 60_000);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onVisible);
+    };
   }, [data.origin.lat, data.origin.lon]);
 
   useEffect(() => {
@@ -168,7 +201,12 @@ export const App: React.FC = () => {
 
     const applyRow = (row: Awaited<ReturnType<typeof fetchWrdPimpalgaonRow>>) => {
       if (!shouldApplyWrdRow(row, wrdLiveRef.current)) return row;
-      const tel = wrdRowToTelemetry(row, pimpalgaon.data.storage_curve, pimpalgaon.data.live_telemetry);
+      const tel = wrdRowToTelemetry(
+        row,
+        pimpalgaon.data.storage_curve,
+        pimpalgaon.data.live_telemetry,
+        pimpalgaon.data.baseline_specs.deepestBedLevel_m
+      );
       setWrdLive(tel);
       writeStoredWrdLive(tel);
       setWaterLevel(tel.reportedLevel_m);
@@ -216,6 +254,34 @@ export const App: React.FC = () => {
     };
   }, [siteId, pimpalgaon]);
 
+  // Satellite depth: send today's WRD depth as the scale, then keep the API result only if it
+  // measures depth on its own and agrees with the bulletin. Otherwise the WRD depth stays on screen.
+  useEffect(() => {
+    const bed = pimpalgaon?.data.baseline_specs.deepestBedLevel_m;
+    const wrdDepth =
+      wrdLive?.maxDepth_m ??
+      (wrdLive && bed != null ? Math.max(0, wrdLive.reportedLevel_m - bed) : null);
+    if (siteId !== 'pimpalgaon' || wrdDepth == null) return;
+    let cancelled = false;
+    const minM = 0.5;
+    const maxM = Math.max(minM + 0.5, wrdDepth);
+    const pull = () => {
+      void fetchLiveWaterDepth(minM, maxM)
+        .then((depth) => {
+          if (!cancelled) setSatDepth(depth);
+        })
+        .catch((err) => {
+          console.warn('[depth] JalNetra water-depth unavailable', err);
+        });
+    };
+    pull();
+    const timer = window.setInterval(pull, WATER_DEPTH_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [siteId, pimpalgaon, wrdLive?.maxDepth_m, wrdLive?.reportedLevel_m, wrdLive?.lastObservation]);
+
   // Operational Simulation State
   const [waterLevel, setWaterLevel] = useState<number>(38.25); // Default to FRL (38.25m)
   const [verticalExaggeration, setVerticalExaggeration] = useState<number>(4.0); // 4x so the hills, dam and carved basin read clearly on load
@@ -251,12 +317,13 @@ export const App: React.FC = () => {
   const [waterOpacity, setWaterOpacity] = useState<number>(0.90);
   const [bedVisible, setBedVisible] = useState<boolean>(true);
   const [damVisible, setDamVisible] = useState<boolean>(true);
+  const [damScaleVisible, setDamScaleVisible] = useState<boolean>(true);
   const [sedimentVisible, setSedimentVisible] = useState<boolean>(false); // Default to clean natural bed without Z-fighting
   const [sedimentOpacity, setSedimentOpacity] = useState<number>(0.85);
   const [treesVisible, setTreesVisible] = useState<boolean>(true); // 3D Trees and natural forest vegetation across catchment
   const [osmVisible, setOsmVisible] = useState<boolean>(true); // OpenStreetMap buildings, roads, rivers and labels
   const [tributariesVisible, setTributariesVisible] = useState<boolean>(true); // MERIT Hydro drainage
-  const [kmlTributariesVisible, setKmlTributariesVisible] = useState<boolean>(false);
+  const [kmlTributariesVisible, setKmlTributariesVisible] = useState<boolean>(true);
   const [kmlLiveWaterVisible, setKmlLiveWaterVisible] = useState<boolean>(true);
   const [outletsVisible, setOutletsVisible] = useState<boolean>(true); // release outlets and channels
   // Release scenario per outlet (m³/s). No measured discharge exists, so every outlet starts closed.
@@ -323,7 +390,6 @@ export const App: React.FC = () => {
       nextId === 'chapoli'
         ? 38.25
         : wrdLive?.reportedLevel_m ??
-          next.live_telemetry?.reportedLevel_m ??
           (nextId === 'pimpalgaon' ? PIMPALGAON_OPERATING_LEVEL_M : next.baseline_specs.frl_m)
     );
     setVerticalExaggeration(nextId === 'pimpalgaon' ? PIMPALGAON_HILLS_EXAGGERATION : 4.0);
@@ -600,19 +666,46 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (siteId !== 'pimpalgaon') return;
     let cancelled = false;
+    let busy = false;
     const pull = async () => {
+      if (busy) return;
+      busy = true;
       const g = await fetchNadiTwinReach();
-      if (!cancelled && g.ok) setNadiReach(g);
+      if (!cancelled) setNadiReach(g);
+      busy = false;
     };
     void pull();
     const t = window.setInterval(pull, 60_000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void pull(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onVisible);
     };
   }, [siteId]);
 
   const liveChainageQ = qAtChainage(nadiReach, chainageM);
+  const riverQUp = nadiReach?.qUp ?? nadiReach?.qNow ?? null;
+  const riverQOutlet = nadiReach?.qOutlet ?? null;
+  const nadiClimate = nadiReach?.climate;
+  const displayWeather: LiveWeather | null =
+    siteId === 'pimpalgaon' && nadiClimate?.ok
+      ? {
+          temperatureC: nadiClimate.temperatureC,
+          cloudCover: liveWeather?.cloudCover ?? 0,
+          precipitationMm: nadiClimate.rainNowMmH,
+          weatherCode: liveWeather?.weatherCode ?? 0,
+          isDay: liveWeather?.isDay ?? true,
+          windSpeedKmh: nadiClimate.windKmh,
+          windDirectionDeg: liveWeather?.windDirectionDeg ?? 0,
+          nextHourForecast: liveWeather?.nextHourForecast ?? null,
+          fetchedAt: new Date(nadiClimate.fetchedAt),
+          ok: true
+        }
+      : liveWeather;
   const wet0AtChainage = useMemo(() => {
     if (!etCells.length) return null;
     const pts = chainagePayload?.points;
@@ -853,6 +946,7 @@ export const App: React.FC = () => {
             waterOpacity={siltVisible && siteId !== 'chapoli' ? Math.min(waterOpacity, 0.35) : waterOpacity}
             bedVisible={bedVisible}
             damVisible={!!data.dam_geometry && damVisible}
+            damScaleVisible={siteId === 'pimpalgaon' && damScaleVisible}
             treesVisible={siteId !== 'varthur' && treesVisible}
             sedimentVisible={sedimentVisible}
             sedimentOpacity={sedimentOpacity}
@@ -898,6 +992,26 @@ export const App: React.FC = () => {
                 ? Math.max(0, wrdLive.designedLive_MCM - wrdLive.liveStorage_MCM)
                 : null
             }
+            liveFillPercent={siteId === 'pimpalgaon' ? wrdLive?.livePercent ?? null : null}
+            liveDepthM={
+              siteId === 'pimpalgaon'
+                ? apiDepthIsAccurate(satDepth, wrdLive?.maxDepth_m ?? 0, wrdTodayIso())
+                  ? satDepth?.maxDepthM ?? null
+                  : wrdLive?.maxDepth_m ?? null
+                : null
+            }
+            liveDepthSource={
+              siteId === 'pimpalgaon'
+                ? apiDepthIsAccurate(satDepth, wrdLive?.maxDepth_m ?? 0, wrdTodayIso())
+                  ? `API ${satDepth?.imageDate ?? ''}`
+                  : wrdLive
+                    ? 'WRD today'
+                    : ''
+                : ''
+            }
+            liveObservedAt={siteId === 'pimpalgaon' ? wrdLive?.lastObservation ?? '' : ''}
+            liveMddlM={siteId === 'pimpalgaon' ? wrdLive?.deadLevel_m ?? data.baseline_specs.mddl_m : null}
+            liveFrlM={siteId === 'pimpalgaon' ? wrdLive?.fullLevel_m ?? data.baseline_specs.frl_m : null}
             osmVisible={osmVisible}
             tributariesVisible={tributariesVisible}
             kmlTributaries={siteId === 'pimpalgaon' ? pimpalgaon?.tributaries ?? null : null}
@@ -975,26 +1089,45 @@ export const App: React.FC = () => {
                     : 'Waiting for today’s reservoir bulletin'
                 }
               >
-                <div
-                  className="pj-q-row"
-                  title={
-                    wrdLive?.lastObservation
-                      ? `Live usable water ${wrdLive.lastObservation}`
-                      : 'Live usable water from today’s WRD bulletin'
-                  }
-                >
-                  <span className="pj-q-now-lab">Live water</span>
-                  <b>
-                    {wrdLive?.livePercent != null && Number.isFinite(wrdLive.livePercent)
-                      ? wrdLive.livePercent.toFixed(1)
+                <KpiCarousel>
+                {(() => {
+                  const fullPct =
+                    wrdLive?.livePercent != null && Number.isFinite(wrdLive.livePercent)
+                      ? wrdLive.livePercent
                       : wrdLive?.liveStorage_MCM != null &&
                           wrdLive?.designedLive_MCM != null &&
                           wrdLive.designedLive_MCM > 0
-                        ? ((100 * wrdLive.liveStorage_MCM) / wrdLive.designedLive_MCM).toFixed(1)
-                        : '—'}
-                  </b>
-                  <span className="pj-q-now-unit">%</span>
-                </div>
+                        ? (100 * wrdLive.liveStorage_MCM) / wrdLive.designedLive_MCM
+                        : null;
+                  const emptyPct = fullPct != null ? Math.max(0, 100 - fullPct) : null;
+                  return (
+                    <div
+                      className="pj-q-row pj-q-row-fill"
+                      title={
+                        wrdLive?.lastObservation
+                          ? `Full and empty usable space ${wrdLive.lastObservation}`
+                          : 'Full and empty share of usable space'
+                      }
+                    >
+                      <span className="pj-q-pair">
+                        <span className="pj-q-pair-item">
+                          <span className="pj-q-now-lab">Full</span>
+                          <span className="pj-q-val">
+                            <b>{fullPct != null ? fullPct.toFixed(1) : '—'}</b>
+                            <span className="pj-q-now-unit">%</span>
+                          </span>
+                        </span>
+                        <span className="pj-q-pair-item">
+                          <span className="pj-q-now-lab">Empty</span>
+                          <span className="pj-q-val">
+                            <b>{emptyPct != null ? emptyPct.toFixed(1) : '—'}</b>
+                            <span className="pj-q-now-unit">%</span>
+                          </span>
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })()}
                 <div
                   className="pj-q-row"
                   title={
@@ -1004,76 +1137,77 @@ export const App: React.FC = () => {
                   }
                 >
                   <span className="pj-q-now-lab">
-                    Water today
+                    Storage · WRD daily
                     {wrdLive?.liveStorage_MCM != null && Number.isFinite(wrdLive.liveStorage_MCM)
                       ? ` · Usable ${wrdLive.liveStorage_MCM.toFixed(2)}`
                       : ''}
                   </span>
-                  <b>
-                    {wrdLive?.reportedStorage_MCM != null && Number.isFinite(wrdLive.reportedStorage_MCM)
-                      ? wrdLive.reportedStorage_MCM.toFixed(2)
-                      : '—'}
-                  </b>
-                  <span className="pj-q-now-unit">Mcum</span>
+                  <span className="pj-q-val">
+                    <b>
+                      {wrdLive?.reportedStorage_MCM != null && Number.isFinite(wrdLive.reportedStorage_MCM)
+                        ? wrdLive.reportedStorage_MCM.toFixed(2)
+                        : '—'}
+                    </b>
+                    <span className="pj-q-now-unit">Mcum</span>
+                  </span>
                 </div>
                 {(() => {
-                  const bedEl = data.storage_curve?.[0]?.elevation;
-                  const liveDepthM =
-                    bedEl != null && Number.isFinite(bedEl) && Number.isFinite(waterLevel)
-                      ? Math.max(0, waterLevel - bedEl)
-                      : null;
-                  const fullEl = wrdLive?.fullLevel_m ?? data.baseline_specs?.frl;
+                  const bedNow = data.baseline_specs.deepestBedLevel_m;
+                  const wrdDepth =
+                    wrdLive?.maxDepth_m ??
+                    (wrdLive && bedNow != null ? Math.max(0, wrdLive.reportedLevel_m - bedNow) : undefined);
+                  const apiOk = apiDepthIsAccurate(satDepth, wrdDepth ?? 0, wrdTodayIso());
+                  const liveDepthM = apiOk && satDepth ? satDepth.maxDepthM : wrdDepth;
+                  const bed = data.baseline_specs.deepestBedLevel_m;
+                  const fullEl = wrdLive?.fullLevel_m ?? data.baseline_specs.frl_m;
                   const fullDepthM =
-                    bedEl != null && fullEl != null && Number.isFinite(fullEl)
-                      ? Math.max(0, fullEl - bedEl)
-                      : null;
+                    bed != null && fullEl != null ? Math.max(0, fullEl - bed) : null;
+                  const source = apiOk
+                    ? `JalNetra depth ${satDepth?.imageDate}`
+                    : wrdLive?.lastObservation
+                      ? `Today's WRD fill ${wrdLive.lastObservation}`
+                      : 'Waiting for today’s WRD bulletin';
                   return (
                     <div
                       className="pj-q-row"
-                      title={
-                        liveDepthM != null
-                          ? `Live dam depth at today's fill (${waterLevel.toFixed(2)} m MSL)${fullDepthM != null ? ` · Full capacity depth ${fullDepthM.toFixed(1)} m` : ''}`
-                          : 'Live dam water depth from current fill and reservoir capacity'
-                      }
+                      title={`${source}${fullDepthM != null ? ` · full depth ${fullDepthM.toFixed(2)} m` : ''}${
+                        satDepth?.meanDepthM
+                          ? ` · satellite mean ${satDepth.meanDepthM.toFixed(2)} m on ${satDepth.imageDate}`
+                          : ''
+                      }`}
                     >
-                      <span className="pj-q-now-lab">
-                        Live depth{fullDepthM != null ? ` / ${fullDepthM.toFixed(1)}m` : ''}
+                      <span className="pj-q-now-lab">Reservoir depth · WRD</span>
+                      <span className="pj-q-val">
+                        <b>{liveDepthM != null && Number.isFinite(liveDepthM) ? liveDepthM.toFixed(2) : '—'}</b>
+                        {fullDepthM != null ? (
+                          <span className="pj-q-full">/ {fullDepthM.toFixed(2)}</span>
+                        ) : null}
+                        <span className="pj-q-now-unit">m</span>
                       </span>
-                      <b>{liveDepthM != null ? liveDepthM.toFixed(1) : '—'}</b>
-                      <span className="pj-q-now-unit">m</span>
                     </div>
                   );
                 })()}
                 <div className="pj-q-row" title="How much usable water the dam can hold">
                   <span className="pj-q-now-lab">Capacity</span>
-                  <b>
-                    {wrdLive?.designedLive_MCM != null && Number.isFinite(wrdLive.designedLive_MCM)
-                      ? wrdLive.designedLive_MCM.toFixed(2)
-                      : '—'}
-                  </b>
-                  <span className="pj-q-now-unit">Mcum</span>
+                  <span className="pj-q-val">
+                    <b>
+                      {wrdLive?.designedLive_MCM != null && Number.isFinite(wrdLive.designedLive_MCM)
+                        ? wrdLive.designedLive_MCM.toFixed(2)
+                        : '—'}
+                    </b>
+                    <span className="pj-q-now-unit">Mcum</span>
+                  </span>
                 </div>
                 <div
-                  className="pj-q-row pj-q-row-empty"
-                  title="Share of usable space that is still empty"
+                  className="pj-q-row pj-q-row-q"
+                  title={`NadiTwin Open-Meteo GloFAS model. ${chainagePayload ? `At ${formatChainage(chainageM)}: ${liveChainageQ.toFixed(3)} m³/s · ` : ''}${nadiReach?.fetchedAt ? `updated ${new Date(nadiReach.fetchedAt).toLocaleString('en-IN')}` : 'waiting for live feed'}${nadiReach?.source.includes('stale') ? ' · cached feed' : ''}`}
                 >
-                  <span className="pj-q-now-lab">Empty</span>
-                  <b>
-                    {wrdLive?.livePercent != null && Number.isFinite(wrdLive.livePercent)
-                      ? `${Math.max(0, 100 - wrdLive.livePercent).toFixed(1)}`
-                      : wrdLive?.liveStorage_MCM != null &&
-                          wrdLive?.designedLive_MCM != null &&
-                          wrdLive.designedLive_MCM > 0
-                        ? `${Math.max(0, 100 * (1 - wrdLive.liveStorage_MCM / wrdLive.designedLive_MCM)).toFixed(1)}`
-                        : '—'}
-                  </b>
-                  <span className="pj-q-now-unit">%</span>
-                </div>
-                <div className="pj-q-row pj-q-row-q" title="Live discharge at this chainage">
-                  <span className="pj-q-now-lab">Discharge now</span>
+                  <span className="pj-q-now-lab">River flow · GloFAS model</span>
                   <span className="pj-q-flow">
                     <Droplets size={12} strokeWidth={2.4} />
-                    <b>{nadiReach?.ok ? liveChainageQ.toFixed(2) : '—'}</b>
+                    <b>{nadiReach?.ok && riverQUp != null
+                      ? `${riverQUp.toFixed(2)} → ${(riverQOutlet ?? liveChainageQ).toFixed(2)}`
+                      : '—'}</b>
                     <span className="pj-q-now-unit">m³/s</span>
                   </span>
                 </div>
@@ -1086,8 +1220,10 @@ export const App: React.FC = () => {
                   }
                 >
                   <span className="pj-q-now-lab">WET0 {formatChainage(chainageM)}</span>
-                  <b>{wet0AtChainage != null && Number.isFinite(wet0AtChainage) ? wet0AtChainage.toFixed(2) : '—'}</b>
-                  <span className="pj-q-now-unit">mm/d</span>
+                  <span className="pj-q-val">
+                    <b>{wet0AtChainage != null && Number.isFinite(wet0AtChainage) ? wet0AtChainage.toFixed(2) : '—'}</b>
+                    <span className="pj-q-now-unit">mm/d</span>
+                  </span>
                 </div>
                 <div
                   className="pj-q-row"
@@ -1100,13 +1236,16 @@ export const App: React.FC = () => {
                   <span className="pj-q-now-lab">
                     Soil loss {soilLoss ? `${soilLoss.from}→${soilLoss.to}` : ''}
                   </span>
-                  <b>
-                    {soilLoss
-                      ? `${soilLoss.m3 >= 0 ? '+' : '−'}${formatSiltK(Math.abs(soilLoss.m3))}`
-                      : '—'}
-                  </b>
-                  <span className="pj-q-now-unit">m³</span>
+                  <span className="pj-q-val">
+                    <b>
+                      {soilLoss
+                        ? `${soilLoss.m3 >= 0 ? '+' : '−'}${formatSiltK(Math.abs(soilLoss.m3))}`
+                        : '—'}
+                    </b>
+                    <span className="pj-q-now-unit">m³</span>
+                  </span>
                 </div>
+                </KpiCarousel>
               </div>
             ) : null}
           </div>
@@ -1222,7 +1361,7 @@ export const App: React.FC = () => {
             onClose={() => setTwinGlassOpen(false)}
             loading={siteId !== 'pimpalgaon' || siteLoading}
             waterLevel={waterLevel}
-            liveTelemetry={liveTelemetry}
+            liveTelemetry={liveTelemetry ?? undefined}
             storageMCM={waterStorage.volumeMCM}
             data={siteId === 'pimpalgaon' ? data : pimpalgaon?.data ?? null}
             chainage={pimpalgaon?.chainage ?? null}
@@ -1231,6 +1370,9 @@ export const App: React.FC = () => {
             outletQ={outletDischarge}
             chainageM={chainageM}
             onChainageChange={setChainageM}
+            tributaries={pimpalgaon?.tributaries ?? null}
+            streamNetworkVisible={kmlTributariesVisible}
+            onToggleStreamNetwork={setKmlTributariesVisible}
           />
 
           <div
@@ -1364,7 +1506,7 @@ export const App: React.FC = () => {
             waterLevel={waterLevel}
             submergedAreaHa={liveGlance.areaHa}
             submergedVolumeMCM={liveGlance.volumeMCM}
-            liveTelemetry={liveTelemetry}
+            liveTelemetry={liveTelemetry ?? undefined}
             onOpenDamProfile={() => setIsDamProfileOpen(true)}
             onOpenCrossSection={() => setIsCrossSectionOpen(true)}
             siltVisible={siltVisible}
@@ -1437,7 +1579,7 @@ export const App: React.FC = () => {
             {/* Mobile-Only Weather Emoji Button (side of Bathymetry button) */}
             <button
               onClick={() => setIsMobileWeatherOpen(prev => !prev)}
-              title={liveWeather ? `Weather: ${liveWeather.temperatureC !== null ? `${liveWeather.temperatureC.toFixed(1)}°C` : '--'}, ${describeWeather(liveWeather.cloudCover, liveWeather.precipitationMm)}` : 'Live Weather'}
+              title={displayWeather ? `${siteId === 'pimpalgaon' ? 'NadiTwin · Open-Meteo' : 'Open-Meteo'}: ${displayWeather.temperatureC !== null ? `${displayWeather.temperatureC.toFixed(1)}°C` : '--'}, ${describeWeather(displayWeather.cloudCover, displayWeather.precipitationMm)}` : 'Live Weather'}
               className={`mobile-weather-btn ${isMobileWeatherOpen ? 'active' : ''}`}
               aria-label="Toggle live reservoir weather"
               style={{
@@ -1459,7 +1601,7 @@ export const App: React.FC = () => {
                 transition: 'all 0.15s ease'
               }}
             >
-              <span style={{ transform: 'translateY(-0.5px)' }}>{getWeatherEmoji(liveWeather)}</span>
+              <span style={{ transform: 'translateY(-0.5px)' }}>{getWeatherEmoji(displayWeather)}</span>
             </button>
 
             {siteId === 'pimpalgaon' ? (
@@ -1490,7 +1632,8 @@ export const App: React.FC = () => {
                         const tel = wrdRowToTelemetry(
                           row,
                           pimpalgaon.data.storage_curve,
-                          pimpalgaon.data.live_telemetry
+                          pimpalgaon.data.live_telemetry,
+                          pimpalgaon.data.baseline_specs.deepestBedLevel_m
                         );
                         setWrdLive(tel);
                         writeStoredWrdLive(tel);
@@ -1576,7 +1719,7 @@ export const App: React.FC = () => {
             )}
 
             {/* Mobile Weather Popover Card (Mobile Phones Only) */}
-            {isMobileWeatherOpen && liveWeather && (
+            {isMobileWeatherOpen && displayWeather && (
               <div
                 className="mobile-weather-popover"
                 style={{
@@ -1600,10 +1743,10 @@ export const App: React.FC = () => {
                 {/* Header with Title and Close X */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: 6 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: 16 }}>{getWeatherEmoji(liveWeather)}</span>
+                    <span style={{ fontSize: 16 }}>{getWeatherEmoji(displayWeather)}</span>
                     <span style={{ fontSize: 12, fontWeight: 700, color: '#e0f2fe' }}>{data.baseline_specs.reservoirName} Weather</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, color: liveWeather.ok ? '#34d399' : '#fbbf24', marginLeft: 4 }}>
-                      ● {liveWeather.ok ? 'Live' : 'Offline'}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, color: displayWeather.ok ? '#34d399' : '#fbbf24', marginLeft: 4 }}>
+                      ● {displayWeather.ok ? (siteId === 'pimpalgaon' && nadiClimate?.ok ? 'NadiTwin live' : 'Open-Meteo live') : 'Offline'}
                     </span>
                   </div>
                   <button
@@ -1629,25 +1772,25 @@ export const App: React.FC = () => {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Thermometer size={22} color="#fbbf24" />
                     <span style={{ fontSize: 26, fontWeight: 800, color: '#ffffff', fontFamily: 'var(--font-mono)', lineHeight: 1 }}>
-                      {liveWeather.temperatureC !== null ? `${liveWeather.temperatureC.toFixed(1)}°C` : '--°C'}
+                      {displayWeather.temperatureC !== null ? `${displayWeather.temperatureC.toFixed(1)}°C` : '--°C'}
                     </span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, lineHeight: 1.25 }}>
                     <strong style={{ fontSize: 12, color: '#f1f5f9' }}>
-                      {describeWeather(liveWeather.cloudCover, liveWeather.precipitationMm)}
+                      {describeWeather(displayWeather.cloudCover, displayWeather.precipitationMm)}
                     </strong>
                     <span style={{ fontSize: 10, color: '#94a3b8' }}>
-                      {liveWeather.ok
-                        ? rainIntensityFor(liveWeather.precipitationMm) === 'none'
-                          ? `${liveWeather.cloudCover}% cloud cover`
-                          : `${liveWeather.precipitationMm.toFixed(1)} mm in last hour`
+                      {displayWeather.ok
+                        ? rainIntensityFor(displayWeather.precipitationMm) === 'none'
+                          ? `${displayWeather.cloudCover}% cloud cover`
+                          : `${displayWeather.precipitationMm.toFixed(1)} mm in last hour`
                         : 'Telemetry offline'}
                     </span>
                   </div>
                 </div>
 
                 {/* Next Hour Forecast */}
-                {liveWeather.ok && liveWeather.nextHourForecast && (
+                {displayWeather.ok && displayWeather.nextHourForecast && (
                   <div
                     style={{
                       background: 'rgba(14, 165, 233, 0.1)',
@@ -1661,28 +1804,28 @@ export const App: React.FC = () => {
                       color: '#7dd3fc'
                     }}
                   >
-                    {liveWeather.nextHourForecast.amountMm > 0 ? (
+                    {displayWeather.nextHourForecast.amountMm > 0 ? (
                       <Droplets size={14} style={{ flexShrink: 0 }} />
-                    ) : liveWeather.nextHourForecast.isDay ? (
+                    ) : displayWeather.nextHourForecast.isDay ? (
                       <CloudSun size={14} style={{ flexShrink: 0 }} />
                     ) : (
                       <CloudMoon size={14} style={{ flexShrink: 0 }} />
                     )}
                     <span>
-                      Next hour: {liveWeather.nextHourForecast.amountMm > 0
-                        ? `Rain · ${liveWeather.nextHourForecast.amountMm.toFixed(1)} mm (${liveWeather.nextHourForecast.probability}%)`
-                        : `${describeForecastSky(liveWeather.nextHourForecast.cloudCover, liveWeather.nextHourForecast.isDay)} · no rain`}
+                      Next hour: {displayWeather.nextHourForecast.amountMm > 0
+                        ? `Rain · ${displayWeather.nextHourForecast.amountMm.toFixed(1)} mm (${displayWeather.nextHourForecast.probability}%)`
+                        : `${describeForecastSky(displayWeather.nextHourForecast.cloudCover, displayWeather.nextHourForecast.isDay)} · no rain`}
                     </span>
                   </div>
                 )}
 
                 {/* Wind & Coordinates Sub-row */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: '#94a3b8', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 6 }}>
-                  {liveWeather.ok && (
+                  {displayWeather.ok && (
                     <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <Wind size={13} color="#7dd3fc" />
-                      <strong style={{ color: '#e2e8f0' }}>{liveWeather.windSpeedKmh.toFixed(0)} km/h</strong>
-                      <span>from {compassLabel(liveWeather.windDirectionDeg)}</span>
+                      <strong style={{ color: '#e2e8f0' }}>{displayWeather.windSpeedKmh.toFixed(0)} km/h</strong>
+                      <span>from {compassLabel(displayWeather.windDirectionDeg)}</span>
                     </span>
                   )}
                   <span style={{ marginLeft: 'auto', color: '#64748b' }}>
@@ -1704,7 +1847,7 @@ export const App: React.FC = () => {
           setWaterLevel={setWaterLevel}
           submergedAreaHa={liveGlance.areaHa}
           submergedVolumeMCM={liveGlance.volumeMCM}
-          liveTelemetry={liveTelemetry}
+          liveTelemetry={liveTelemetry ?? undefined}
           sampleMode={sampleMode}
           setSampleMode={setSampleMode}
           sedimentStats={sedimentStats}
@@ -1730,6 +1873,8 @@ export const App: React.FC = () => {
           setBedVisible={setBedVisible}
           damVisible={damVisible}
           setDamVisible={data.dam_geometry ? setDamVisible : undefined}
+          damScaleVisible={damScaleVisible}
+          setDamScaleVisible={siteId === 'pimpalgaon' ? setDamScaleVisible : undefined}
           setTreesVisible={siteId !== 'varthur' ? setTreesVisible : undefined}
           osmVisible={osmVisible}
           setOsmVisible={siteId === 'pimpalgaon' ? setOsmVisible : undefined}
@@ -1772,7 +1917,7 @@ export const App: React.FC = () => {
         onClose={() => setIsDepthChartOpen(false)}
         data={data}
         waterLevel={waterLevel}
-        liveTelemetry={liveTelemetry}
+        liveTelemetry={liveTelemetry ?? undefined}
       />
 
       {/* Dam Elevation Profile & Caliper Modal */}

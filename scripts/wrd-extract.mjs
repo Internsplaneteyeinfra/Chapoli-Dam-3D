@@ -230,6 +230,10 @@ export async function serveWrdApi(req, res) {
     if (stale) res.setHeader('X-WRD-Stale', '1');
     res.end(body);
   } catch (err) {
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
     if (cache?.body) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

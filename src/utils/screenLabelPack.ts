@@ -17,19 +17,22 @@ function overlaps(
 }
 
 /**
- * Hide or horizontally stagger 3D sprites that would occupy the same screen pixels.
+ * Keep every on-screen label readable: a label that would cover another is moved up (or aside)
+ * instead of being hidden. Higher priority labels keep their own spot.
  */
 export function packScreenLabels(
-  camera: THREE.Camera,
+  camera: THREE.PerspectiveCamera,
   viewW: number,
   viewH: number,
   items: PackedSprite[],
-  padPx = 8
+  padPx = 4
 ) {
   const placed: { x: number; y: number; w: number; h: number }[] = [];
   const ranked = items
-    .filter((it) => it.sprite.parent && it.sprite.visible !== undefined)
+    .filter((it) => it.sprite.parent)
     .sort((a, b) => b.priority - a.priority);
+  // sizeAttenuation is off on map labels, so scale maps straight to screen pixels
+  const pxPerUnit = viewH / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
 
   for (const it of ranked) {
     it.sprite.getWorldPosition(_world);
@@ -38,36 +41,28 @@ export function packScreenLabels(
       it.sprite.visible = false;
       continue;
     }
-    const map = (it.sprite.material as THREE.SpriteMaterial).map;
-    const img = map?.image as { width?: number; height?: number } | undefined;
-    const aspect = img?.width && img.height ? img.width / img.height : 2.4;
-    const h = 14;
-    const w = h * aspect + 8;
+    const w = it.sprite.scale.x * pxPerUnit;
+    const h = it.sprite.scale.y * pxPerUnit;
     const baseX = (_world.x * 0.5 + 0.5) * viewW - w * 0.5;
-    const y = (-_world.y * 0.5 + 0.5) * viewH - h;
-    const shifts = [0, w + padPx, -(w + padPx), (w + padPx) * 2, -(w + padPx) * 2];
-    let slot = -1;
-    for (let s = 0; s < shifts.length; s++) {
-      const x = baseX + shifts[s];
-      let hit = false;
-      for (const b of placed) {
-        if (overlaps(x, y, w, h, b.x, b.y, b.w, b.h, padPx)) {
-          hit = true;
-          break;
+    const baseY = (-_world.y * 0.5 + 0.5) * viewH - h;
+    // Keep the whole label on screen (the right margin clears the toolbar rail)
+    const clampX = (x: number) => Math.max(4, Math.min(x, viewW - w - 44));
+    const home = clampX(baseX);
+    let atX = home;
+    let atY = Math.max(4, baseY);
+    search: for (const side of [0, 1, -1]) {
+      for (let row = 0; row < 5; row++) {
+        const x = clampX(home + side * (w + padPx));
+        const y = Math.max(4, baseY - row * (h + padPx));
+        if (!placed.some((b) => overlaps(x, y, w, h, b.x, b.y, b.w, b.h, padPx))) {
+          atX = x;
+          atY = y;
+          break search;
         }
       }
-      if (!hit) {
-        slot = s;
-        placed.push({ x, y, w, h });
-        break;
-      }
     }
-    if (slot < 0) {
-      it.sprite.visible = false;
-      it.sprite.center.set(0.5, 0);
-      continue;
-    }
+    placed.push({ x: atX, y: atY, w, h });
     it.sprite.visible = true;
-    it.sprite.center.set(0.5 - shifts[slot] / Math.max(w, 1), 0);
+    it.sprite.center.set(0.5 - (atX - baseX) / Math.max(w, 1), (atY - baseY) / Math.max(h, 1));
   }
 }

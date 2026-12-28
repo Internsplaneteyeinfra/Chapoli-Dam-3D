@@ -33,7 +33,18 @@ export default defineConfig({
         changeOrigin: true,
         timeout: 15 * 60 * 1000,
         proxyTimeout: 15 * 60 * 1000,
-        rewrite: (p) => p.replace(/^\/jalnetra/, '')
+        rewrite: (p) => p.replace(/^\/jalnetra/, ''),
+        configure: (proxy) => {
+          // Long JalNetra jobs can drop mid-response; without a handler Node exits with ERR_HTTP_HEADERS_SENT.
+          proxy.on('error', (_err, _req, res) => {
+            if (!('writeHead' in res) || res.headersSent) {
+              if ('destroy' in res) res.destroy();
+              return;
+            }
+            res.writeHead(502, { 'Content-Type': 'text/plain' });
+            res.end('JalNetra upstream connection lost');
+          });
+        }
       }
     },
     fs: {

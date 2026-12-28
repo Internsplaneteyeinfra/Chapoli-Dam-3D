@@ -303,7 +303,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
 
       {onToggleKmlTributaries && (
         <TogglePill
-          label="Tributaries"
+          label="Joining Streams"
           on={!!kmlTributariesOn}
           onToggle={onToggleKmlTributaries}
           icon={<span style={{ fontSize: 14, lineHeight: 1 }}>🌊</span>}

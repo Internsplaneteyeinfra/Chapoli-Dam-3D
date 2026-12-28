@@ -97,6 +97,9 @@ export const SpecsPanel: React.FC<SpecsPanelProps> = ({
           <>
             <Row label={isScada ? 'Water level (SCADA)' : 'Water level (from report)'} value={mAndFt(liveLevel)} color="#34d399" prov={isScada ? 'OBSERVED' : pv.liveLevel_m} />
             <Row label="Depth above deepest bed" value={mAndFt(Math.max(0, liveLevel - deepestBed))} color="#38bdf8" />
+            {liveTelemetry?.maxDepth_m != null && (
+              <Row label="Depth today" value={mAndFt(liveTelemetry.maxDepth_m)} color="#38bdf8" />
+            )}
             {liveTelemetry?.reportedStorage_MCM !== undefined && !isScada && (
               <Row label="Gross storage" value={`${liveTelemetry.reportedStorage_MCM.toFixed(2)} Mcum`} prov="OBSERVED" />
             )}
@@ -120,10 +123,10 @@ export const SpecsPanel: React.FC<SpecsPanelProps> = ({
         )}
         {waterDepthData && (
           <>
-            <Row label="Water area (satellite)" value={`${waterDepthData.water.waterAreaHa.toFixed(1)} ha`} />
-            <Row label="Mean / max depth" value={`${waterDepthData.depth.meanDepthM.toFixed(1)} / ${waterDepthData.depth.maxDepthM.toFixed(1)} m`} />
+            <Row label="Satellite water area" value={`${waterDepthData.water.waterAreaHa.toFixed(1)} ha`} />
+            <Row label="Satellite mean / max depth" value={`${waterDepthData.depth.meanDepthM.toFixed(1)} / ${waterDepthData.depth.maxDepthM.toFixed(1)} m`} />
             <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
-              {waterDepthData.depth.imageDate} · relative depth estimate
+              Older satellite map {waterDepthData.depth.imageDate} · not today’s WRD depth
             </div>
           </>
         )}

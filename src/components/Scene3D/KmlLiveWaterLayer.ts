@@ -121,10 +121,10 @@ export class KmlLiveWaterLayer {
 
     this.mat = new THREE.MeshStandardMaterial({
       color: 0x0e74b4,
-      roughness: 0.34,
-      metalness: 0.08,
+      roughness: 0.48,
+      metalness: 0.04,
       normalMap: this.rippleMap,
-      normalScale: new THREE.Vector2(0.28, 0.28),
+      normalScale: new THREE.Vector2(0.15, 0.15),
       emissive: 0x075985,
       emissiveIntensity: 0.16,
       transparent: true,

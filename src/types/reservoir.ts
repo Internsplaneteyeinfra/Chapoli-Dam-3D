@@ -120,6 +120,8 @@ export interface LiveTelemetry {
   lastYearLivePercent?: number;
   /** How reportedLevel_m was obtained when the source reports volume only */
   levelNote?: string;
+  /** Deepest water today, m: live water level minus the deepest bed */
+  maxDepth_m?: number;
 }
 
 export interface DEMCell {

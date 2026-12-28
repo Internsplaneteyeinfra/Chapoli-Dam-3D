@@ -110,12 +110,12 @@ export class PermanentWaterLayer {
     // Chapoli-matched water look: soft specular, readable depth blues (not glittery cyan)
     this.surfaceMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.32,
-      metalness: 0.08,
+      roughness: 0.48,
+      metalness: 0.04,
       normalMap: this.rippleMap,
-      normalScale: new THREE.Vector2(0.35, 0.35),
+      normalScale: new THREE.Vector2(0.16, 0.16),
       emissive: 0xffffff,
-      emissiveIntensity: 0.28,
+      emissiveIntensity: 0.16,
       transparent: true,
       opacity: options.opacity,
       // Wet-cell mesh only — no full-plane alpha punch-through of dry hills
@@ -307,13 +307,62 @@ export class PermanentWaterLayer {
       return c.elevation;
     };
 
+    // The storage polygon stops short of the two dam abutments. Bridge that small
+    // mapping gap on the reservoir side so the live waterline meets the wall ends.
+    const terminalApproach = new Uint8Array(W * H);
+    const centreline = data.dam_geometry?.centreline_local;
+    if (centreline && centreline.length > 1) {
+      const cumulative = new Float64Array(centreline.length);
+      for (let k = 1; k < centreline.length; k++) {
+        cumulative[k] = cumulative[k - 1] + Math.hypot(
+          centreline[k][0] - centreline[k - 1][0],
+          centreline[k][1] - centreline[k - 1][1]
+        );
+      }
+      const totalLength = cumulative[centreline.length - 1];
+      const terminalLength = 450;
+      const corridorWidth = 240;
+      const [firstX, firstZ] = centreline[0];
+      const [lastX, lastZ] = centreline[centreline.length - 1];
+      const chordX = lastX - firstX;
+      const chordZ = lastZ - firstZ;
+      const reservoirSide = Math.sign(chordX * (0 - firstZ) - chordZ * (0 - firstX)) || 1;
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        if (!cell?.isValid) continue;
+        for (let k = 0; k < centreline.length - 1; k++) {
+          const start = cumulative[k];
+          const end = cumulative[k + 1];
+          if (start > terminalLength && totalLength - end > terminalLength) continue;
+          const [ax, az] = centreline[k];
+          const [bx, bz] = centreline[k + 1];
+          const dx = bx - ax;
+          const dz = bz - az;
+          const len2 = dx * dx + dz * dz || 1;
+          const t = Math.max(0, Math.min(1, ((cell.localX - ax) * dx + (cell.localZ - az) * dz) / len2));
+          const px = ax + t * dx;
+          const pz = az + t * dz;
+          const signedSide = ((dx * (cell.localZ - az) - dz * (cell.localX - ax)) / Math.sqrt(len2)) * reservoirSide;
+          const chainage = start + t * Math.sqrt(len2);
+          if (
+            signedSide >= -12 && signedSide <= corridorWidth &&
+            Math.hypot(cell.localX - px, cell.localZ - pz) <= corridorWidth &&
+            (chainage <= terminalLength || totalLength - chainage <= terminalLength)
+          ) {
+            terminalApproach[i] = 1;
+            break;
+          }
+        }
+      }
+    }
+
     const seedAt = (iso: number, flooded: Uint8Array) => {
       flooded.fill(0);
       for (let i = 0; i < cells.length; i++) {
         const e = elevOf(i);
         if (e == null || e > iso) continue;
         const c = cells[i];
-        if (c.inTank || sampleWaterWetness(this.wd, c.localX, c.localZ) > 0.12) flooded[i] = 1;
+        if (c.inTank || terminalApproach[i] || sampleWaterWetness(this.wd, c.localX, c.localZ) > 0.12) flooded[i] = 1;
       }
       for (let iter = 0; iter < 8; iter++) {
         let grew = false;

@@ -285,7 +285,7 @@ function numList(v: unknown): number[] {
 async function nadiJson(path: string): Promise<unknown | null> {
   for (const url of [`/naditwin${path}`, `${NADITWIN_HOST}${path}`]) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) continue;
       return await res.json();
     } catch {
@@ -389,7 +389,9 @@ export async function fetchNadiTwinReach(opts?: { at?: string }): Promise<Glofas
     asQ(first?.q_now);
   const qNow = qUp ?? qOutlet;
   if (qNow == null) {
-    if (nadiCache?.key === cacheKey && nadiCache.value.ok) return nadiCache.value;
+    if (nadiCache?.key === cacheKey && nadiCache.value.ok && Date.now() - nadiCache.at <= 120_000) {
+      return { ...nadiCache.value, source: 'stale · NadiTwin' };
+    }
     return empty;
   }
   const f24 = last?.forecast?.['24'] ?? first?.forecast?.['24'];

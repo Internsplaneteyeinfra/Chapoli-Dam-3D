@@ -69,6 +69,15 @@ export class DamEmbankment {
     this.group.visible = this.options.visible;
   }
 
+  public collectSprites(): THREE.Sprite[] {
+    const sprites: THREE.Sprite[] = [];
+    this.group.traverse((obj) => {
+      const sprite = obj as THREE.Sprite;
+      if (sprite.isSprite) sprites.push(sprite);
+    });
+    return sprites;
+  }
+
   public buildDam() {
     if (!this.data.dam_geometry) return;
     this.spillwayBays = [];
@@ -1102,7 +1111,7 @@ export class DamEmbankment {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
       map: tex, depthTest: false, transparent: true, sizeAttenuation: false, opacity: 0.95
     }));
-    const h = 0.042;
+    const h = 0.026;
     sprite.scale.set(h * (canvas.width / canvas.height), h, 1);
     sprite.renderOrder = 32;
     sprite.userData = { isDam: true, component: 'dam_name' };

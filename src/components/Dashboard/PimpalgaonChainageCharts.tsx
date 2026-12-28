@@ -214,6 +214,7 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
   return (
     <div className="nt-charts">
       <ChartPanel
+        className="nt-card-discharge"
         title="Discharge at every chainage (10 m) — whole river"
         subtitle={`${stations.length} points · Q now ${qNowMin.toFixed(2)} – ${qNowMax.toFixed(2)} m³/s · CH ${formatChainage(hover?.chainage_m ?? cursorM ?? 0)}`}
         extra={<span className="nt-live-pill">{loading ? 'LOADING' : clockLabel}</span>}
@@ -326,6 +327,31 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
             }}
           </ChainSvg>
         </PlotFrame>
+
+        <div className="nt-table-wrap nt-chainage-table-wrap">
+          <table className="nt-table nt-chainage-table">
+            <thead><tr>
+              <th>Location</th><th>Chainage</th><th>Width m</th><th>Q now m³/s</th><th>Q +24 h</th>
+              <th>Q +72 h</th><th>Peak Q 72 h</th><th>Velocity m/s</th><th>Water depth m</th>
+              <th>River stage m WSE</th><th>Danger m WSE</th><th>Margin m</th><th>Zone</th><th>Rain now mm/h</th>
+            </tr></thead>
+            <tbody>{stations.map((s) => {
+              const selected = cursorM != null && Math.abs(s.chainage_m - cursorM) < 5;
+              const val = (v: number | undefined, digits = 2) => v == null || !Number.isFinite(v) ? '—' : v.toFixed(digits);
+              return <tr key={s.chainage_m} className={selected ? 'here' : undefined}>
+                <td>{selected ? 'Selected' : 'River'}</td><td>{formatChainageKm(s.chainage_m)} km</td>
+                <td>{val(s.width_m, 1)}</td><td><strong>{val(s.q_m3s, 3)}</strong></td>
+                <td>{val(s.q24_m3s, 3)} ({val(s.q24_lo, 3)}–{val(s.q24_hi, 3)})</td>
+                <td>{val(s.q72_m3s, 3)} ({val(s.q72_lo, 3)}–{val(s.q72_hi, 3)})</td>
+                <td>{val(s.peak72_m3s, 3)}</td><td>{val(s.velocity_ms)}</td><td>{val(s.depth_m)}</td>
+                <td>{val(s.stage_m)}</td><td>{val(s.danger_m)}</td><td>{val(s.margin_m)}</td>
+                <td><span className={`nt-zone-pill zone-${(s.zone ?? 'SAFE').toLowerCase()}`}>{s.zone ?? 'SAFE'}</span></td>
+                <td>{val(s.rain_now_mmh ?? rainNowMmH, 1)}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+        <p className="nt-table-note">Chainage data at 10 m intervals. Scroll to inspect the full river reach.</p>
       </ChartPanel>
 
       <ChartPanel

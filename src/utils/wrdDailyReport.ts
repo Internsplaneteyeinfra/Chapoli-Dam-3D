@@ -56,7 +56,8 @@ export function areaFromGrossMcm(curve: StoragePoint[] | undefined, grossMcm: nu
 export function wrdRowToTelemetry(
   row: WrdPimpalgaonRow,
   curve: StoragePoint[] | undefined,
-  fallback: LiveTelemetry | undefined
+  fallback: LiveTelemetry | undefined,
+  deepestBed_m?: number
 ): LiveTelemetry {
   // Gross from WRD is dead + live; level is the storage-curve elevation for that volume
   // so 3D water height matches capacity, today's depth, and empty live storage.
@@ -93,7 +94,11 @@ export function wrdRowToTelemetry(
     source: 'Maharashtra WRD daily reservoir storage report (pdfLatestReportEng)',
     status: 'WRD_DAILY_REPORT',
     levelNote: `Gross ${row.todayGross_mcm} Mcum and live ${row.todayLive_mcm} Mcum from WRD; level from the model storage curve`,
-    fetchTimestamp: row.fetchTimestamp
+    fetchTimestamp: row.fetchTimestamp,
+    maxDepth_m:
+      deepestBed_m != null && Number.isFinite(deepestBed_m)
+        ? Math.round(Math.max(0, level - deepestBed_m) * 100) / 100
+        : undefined
   };
 }
 
@@ -172,10 +177,12 @@ async function fetchWrdPdfDirect(): Promise<WrdPimpalgaonRow> {
     for (const i of list) {
       const page = await doc.getPage(i);
       const content = await page.getTextContent();
-      for (const item of content.items) {
-        if (!('str' in item) || !item.str.trim()) continue;
-        const t = item.transform;
-        tokens.push({ page: i, x: t[4], y: t[5], t: item.str.trim() });
+      for (const rawItem of content.items) {
+        const item = rawItem as { str?: unknown; transform?: unknown };
+        const text = typeof item.str === 'string' ? item.str.trim() : '';
+        const transform = Array.isArray(item.transform) ? item.transform as number[] : null;
+        if (!text || !transform || transform.length < 6) continue;
+        tokens.push({ page: i, x: transform[4], y: transform[5], t: text });
       }
     }
   };

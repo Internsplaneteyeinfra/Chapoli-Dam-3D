@@ -15,6 +15,8 @@ interface LayerControlsProps {
   setBedVisible: (v: boolean) => void;
   damVisible?: boolean;
   setDamVisible?: (v: boolean) => void;
+  damScaleVisible?: boolean;
+  setDamScaleVisible?: (v: boolean) => void;
   sedimentVisible: boolean;
   setSedimentVisible: (v: boolean) => void;
   sedimentOpacity: number;
@@ -69,6 +71,8 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
   setBedVisible,
   damVisible = true,
   setDamVisible,
+  damScaleVisible = true,
+  setDamScaleVisible,
   sedimentVisible,
   setSedimentVisible,
   sedimentOpacity,
@@ -264,6 +268,20 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
               title="Show the dam"
             >
               {damVisible ? <Eye size={14} /> : <EyeOff size={14} />}
+            </button>
+          </div>
+        )}
+
+        {setDamScaleVisible && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Dam depth scale</span>
+            <button
+              className={`btn-icon ${damScaleVisible ? 'active' : ''}`}
+              onClick={() => setDamScaleVisible(!damScaleVisible)}
+              style={{ width: 28, height: 28 }}
+              title="Show the metre scale on the inner dam wall when the camera is nearby"
+            >
+              {damScaleVisible ? <Eye size={14} /> : <EyeOff size={14} />}
             </button>
           </div>
         )}

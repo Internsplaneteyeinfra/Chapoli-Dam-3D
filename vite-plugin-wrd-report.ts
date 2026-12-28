@@ -18,19 +18,27 @@ function nadiTwinProxy(req: IncomingMessage, res: ServerResponse, next: () => vo
       const ctype = incoming.headers['content-type'];
       if (ctype) res.setHeader('Content-Type', ctype);
       incoming.pipe(res);
+      incoming.on('error', () => res.destroy());
     }
   );
   up.on('error', () => {
+    // Upstream can drop after the body has started streaming; headers are then already sent.
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
     res.statusCode = 502;
     res.setHeader('Content-Type', 'application/json');
     res.end('{"ok":false}');
   });
   up.setTimeout(25000, () => {
     up.destroy();
-    if (!res.headersSent) {
-      res.statusCode = 504;
-      res.end('{"ok":false}');
+    if (res.headersSent) {
+      res.destroy();
+      return;
     }
+    res.statusCode = 504;
+    res.end('{"ok":false}');
   });
 }
 

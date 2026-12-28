@@ -92,6 +92,13 @@ export class ChainageLayer {
     return this.labels.map((l) => l.sprite);
   }
 
+  /** Chainage marks plus the live station title, used so dam-scale text can step aside. */
+  public collectLabelSprites(): THREE.Sprite[] {
+    const sprites = this.collectSprites();
+    if (this.cursorTitle) sprites.push(this.cursorTitle);
+    return sprites;
+  }
+
   public dispose() {
     this.ribbon?.geometry.dispose();
     (this.ribbon?.material as THREE.Material | undefined)?.dispose();

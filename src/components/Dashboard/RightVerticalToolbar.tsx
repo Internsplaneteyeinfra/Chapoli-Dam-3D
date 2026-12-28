@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Database,
   Eye,
@@ -7,6 +7,7 @@ import {
   Layers,
   Compass,
   Sliders,
+  Menu,
   X,
   Mountain,
   ChevronRight,
@@ -14,7 +15,6 @@ import {
   ExternalLink,
   ShieldCheck,
   AlertTriangle,
-  FileDown,
   Upload
 } from 'lucide-react';
 import {
@@ -69,6 +69,8 @@ interface RightVerticalToolbarProps {
   setBedVisible: (v: boolean) => void;
   damVisible?: boolean;
   setDamVisible?: (v: boolean) => void;
+  damScaleVisible?: boolean;
+  setDamScaleVisible?: (v: boolean) => void;
   sedimentVisible: boolean;
   setSedimentVisible: (v: boolean) => void;
   sedimentOpacity: number;
@@ -140,6 +142,8 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
   setBedVisible,
   damVisible = true,
   setDamVisible,
+  damScaleVisible = true,
+  setDamScaleVisible,
   sedimentVisible,
   setSedimentVisible,
   sedimentOpacity,
@@ -163,7 +167,6 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
   onOpenDamProfile,
   onOpenCrossSection,
   onOpenVolumeStats,
-  onOpenExport,
   onOpenImport,
   treesVisible = true,
   setTreesVisible,
@@ -178,14 +181,44 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
   const toggleTab = (tab: RightToolbarTab) => {
     setActiveTab(activeTab === tab ? null : tab);
   };
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const navItems = [
-    { id: 'specs' as const, icon: Database, label: 'Dam · Water · Silt', title: 'Dam depth, current water and silt summary' },
-    { id: 'views' as const, icon: Eye, label: 'Camera Views', title: '2D / 3D Navigation Camera Views' },
-    { id: 'sediment' as const, icon: Mountain, label: 'Sediment & Silt', title: 'Sentinel-2 Silt & Sediment Analysis' },
-    { id: 'simulation' as const, icon: Droplets, label: 'Water Level', title: 'Reservoir Operational Water-Level Simulation' },
-    { id: 'layers' as const, icon: Layers, label: '3D Layers', title: 'Independent 3D Scene Layer Management' },
-    { id: 'settings' as const, icon: Sliders, label: 'Settings', title: 'Visual Scaling & Clipping Controls' }
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
+  const menuItems: {
+    id: string;
+    icon: typeof Database;
+    label: string;
+    title: string;
+    active?: boolean;
+    run: () => void;
+  }[] = [
+    { id: 'specs', icon: Database, label: 'Dam · Water · Silt', title: 'Dam depth, current water and silt summary', active: activeTab === 'specs', run: () => toggleTab('specs') },
+    { id: 'sediment', icon: Mountain, label: 'Sediment & Silt', title: 'Sentinel-2 Silt & Sediment Analysis', active: activeTab === 'sediment', run: () => toggleTab('sediment') },
+    { id: 'simulation', icon: Droplets, label: 'Water Level', title: 'Reservoir Operational Water-Level Simulation', active: activeTab === 'simulation', run: () => toggleTab('simulation') },
+    { id: 'settings', icon: Sliders, label: 'Settings', title: 'Visual Scaling & Clipping Controls', active: activeTab === 'settings', run: () => toggleTab('settings') },
+    ...(specs.topOfDam_m !== undefined
+      ? [{ id: 'profile', icon: Compass, label: 'Dam Profile', title: 'Dam Elevation Profile & Caliper', run: onOpenDamProfile }]
+      : []),
+    { id: 'section', icon: Activity, label: 'Cross Section', title: 'Interactive Reservoir Cross-Section Transect', run: onOpenCrossSection },
+    ...(onOpenImport
+      ? [{ id: 'import', icon: Upload, label: 'Import Survey', title: 'Import Bathymetric / Terrain Survey', run: onOpenImport }]
+      : [])
   ];
 
   const currentSiltRecord = siltSeriesData.months[siltMonth] || siltSeriesData.months[siltSeriesData.activeDefaultMonth];
@@ -201,7 +234,7 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
         right: 0,
         bottom: 0,
         display: 'flex',
-        zIndex: 40,
+        zIndex: menuOpen ? 80 : 40,
         pointerEvents: 'none'
       }}
     >
@@ -551,6 +584,8 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
               setBedVisible={setBedVisible}
               damVisible={damVisible}
               setDamVisible={setDamVisible}
+              damScaleVisible={damScaleVisible}
+              setDamScaleVisible={setDamScaleVisible}
               sedimentVisible={sedimentVisible}
               setSedimentVisible={setSedimentVisible}
               sedimentOpacity={sedimentOpacity}
@@ -727,71 +762,20 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
           boxShadow: '-4px 0 20px rgba(0, 0, 0, 0.5)'
         }}
       >
-        {navItems.map((item) => {
-          const isActive = activeTab === item.id;
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              onClick={() => toggleTab(item.id)}
-              title={item.title}
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 8,
-                border: isActive ? '1px solid rgba(56, 189, 248, 0.6)' : '1px solid transparent',
-                background: isActive ? 'linear-gradient(135deg, rgba(2, 132, 199, 0.3) 0%, rgba(3, 105, 161, 0.4) 100%)' : 'transparent',
-                color: isActive ? '#38bdf8' : '#94a3b8',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-                boxShadow: isActive ? '0 0 12px rgba(56, 189, 248, 0.3)' : 'none'
-              }}
-              className="hover:text-sky-300 hover:bg-slate-800/40"
-            >
-              <Icon size={18} />
-            </button>
-          );
-        })}
-
-        <div style={{ width: 24, height: 1, background: 'rgba(255, 255, 255, 0.1)', margin: '4px 0' }} />
-
-        {/* Quick Modal Direct Triggers */}
-        {specs.topOfDam_m !== undefined && (
         <button
-          onClick={onOpenDamProfile}
-          title="Dam Elevation Profile & Caliper"
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: 8,
-            border: 'none',
-            background: 'transparent',
-            color: '#94a3b8',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer'
+          onClick={() => {
+            setMenuOpen(false);
+            toggleTab('layers');
           }}
-          className="hover:text-sky-300 hover:bg-slate-800/40"
-        >
-          <Compass size={18} />
-        </button>
-        )}
-
-        <button
-          onClick={onOpenCrossSection}
-          title="Interactive Reservoir Cross-Section Transect"
+          title="Independent 3D Scene Layer Management"
+          aria-label="3D Layers"
           style={{
             width: 38,
             height: 38,
             borderRadius: 8,
-            border: 'none',
-            background: 'transparent',
-            color: '#94a3b8',
+            border: activeTab === 'layers' ? '1px solid rgba(56, 189, 248, 0.6)' : '1px solid transparent',
+            background: activeTab === 'layers' ? 'linear-gradient(135deg, rgba(2, 132, 199, 0.3) 0%, rgba(3, 105, 161, 0.4) 100%)' : 'transparent',
+            color: activeTab === 'layers' ? '#38bdf8' : '#94a3b8',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -802,39 +786,19 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
           <Layers size={18} />
         </button>
 
-        {onOpenExport && (
+        <div ref={menuRef} className="right-toolbar-menu-wrap">
           <button
-            onClick={onOpenExport}
-            title="Export Digital Twin Report, GeoJSON & CSV Data"
+            onClick={() => setMenuOpen((open) => !open)}
+            title="More tools"
+            aria-label="More tools"
+            aria-expanded={menuOpen}
             style={{
               width: 38,
               height: 38,
               borderRadius: 8,
-              border: 'none',
-              background: 'transparent',
-              color: '#38bdf8',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer'
-            }}
-            className="hover:text-sky-200 hover:bg-sky-500/20"
-          >
-            <FileDown size={18} />
-          </button>
-        )}
-
-        {onOpenImport && (
-          <button
-            onClick={onOpenImport}
-            title="Import Bathymetric / Terrain Survey"
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 8,
-              border: 'none',
-              background: 'transparent',
-              color: '#94a3b8',
+              border: menuOpen || (activeTab && activeTab !== 'layers') ? '1px solid rgba(56, 189, 248, 0.6)' : '1px solid transparent',
+              background: menuOpen || (activeTab && activeTab !== 'layers') ? 'linear-gradient(135deg, rgba(2, 132, 199, 0.3) 0%, rgba(3, 105, 161, 0.4) 100%)' : 'transparent',
+              color: menuOpen || (activeTab && activeTab !== 'layers') ? '#38bdf8' : '#94a3b8',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -842,9 +806,31 @@ export const RightVerticalToolbar: React.FC<RightVerticalToolbarProps> = ({
             }}
             className="hover:text-sky-300 hover:bg-slate-800/40"
           >
-            <Upload size={18} />
+            <Menu size={18} />
           </button>
-        )}
+          {menuOpen && (
+            <div className="right-toolbar-menu" role="menu">
+              {menuItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    role="menuitem"
+                    title={item.title}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      item.run();
+                    }}
+                    className={item.active ? 'is-active' : undefined}
+                  >
+                    <Icon size={15} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
