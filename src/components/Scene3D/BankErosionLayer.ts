@@ -10,10 +10,17 @@ export interface BankErosionHit {
 }
 
 /**
- * JalNetra bank-erosion GroundOverlay laid flat just above the live water plane.
- * Drawn without depth test so the hotspot colours stay solid over water and banks.
+ * JalNetra bank-erosion GroundOverlay draped on whatever is on top: the live water or the ground.
+ * It is depth-tested, so hills and trees in front of it stay in front.
  */
+/** Grid fine enough (about 25 m) for the overlay to follow banks and hill slopes. */
+const COLS = 320;
+const ROWS = 340;
+const LIFT = 2.5;
+
 export class BankErosionLayer {
+  private ground: (x: number, z: number) => number | null;
+  private drapedFor = '';
   readonly group = new THREE.Group();
   private data: ChapoliData;
   private geo: GeoTransform;
@@ -27,7 +34,8 @@ export class BankErosionLayer {
   private waterLevelM: number | null = null;
   private loadToken = 0;
 
-  constructor(data: ChapoliData) {
+  constructor(data: ChapoliData, ground: (x: number, z: number) => number | null) {
+    this.ground = ground;
     this.data = data;
     this.geo = new GeoTransform(data.origin);
     this.group.name = 'BankErosionLayer';
@@ -87,12 +95,23 @@ export class BankErosionLayer {
         verticalDatumOf(this.data.dem),
         this.waterRef,
         this.basinEx
-      ) + 2.5
+      ) + LIFT
     );
   }
 
   private updateHeight(): void {
-    if (this.mesh) this.mesh.position.y = this.planeY();
+    if (!this.mesh) return;
+    const water = this.planeY();
+    const key = `${water}|${this.verticalExaggeration}|${this.basinEx}|${this.waterRef}`;
+    if (key === this.drapedFor) return;
+    this.drapedFor = key;
+    const pos = this.mesh.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const ground = this.ground(pos.getX(i), pos.getZ(i));
+      pos.setY(i, ground == null ? water : Math.max(water, ground + LIFT));
+    }
+    pos.needsUpdate = true;
+    this.mesh.geometry.computeBoundingSphere();
   }
 
   private lonLatToLocal(lon: number, lat: number): [number, number] {
@@ -120,30 +139,49 @@ export class BankErosionLayer {
     const sw = this.lonLatToLocal(west, south);
     const se = this.lonLatToLocal(east, south);
 
+    // Bilinear grid between the overlay's four corners
+    const positions = new Float32Array((COLS + 1) * (ROWS + 1) * 3);
+    const uvs = new Float32Array((COLS + 1) * (ROWS + 1) * 2);
+    const index: number[] = [];
+    for (let r = 0; r <= ROWS; r++) {
+      const v = r / ROWS;
+      for (let c = 0; c <= COLS; c++) {
+        const u = c / COLS;
+        const i = r * (COLS + 1) + c;
+        positions[i * 3] = (nw[0] * (1 - u) + ne[0] * u) * (1 - v) + (sw[0] * (1 - u) + se[0] * u) * v;
+        positions[i * 3 + 2] = (nw[1] * (1 - u) + ne[1] * u) * (1 - v) + (sw[1] * (1 - u) + se[1] * u) * v;
+        uvs[i * 2] = u;
+        uvs[i * 2 + 1] = 1 - v;
+        if (r < ROWS && c < COLS) {
+          const below = i + COLS + 1;
+          index.push(i, below, i + 1, i + 1, below, below + 1);
+        }
+      }
+    }
     const geom = new THREE.BufferGeometry();
-    geom.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute([nw[0], 0, nw[1], ne[0], 0, ne[1], sw[0], 0, sw[1], se[0], 0, se[1]], 3)
-    );
-    geom.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0, 0, 1, 0], 2));
-    geom.setIndex([0, 2, 1, 1, 2, 3]);
-    geom.computeBoundingSphere();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geom.setIndex(index);
 
     const mat = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
       side: THREE.DoubleSide,
-      depthTest: false,
+      depthTest: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
       toneMapped: false
     });
     const mesh = new THREE.Mesh(geom, mat);
     mesh.name = 'BankErosionOverlay';
-    mesh.renderOrder = 30;
+    mesh.renderOrder = 10; // above water and map lines, below the labels
     mesh.frustumCulled = false;
-    mesh.position.y = this.planeY();
     mesh.userData.isBankErosion = true;
     this.mesh = mesh;
+    this.drapedFor = '';
+    this.updateHeight();
     this.group.add(mesh);
 
     const token = this.loadToken;

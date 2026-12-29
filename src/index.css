@@ -1307,8 +1307,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: #05080a;
-  animation: pjLoaderIn 320ms ease-out both;
+  background: #05080a url('/pimpalgaon-loading-poster.jpg') center / cover no-repeat;
 }
 
 .pj-loader-video {

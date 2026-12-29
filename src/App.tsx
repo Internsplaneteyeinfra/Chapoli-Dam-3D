@@ -81,9 +81,9 @@ const varthurSiltData = (rawVarthurSiltData as unknown) as SiltSeriesPayload;
 type SiteId = 'chapoli' | 'varthur' | 'pimpalgaon';
 
 const SITE_BATHYMETRY: Record<SiteId, { title: string; src: string }> = {
-  chapoli: { title: 'Chapoli Depth Bathymetry', src: '/depth-bathymetry.html' },
-  varthur: { title: 'Varthur Depth Bathymetry', src: '/varthur-depth-bathymetry.html' },
-  pimpalgaon: { title: 'Pimpalgaon Joga Depth Bathymetry', src: '/pimpalgaon-depth-bathymetry.html' }
+  chapoli: { title: 'Chapoli Bathymetry', src: '/depth-bathymetry.html' },
+  varthur: { title: 'Varthur Bathymetry', src: '/varthur-depth-bathymetry.html' },
+  pimpalgaon: { title: 'Pimpalgaon Joga Bathymetry', src: '/pimpalgaon-depth-bathymetry.html' }
 };
 
 /** Pimpalgaon Joga is a ~10 km basin (~35 MB of data), so it is loaded only when selected. */
@@ -148,6 +148,7 @@ export const App: React.FC = () => {
   const [siteLoading, setSiteLoading] = useState<boolean>(bootPimpalgaon);
   const [loadPhase, setLoadPhase] = useState<PimpalgaonLoadPhase>(bootPimpalgaon ? 'data' : 'scene');
   const [sceneReady, setSceneReady] = useState<boolean>(false);
+  const loaderPlayingRef = useRef(false);
   const siteDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): ChapoliData =>
     id === 'pimpalgaon' && bundle ? bundle.data : ((id === 'varthur' ? rawVarthur : rawData) as unknown) as ChapoliData;
   const siltDataFor = (id: SiteId, bundle: PimpalgaonBundle | null = pimpalgaon): SiltSeriesPayload =>
@@ -365,11 +366,18 @@ export const App: React.FC = () => {
       setSiteLoading(true);
       setSceneReady(false);
       setLoadPhase('data');
+      if (!fromUrl) loaderPlayingRef.current = false;
       try {
         if (!bundle) {
           bundle = await (pimpalgaonBoot ?? loadPimpalgaon());
           setPimpalgaon(bundle);
         }
+        // Building the 3D scene blocks the page, so let the video get going first (3 s at most)
+        const waitFrom = performance.now();
+        while (!loaderPlayingRef.current && performance.now() - waitFrom < 3000) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
         setLoadPhase('scene');
         await new Promise<void>((resolve) => {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
@@ -843,6 +851,7 @@ export const App: React.FC = () => {
           phase={loadPhase}
           sceneReady={sceneReady}
           onDone={() => setSiteLoading(false)}
+          onPlaying={() => { loaderPlayingRef.current = true; }}
         />
       )}
       {isDepthBathymetryOpen && (
@@ -867,6 +876,8 @@ export const App: React.FC = () => {
       <div className="workspace-shell" style={{ flex: 1, position: 'relative', display: 'flex', overflow: 'hidden' }}>
         {/* Three.js Interactive 3D Canvas */}
         <div className="scene-shell" style={{ flex: 1, height: '100%', position: 'relative', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
+          {/* On first load, skip the placeholder site's scene: building it would freeze the video */}
+          {!(siteLoading && bootPimpalgaon && siteId === 'chapoli' && !pimpalgaon) && (
           <ReservoirCanvas
             key={siteId}
             data={data}
@@ -987,6 +998,7 @@ export const App: React.FC = () => {
               if (siteId === 'pimpalgaon') setSceneReady(true);
             }}
           />
+          )}
 
           <div className={siteId === 'pimpalgaon' ? 'pj-brand' : undefined}>
             <img
@@ -1103,11 +1115,7 @@ export const App: React.FC = () => {
                   return (
                     <div
                       className="pj-q-row"
-                      title={`${source}${fullDepthM != null ? ` · full depth ${fullDepthM.toFixed(2)} m` : ''}${
-                        satDepth?.meanDepthM
-                          ? ` · satellite mean ${satDepth.meanDepthM.toFixed(2)} m on ${satDepth.imageDate}`
-                          : ''
-                      }`}
+                      title={`${source}${fullDepthM != null ? ` · full depth ${fullDepthM.toFixed(2)} m` : ''}`}
                     >
                       <span className="pj-q-now-lab">Reservoir depth · WRD</span>
                       <span className="pj-q-val">
@@ -1388,6 +1396,15 @@ export const App: React.FC = () => {
                 onToggleSection={handleToggleSection}
                 strip={siteId === 'pimpalgaon'}
                 surfaceLevel={waterLevel}
+                liveStats={(() => {
+                  if (siteId !== 'pimpalgaon' || !wrdLive) return undefined;
+                  // Today's official storage while the view is at today's level, else the what-if level
+                  const today = Math.abs(waterLevel - wrdLive.reportedLevel_m) < 0.01;
+                  return {
+                    ...(today ? liveGlance : waterStorage),
+                    todayDate: today ? wrdLive.lastObservation.slice(0, 10) : null
+                  };
+                })()}
                 depthScale={siteId === 'pimpalgaon' ? pimpalgaonBasinExaggeration : permanentWaterDepthScale}
                 onDepthScale={
                   siteId === 'chapoli'
@@ -1590,7 +1607,7 @@ export const App: React.FC = () => {
             )}
             <button
               onClick={() => setIsDepthBathymetryOpen(true)}
-              title="Open the depth bathymetry viewer"
+              title="Open the bathymetry viewer"
               style={{
                 height: 38,
                 padding: '0 13px',
@@ -1611,7 +1628,7 @@ export const App: React.FC = () => {
               className="depth-bathymetry-action hover:brightness-110 active:scale-95"
             >
               <Waves size={15} />
-              <span>Depth Bathymetry</span>
+              <span>Bathymetry</span>
             </button>
             <button
               onClick={() => setIsExportModalOpen(true)}

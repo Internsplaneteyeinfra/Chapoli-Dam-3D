@@ -117,103 +117,6 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
     <div className="glass-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Layer Toggles */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
-        {/* Layer A: Surrounding Terrain */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 0' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ color: 'var(--text-secondary)' }}>Ground</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button
-                className={`btn-icon ${wireframe ? 'active' : ''}`}
-                onClick={() => setWireframe(!wireframe)}
-                title="Show mesh grid lines"
-                style={{ width: 28, height: 28 }}
-              >
-                <span style={{ fontSize: 10, fontWeight: 700 }}>Grid</span>
-              </button>
-              <button
-                className={`btn-icon ${hillshade ? 'active' : ''}`}
-                onClick={() => setHillshade(!hillshade)}
-                title="Hill shading"
-                style={{ width: 28, height: 28 }}
-              >
-                <span style={{ fontSize: 10, fontWeight: 700 }}>Shade</span>
-              </button>
-              <button
-                className="btn-icon active"
-                disabled
-                title="Ground stays on so trees sit on the terrain"
-                style={{ width: 28, height: 28, opacity: 0.85, cursor: 'default' }}
-              >
-                <Eye size={14} />
-              </button>
-            </div>
-          </div>
-
-          {/* DTM Surface Selection Pill */}
-          {setDtmMode && (
-            <div style={{ padding: '6px 8px', background: 'rgba(15, 23, 42, 0.6)', borderRadius: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>Ground model</span>
-              <div style={{ display: 'grid', gridTemplateColumns: showF30 ? '1fr 1fr' : '1fr', gap: 4 }}>
-                <button
-                  onClick={() => setDtmMode('bathymetric')}
-                  style={{
-                    padding: '5px 6px',
-                    fontSize: 10,
-                    fontWeight: 600,
-                    borderRadius: 4,
-                    border: dtmMode === 'bathymetric' ? '1px solid var(--accent-cyan)' : '1px solid rgba(255,255,255,0.08)',
-                    background: dtmMode === 'bathymetric' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.03)',
-                    color: dtmMode === 'bathymetric' ? '#ffffff' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="Survey contours with the basin down to the 15.5 m deepest bed"
-                >
-                  Basin (default)
-                </button>
-                {showF30 && (
-                <button
-                  onClick={() => setDtmMode('f30_dtm')}
-                  style={{
-                    padding: '5px 6px',
-                    fontSize: 10,
-                    fontWeight: 600,
-                    borderRadius: 4,
-                    border: dtmMode === 'f30_dtm' ? '1px solid var(--accent-cyan)' : '1px solid rgba(255,255,255,0.08)',
-                    background: dtmMode === 'f30_dtm' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.03)',
-                    color: dtmMode === 'f30_dtm' ? '#ffffff' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="f-30 survey points (31-50 m)"
-                >
-                  f-30 survey
-                </button>
-                )}
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 4 }}>
-                <button
-                  onClick={() => setDtmMode('raw_fabdem')}
-                  style={{
-                    padding: '4px 6px',
-                    fontSize: 10,
-                    fontWeight: 600,
-                    borderRadius: 4,
-                    border: dtmMode === 'raw_fabdem' ? '1px solid var(--accent-cyan)' : '1px solid rgba(255,255,255,0.08)',
-                    background: dtmMode === 'raw_fabdem' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.03)',
-                    color: dtmMode === 'raw_fabdem' ? '#ffffff' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="Raw satellite terrain (reservoir flat at 38.25 m)"
-                >
-                  Raw satellite terrain
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
         {/* Layer B: Reservoir Water */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '4px 0' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -243,18 +146,6 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
           )}
         </div>
 
-        {/* Layer C: Present Reservoir Bed */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
-          <span style={{ color: 'var(--text-secondary)' }}>Reservoir bed</span>
-          <button
-            className={`btn-icon ${bedVisible ? 'active' : ''}`}
-            onClick={() => setBedVisible(!bedVisible)}
-            style={{ width: 28, height: 28 }}
-          >
-            {bedVisible ? <Eye size={14} /> : <EyeOff size={14} />}
-          </button>
-        </div>
-
         {/* Layer D: Earthen Dam Structure */}
         {setDamVisible && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
@@ -268,20 +159,6 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
               title="Show the dam"
             >
               {damVisible ? <Eye size={14} /> : <EyeOff size={14} />}
-            </button>
-          </div>
-        )}
-
-        {setDamScaleVisible && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
-            <span style={{ color: 'var(--text-secondary)' }}>Dam depth scale</span>
-            <button
-              className={`btn-icon ${damScaleVisible ? 'active' : ''}`}
-              onClick={() => setDamScaleVisible(!damScaleVisible)}
-              style={{ width: 28, height: 28 }}
-              title="Show the metre scale on the inner dam wall when the camera is nearby"
-            >
-              {damScaleVisible ? <Eye size={14} /> : <EyeOff size={14} />}
             </button>
           </div>
         )}
@@ -320,25 +197,10 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
           </div>
         )}
 
-        {/* Layers: DEM-derived tributaries and the dam's release outlets */}
-        {hydroControls && ([
-          ['Tributaries', hydroControls.tributariesVisible, hydroControls.setTributariesVisible,
-            'Drainage network'],
-          ['Outlets & release channels', hydroControls.outletsVisible, hydroControls.setOutletsVisible,
-            'River outlets and downstream channels']
-        ] as [string, boolean, (v: boolean) => void, string][]).map(([label, on, set, title]) => (
-          <div key={label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
-            <span style={{ color: 'var(--text-secondary)' }} title={title}>{label}</span>
-            <button className={`btn-icon ${on ? 'active' : ''}`} onClick={() => set(!on)} style={{ width: 28, height: 28 }} title={title}>
-              {on ? <Eye size={14} /> : <EyeOff size={14} />}
-            </button>
-          </div>
-        ))}
-
         {setKmlTributariesOn && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0 4px', borderTop: '1px solid var(--border-dim)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
             <span style={{ color: 'var(--text-secondary)' }} title="Channel network from the tributary KML">
-              🌊 Tributaries
+              Tributaries
             </span>
             <button
               className={`btn-icon ${kmlTributariesOn ? 'active' : ''}`}
@@ -466,6 +328,184 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
           )}
         </div>
 
+      </div>
+
+      {/* Silt Classification & Volume Legend */}
+      {siltVisible && (
+        <div style={{ background: 'rgba(15, 23, 42, 0.6)', padding: 10, borderRadius: 8, border: '1px solid var(--border-dim)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 600 }}>
+              <Palette size={13} color="var(--accent-amber)" />
+              <span>{siltVisualMode === 'classification' ? 'Silt classes' : 'Silt amount'}</span>
+            </div>
+          </div>
+  
+          {siltVisualMode === 'classification' ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, textAlign: 'center', fontSize: 9 }}>
+              <div style={{ background: 'rgba(34, 197, 94, 0.2)', border: '1px solid #22c55e', borderRadius: 4, padding: '3px 2px', color: '#86efac' }}>
+                <span style={{ fontWeight: 700 }}>Low</span>
+              </div>
+              <div style={{ background: 'rgba(234, 179, 8, 0.2)', border: '1px solid #eab308', borderRadius: 4, padding: '3px 2px', color: '#fde047' }}>
+                <span style={{ fontWeight: 700 }}>Moderate</span>
+              </div>
+              <div style={{ background: 'rgba(249, 115, 22, 0.2)', border: '1px solid #f97316', borderRadius: 4, padding: '3px 2px', color: '#fdba74' }}>
+                <span style={{ fontWeight: 700 }}>High</span>
+              </div>
+              <div style={{ background: 'rgba(239, 68, 68, 0.2)', border: '1px solid #ef4444', borderRadius: 4, padding: '3px 2px', color: '#fca5a5' }}>
+                <span style={{ fontWeight: 700 }}>Very high</span>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <div
+                style={{
+                  height: 10,
+                  borderRadius: 4,
+                  background: 'linear-gradient(to right, #ffffe5, #fe9929, #662506)'
+                }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: 4 }}>
+                <span>Less</span>
+                <span>More</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <details>
+        <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)' }}>More settings</summary>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12, paddingTop: 10 }}>
+        {/* Layer A: Surrounding Terrain */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Ground</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                className={`btn-icon ${wireframe ? 'active' : ''}`}
+                onClick={() => setWireframe(!wireframe)}
+                title="Show mesh grid lines"
+                style={{ width: 28, height: 28 }}
+              >
+                <span style={{ fontSize: 10, fontWeight: 700 }}>Grid</span>
+              </button>
+              <button
+                className={`btn-icon ${hillshade ? 'active' : ''}`}
+                onClick={() => setHillshade(!hillshade)}
+                title="Hill shading"
+                style={{ width: 28, height: 28 }}
+              >
+                <span style={{ fontSize: 10, fontWeight: 700 }}>Shade</span>
+              </button>
+            </div>
+          </div>
+
+          {/* DTM Surface Selection Pill */}
+          {setDtmMode && (
+            <div style={{ padding: '6px 8px', background: 'rgba(15, 23, 42, 0.6)', borderRadius: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>Ground model</span>
+              <div style={{ display: 'grid', gridTemplateColumns: showF30 ? '1fr 1fr' : '1fr', gap: 4 }}>
+                <button
+                  onClick={() => setDtmMode('bathymetric')}
+                  style={{
+                    padding: '5px 6px',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    borderRadius: 4,
+                    border: dtmMode === 'bathymetric' ? '1px solid var(--accent-cyan)' : '1px solid rgba(255,255,255,0.08)',
+                    background: dtmMode === 'bathymetric' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.03)',
+                    color: dtmMode === 'bathymetric' ? '#ffffff' : 'var(--text-muted)',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                  title="Survey contours with the basin down to the 15.5 m deepest bed"
+                >
+                  Basin (default)
+                </button>
+                {showF30 && (
+                <button
+                  onClick={() => setDtmMode('f30_dtm')}
+                  style={{
+                    padding: '5px 6px',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    borderRadius: 4,
+                    border: dtmMode === 'f30_dtm' ? '1px solid var(--accent-cyan)' : '1px solid rgba(255,255,255,0.08)',
+                    background: dtmMode === 'f30_dtm' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.03)',
+                    color: dtmMode === 'f30_dtm' ? '#ffffff' : 'var(--text-muted)',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                  title="f-30 survey points (31-50 m)"
+                >
+                  f-30 survey
+                </button>
+                )}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 4 }}>
+                <button
+                  onClick={() => setDtmMode('raw_fabdem')}
+                  style={{
+                    padding: '4px 6px',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    borderRadius: 4,
+                    border: dtmMode === 'raw_fabdem' ? '1px solid var(--accent-cyan)' : '1px solid rgba(255,255,255,0.08)',
+                    background: dtmMode === 'raw_fabdem' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.03)',
+                    color: dtmMode === 'raw_fabdem' ? '#ffffff' : 'var(--text-muted)',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                  title="Raw satellite terrain (reservoir flat at 38.25 m)"
+                >
+                  Raw satellite terrain
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Layer C: Present Reservoir Bed */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
+          <span style={{ color: 'var(--text-secondary)' }}>Reservoir bed</span>
+          <button
+            className={`btn-icon ${bedVisible ? 'active' : ''}`}
+            onClick={() => setBedVisible(!bedVisible)}
+            style={{ width: 28, height: 28 }}
+          >
+            {bedVisible ? <Eye size={14} /> : <EyeOff size={14} />}
+          </button>
+        </div>
+
+        {setDamScaleVisible && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Dam depth scale</span>
+            <button
+              className={`btn-icon ${damScaleVisible ? 'active' : ''}`}
+              onClick={() => setDamScaleVisible(!damScaleVisible)}
+              style={{ width: 28, height: 28 }}
+              title="Show the metre scale on the inner dam wall when the camera is nearby"
+            >
+              {damScaleVisible ? <Eye size={14} /> : <EyeOff size={14} />}
+            </button>
+          </div>
+        )}
+
+        {/* Layers: DEM-derived tributaries and the dam's release outlets */}
+        {hydroControls && ([
+          ['Drainage lines', hydroControls.tributariesVisible, hydroControls.setTributariesVisible,
+            'Drainage network'],
+          ['Outlets & release channels', hydroControls.outletsVisible, hydroControls.setOutletsVisible,
+            'River outlets and downstream channels']
+        ] as [string, boolean, (v: boolean) => void, string][]).map(([label, on, set, title]) => (
+          <div key={label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
+            <span style={{ color: 'var(--text-secondary)' }} title={title}>{label}</span>
+            <button className={`btn-icon ${on ? 'active' : ''}`} onClick={() => set(!on)} style={{ width: 28, height: 28 }} title={title}>
+              {on ? <Eye size={14} /> : <EyeOff size={14} />}
+            </button>
+          </div>
+        ))}
+
         {/* 1m Contours */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
           <span style={{ color: 'var(--text-secondary)' }}>Contour lines</span>
@@ -477,49 +517,6 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
             {contoursVisible ? <Eye size={14} /> : <EyeOff size={14} />}
           </button>
         </div>
-      </div>
-
-      {/* Silt Classification & Volume Legend */}
-      <div style={{ background: 'rgba(15, 23, 42, 0.6)', padding: 10, borderRadius: 8, border: '1px solid var(--border-dim)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 600 }}>
-            <Palette size={13} color="var(--accent-amber)" />
-            <span>{siltVisualMode === 'classification' ? 'Silt classes' : 'Silt amount'}</span>
-          </div>
-        </div>
-
-        {siltVisualMode === 'classification' ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, textAlign: 'center', fontSize: 9 }}>
-            <div style={{ background: 'rgba(34, 197, 94, 0.2)', border: '1px solid #22c55e', borderRadius: 4, padding: '3px 2px', color: '#86efac' }}>
-              <span style={{ fontWeight: 700 }}>Low</span>
-            </div>
-            <div style={{ background: 'rgba(234, 179, 8, 0.2)', border: '1px solid #eab308', borderRadius: 4, padding: '3px 2px', color: '#fde047' }}>
-              <span style={{ fontWeight: 700 }}>Moderate</span>
-            </div>
-            <div style={{ background: 'rgba(249, 115, 22, 0.2)', border: '1px solid #f97316', borderRadius: 4, padding: '3px 2px', color: '#fdba74' }}>
-              <span style={{ fontWeight: 700 }}>High</span>
-            </div>
-            <div style={{ background: 'rgba(239, 68, 68, 0.2)', border: '1px solid #ef4444', borderRadius: 4, padding: '3px 2px', color: '#fca5a5' }}>
-              <span style={{ fontWeight: 700 }}>Very high</span>
-            </div>
-          </div>
-        ) : (
-          <div>
-            <div
-              style={{
-                height: 10,
-                borderRadius: 4,
-                background: 'linear-gradient(to right, #ffffe5, #fe9929, #662506)'
-              }}
-            />
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: 4 }}>
-              <span>Less</span>
-              <span>More</span>
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* Hills height scale — unlocked */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
@@ -592,6 +589,8 @@ export const LayerControls: React.FC<LayerControlsProps> = ({
           onChange={(e) => setSectionCutX(parseFloat(e.target.value))}
         />
       </div>
+        </div>
+      </details>
     </div>
   );
 };

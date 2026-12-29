@@ -24,10 +24,11 @@
   button:hover,select:hover { border-color:var(--acc); }
   .chk { display:flex; gap:12px; flex-wrap:wrap; margin-top:6px; }
   .chk label { display:flex; align-items:center; gap:5px; color:var(--fg); cursor:pointer; }
-  #legend { bottom:14px; left:300px; width:260px; }
+  #legend { top:58px; right:14px; width:230px; }
+  #ctl { max-height:calc(100% - 28px); overflow-y:auto; box-sizing:border-box; }
   #bar { height:12px; border-radius:6px; margin:6px 0 3px; border:1px solid var(--line); }
   .lg { display:flex; justify-content:space-between; color:var(--mut); font-size:11.5px; }
-  #info { top:62px; right:14px; width:230px; }
+  #info { top:148px; right:14px; width:230px; }
   #back-to-twin { position:fixed; z-index:1000; top:14px; right:14px; padding:7px 12px; border-color:rgba(63,184,255,.55); background:linear-gradient(135deg,#075985,#0369a1); color:#fff; font-weight:650; box-shadow:0 4px 18px rgba(0,0,0,.4); }
   #back-to-twin:hover { background:linear-gradient(135deg,#0284c7,#075985); }
   #info b { color:var(--acc); font-weight:600; }
@@ -35,7 +36,7 @@
   #hover { bottom:14px; right:14px; min-width:210px; }
   #hover .big { font-size:22px; font-weight:600; color:var(--acc); }
   #note { position:absolute; bottom:6px; left:50%; transform:translateX(-50%); color:var(--mut); font-size:11px; opacity:.8; pointer-events:none; text-align:center; }
-  #north { position:absolute; top:150px; right:22px; width:36px; height:36px; border:1px solid var(--line); border-radius:50%; background:var(--panel); display:flex; align-items:center; justify-content:center; font-weight:700; color:var(--acc); }
+  #north { position:absolute; top:262px; right:22px; width:36px; height:36px; border:1px solid var(--line); border-radius:50%; background:var(--panel); display:flex; align-items:center; justify-content:center; font-weight:700; color:var(--acc); }
   #tip { position:absolute; display:none; transform:translate(-50%,-100%); margin-top:-14px; background:rgba(8,18,28,.96); border:1px solid var(--acc); border-radius:8px; padding:7px 11px; pointer-events:none; white-space:nowrap; box-shadow:0 4px 18px rgba(0,0,0,.5); }
   #tip .d { font-size:18px; font-weight:700; color:var(--acc); }
   #tip .c { font-size:11px; color:var(--mut); }
@@ -50,6 +51,9 @@
   .rng .sel { position:absolute; top:11px; height:4px; background:var(--acc); border-radius:2px; }
   #rv { font-size:20px; font-weight:700; color:var(--acc); text-align:center; }
   #stat { color:var(--mut); font-size:11.5px; text-align:center; margin-top:2px; }
+  #more { margin-top:10px; border-top:1px solid var(--line); padding-top:8px; }
+  #more summary { cursor:pointer; color:var(--mut); user-select:none; }
+  #more summary:hover { color:var(--fg); }
   .btns { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
   .btns button { padding:3px 8px; font-size:12px; }
   #mk { position:absolute; top:-3px; bottom:-3px; width:0; border-left:2px solid #fff; display:none; }
@@ -65,39 +69,39 @@
 <div id="ctl" class="panel">
   <div id="brand"><img src="/chapoli-logo.png" alt="Digital twin logo"><span>Pimpalgaon Joga Dam<br>Digital Twin</span></div>
   <h1>Water Depth — 3D</h1>
-  <div class="sub">Modelled depth at full level · drag = rotate, right-drag = pan, wheel = zoom</div>
+  <div class="sub">Estimated depth at full level — not a survey</div>
 
-  <div style="border-top:1px solid var(--line);margin:10px 0 6px;padding-top:8px;color:var(--mut)">Depth slicer (min – max)</div>
+  <div style="border-top:1px solid var(--line);margin:10px 0 6px;padding-top:8px;color:var(--mut)">Show depths between</div>
   <div id="rv">0.1 – 21 m</div>
   <div class="rng"><div class="track"></div><div class="sel" id="sel"></div>
     <input id="rmin" type="range" min="0.1" max="21" step="0.1" value="0.1">
     <input id="rmax" type="range" min="0.1" max="21" step="0.1" value="21"></div>
   <div id="stat"></div>
+  <div class="btns"><button id="p1"></button><button id="p2"></button><button id="p3"></button><button id="p4"></button><button id="pall">All</button></div>
+  <details id="more">
+    <summary>More settings</summary>
   <div class="row" style="margin-top:8px"><label>Outside range</label>
     <select id="mode"><option value="dim">Dim</option><option value="hide">Hide</option></select></div>
-  <div class="btns"><button id="p1"></button><button id="p2"></button><button id="p3"></button><button id="p4"></button><button id="pall">All</button></div>
-  <div style="border-top:1px solid var(--line);margin:10px 0 2px"></div>
   <div class="row"><label>Depth exaggeration <span id="exv" style="color:var(--acc)"></span></label><input id="exag" type="range" min="1" max="100" step="0.5" value="6"></div>
   <div class="row"><label>Smoothing</label><input id="smooth" type="range" min="0" max="6" step="1" value="2"></div>
   <div class="row"><label>Mesh detail</label>
-    <select id="res"><option value="1">High</option><option value="2" selected>Medium</option><option value="3">Low</option></select></div>
+    <select id="res"><option value="1" selected>High</option><option value="2">Medium</option><option value="3">Low</option></select></div>
   <div class="row"><label>Palette</label>
-    <select id="pal"><option value="orig">Original (green→red)</option><option value="blue">Bathymetry blue</option><option value="vir">Viridis</option></select></div>
+    <select id="pal"><option value="orig">Original (green→red)</option><option value="blue" selected>Bathymetry blue</option><option value="vir">Viridis</option></select></div>
   <div class="chk">
     <label><input type="checkbox" id="water" checked> Water surface</label>
-    <label><input type="checkbox" id="wire"> Wireframe</label>
+    <label><input type="checkbox" id="wire" checked> Wireframe</label>
     <label><input type="checkbox" id="spin"> Auto-rotate</label>
   </div>
+  </details>
   <div class="row" style="margin-top:12px"><button id="top">Top view</button><button id="side">Side view</button><button id="reset">Reset</button></div>
 </div>
 
 <div id="info" class="panel">
   <div><b>Full level:</b> 686.80 m (2253.3 ft)</div>
-  <div><b>Shoreline:</b> OSM outline + terrain flooded to FRL</div>
   <div><b>Water area:</b> 2656 ha</div>
-  <div><b>Depth range:</b> 0.1–21 m</div><div><b>In feet:</b> 0.3–68.9 ft</div>
-  <div><b>Extent:</b> <span id="ext"></span></div>
-  <div style="color:var(--mut);margin-top:6px;font-size:11.5px">SRTM terrain above the Feb 2000 water surface; the bed below it is modelled — not survey-grade bathymetry.</div>
+  <div><b>Depth range:</b> 0.1–21 m</div>
+  <div><b>In feet:</b> 0.3–68.9 ft</div>
 </div>
 <div id="north">N</div>
 
@@ -1212,7 +1216,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 host.appendChild(renderer.domElement);
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x0b1620);
-scene.fog=new THREE.Fog(0x0b1620,900,3200);
+scene.fog=new THREE.Fog(0x0b1620,2000,6000);
 const camera=new THREE.PerspectiveCamera(45,1,0.5,6000);
 const controls=new THREE.OrbitControls(camera,renderer.domElement);
 controls.enableDamping=true; controls.dampingFactor=.08; controls.maxPolarAngle=Math.PI*0.499;
@@ -1220,7 +1224,7 @@ scene.add(new THREE.HemisphereLight(0xcfe6ff,0x1a2430,.75));
 const sun=new THREE.DirectionalLight(0xffffff,.9); sun.position.set(80,140,60); scene.add(sun);
 const fill=new THREE.DirectionalLight(0x88aaff,.25); fill.position.set(-80,60,-90); scene.add(fill);
 
-let terrain=null, waterMesh=null, grid=null, base=null;
+let terrain=null, waterMesh=null, grid=null, base=null, apron=null;
 let W=0,H=0, depth=null, mask=null, widthM=0, heightM=0;
 const UNIT=10;               // 1 scene unit = 10 m
 const MASK_T=40;             // alpha threshold for "water"
@@ -1245,11 +1249,10 @@ img.onload=function(){
   const midLat=(BOUNDS.north+BOUNDS.south)/2*Math.PI/180;
   widthM =(BOUNDS.east-BOUNDS.west)*111320*Math.cos(midLat);
   heightM=(BOUNDS.north-BOUNDS.south)*110574;
-  $('ext').textContent=(widthM/1000).toFixed(2)+' × '+(heightM/1000).toFixed(2)+' km';
   buildTexture(); paintLegend();
   { const ext=Math.max(widthM,heightM), e0=Math.max(1,0.04*ext/DMAX);    // deepest point ≈ 4% of lake size
-    exag.max=Math.ceil(e0*4); exag.value=Math.round(e0*2)/2; exag.step=e0>20?1:0.5; }
-  build(); resetView(); animate();
+    exag.max=Math.ceil(e0*4); exag.step=e0>20?1:0.5; exag.value=35.5; }
+  build(); resetView(); introFlight(); animate();
 };
 img.src='data:image/png;base64,'+IMG_B64;
 
@@ -1353,16 +1356,50 @@ function build(){
   grid=new THREE.GridHelper(Math.max(widthM,heightM)/UNIT*1.6,24,0x2b4a63,0x1b3144);
   grid.position.y=-(DMAX/UNIT)*ex*1.08-0.5; scene.add(grid);
   terrain.userData={nx,ny,step,fin,sd,ex,sx,sz,cxo,czo};
+  buildApron(cxo,czo);
+}
+
+// Land colour all around the mapped square, so no empty background shows beside it
+function buildApron(hw,hd){
+  if(apron){ scene.remove(apron); apron.children.forEach(m=>{ m.geometry.dispose(); }); apron.children[0].material.dispose(); }
+  apron=new THREE.Group();
+  const FAR=5000, mat=new THREE.MeshStandardMaterial({color:new THREE.Color(LAND[0]/255,LAND[1]/255,LAND[2]/255),roughness:.85,metalness:0,fog:false});
+  [[-FAR,-hw,-FAR,FAR],[hw,FAR,-FAR,FAR],[-hw,hw,-FAR,-hd],[-hw,hw,hd,FAR]].forEach(([x0,x1,z0,z1])=>{
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(x1-x0,z1-z0),mat);
+    m.rotation.x=-Math.PI/2; m.position.set((x0+x1)/2,0,(z0+z1)/2); apron.add(m);
+  });
+  scene.add(apron);
 }
 
 // ---------- Interaction ----------
 function resetView(){
-  const R=Math.max(widthM,heightM)/UNIT;
-  camera.position.set(R*0.75,R*0.7,R*0.95); controls.target.set(0,-3,0); controls.update();
+  camera.position.set(93.7,17.3,189.2); controls.target.set(-50.3,-62,73.2); controls.update();
 }
 function topView(){ const R=Math.max(widthM,heightM)/UNIT; camera.position.set(0.001,R*1.8,0.001); controls.target.set(0,0,0); controls.update(); }
 function sideView(){ const R=Math.max(widthM,heightM)/UNIT; camera.position.set(0,-2+R*0.15,R*1.7); controls.target.set(0,-4,0); controls.update(); }
-$('reset').onclick=resetView; $('top').onclick=topView; $('side').onclick=sideView;
+// Opening move: start looking straight down, then glide to the default view. Any input stops it.
+let flight=0;
+function stopFlight(){ flight++; }
+function introFlight(){
+  const id=++flight;
+  const t1=controls.target.clone(), end=new THREE.Spherical().setFromVector3(camera.position.clone().sub(t1));
+  const t0=new THREE.Vector3(-97,0,72), start=new THREE.Spherical(923,0.001,Math.PI/2);
+  const s=new THREE.Spherical(), v=new THREE.Vector3(), HOLD=1200, MOVE=3200;
+  let began=null;
+  (function step(now){
+    if(id!==flight) return;
+    if(began===null&&now!==undefined) began=now;
+    const x=began===null?0:Math.min(1,Math.max(0,(now-began-HOLD)/MOVE));
+    const k=x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+    controls.target.lerpVectors(t0,t1,k);
+    s.set(start.radius*Math.pow(end.radius/start.radius,k), start.phi+(end.phi-start.phi)*k, start.theta+(end.theta-start.theta)*k);
+    camera.position.copy(controls.target).add(v.setFromSpherical(s));
+    controls.update();
+    if(x<1) requestAnimationFrame(step);
+  })();
+}
+['pointerdown','wheel'].forEach(n=>renderer.domElement.addEventListener(n,stopFlight,{capture:true,passive:true}));
+$('reset').onclick=()=>{ stopFlight(); resetView(); }; $('top').onclick=()=>{ stopFlight(); topView(); }; $('side').onclick=()=>{ stopFlight(); sideView(); };
 exag.oninput=build; smooth.oninput=build; res.onchange=build;
 pal.onchange=()=>{ paintLegend(); buildTexture(); };
 function updRange(src){

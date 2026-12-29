@@ -841,7 +841,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     scene.add(etLayer.group);
     etLayerRef.current = etLayer;
 
-    const bankErosion = new BankErosionLayer(data);
+    const bankErosion = new BankErosionLayer(data, (x, z) => terrainRef.current?.sceneYAt(x, z) ?? null);
     scene.add(bankErosion.group);
     bankErosionRef.current = bankErosion;
 

@@ -124,7 +124,9 @@ export const SpecsPanel: React.FC<SpecsPanelProps> = ({
         {waterDepthData && (
           <>
             <Row label="Satellite water area" value={`${waterDepthData.water.waterAreaHa.toFixed(1)} ha`} />
-            <Row label="Satellite mean / max depth" value={`${waterDepthData.depth.meanDepthM.toFixed(1)} / ${waterDepthData.depth.maxDepthM.toFixed(1)} m`} />
+            {liveTelemetry?.status !== 'WRD_DAILY_REPORT' && (
+              <Row label="Satellite mean / max depth" value={`${waterDepthData.depth.meanDepthM.toFixed(1)} / ${waterDepthData.depth.maxDepthM.toFixed(1)} m`} />
+            )}
             <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
               Older satellite map {waterDepthData.depth.imageDate} · not today’s WRD depth
             </div>

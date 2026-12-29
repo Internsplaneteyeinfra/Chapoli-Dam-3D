@@ -77,6 +77,8 @@ interface WaterToggleControlProps {
   depthScaleLabel?: string;
   /** Water-spread area shown when there is no satellite depth layer */
   areaHa?: number;
+  /** Lake area and storage at the level in view; replaces the saved satellite figures */
+  liveStats?: { areaHa: number; volumeMCM: number; todayDate: string | null };
   /** Channel-network KML pipes (Pimpalgaon) */
   kmlTributariesOn?: boolean;
   onToggleKmlTributaries?: (on: boolean) => void;
@@ -103,6 +105,7 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
   depthScalePresets = [1, 2, 3, 5],
   depthScaleLabel = 'Depth',
   areaHa,
+  liveStats,
   kmlTributariesOn,
   onToggleKmlTributaries,
   kmlLiveWaterOn,
@@ -185,7 +188,39 @@ export const WaterToggleControl: React.FC<WaterToggleControlProps> = ({
         strip={strip}
       />
 
-      {visible && water && depth && (
+      {visible && liveStats && (
+        <div
+          className="water-depth-summary"
+          style={{
+            background: 'rgba(8, 15, 30, 0.90)',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            borderRadius: 10,
+            padding: '6px 12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: 11,
+            color: 'var(--text-secondary)',
+            whiteSpace: 'nowrap'
+          }}
+          title="Estimate: average depth = storage ÷ lake area. Area and level come from the modelled lake bed, not a survey."
+        >
+          <span>{liveStats.todayDate ? `WRD ${liveStats.todayDate}` : 'What-if level'}</span>
+          <strong style={{ color: '#38bdf8' }}>{liveStats.areaHa.toFixed(0)} ha</strong>
+          {liveStats.areaHa > 0 && (
+            <span>
+              Avg depth <strong style={{ color: '#e2e8f0' }}>≈ {(liveStats.volumeMCM * 100 / liveStats.areaHa).toFixed(1)} m</strong>
+            </span>
+          )}
+          {surfaceLevel !== undefined && (
+            <span>
+              Level <strong style={{ color: '#e2e8f0' }}>{surfaceLevel.toFixed(2)} m</strong>
+            </span>
+          )}
+        </div>
+      )}
+
+      {visible && !liveStats && water && depth && (
         <div
           className="water-depth-summary"
           style={{

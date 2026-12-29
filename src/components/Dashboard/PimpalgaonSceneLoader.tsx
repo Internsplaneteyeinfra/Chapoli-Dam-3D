@@ -7,12 +7,15 @@ interface PimpalgaonSceneLoaderProps {
   phase: PimpalgaonLoadPhase;
   sceneReady?: boolean;
   onDone?: () => void;
+  /** Fired once the video is really moving, so heavy work can start behind it. */
+  onPlaying?: () => void;
 }
 
 export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
   phase,
   sceneReady = false,
-  onDone
+  onDone,
+  onPlaying
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playedOnceRef = useRef(false);
@@ -106,11 +109,13 @@ export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
   }, []);
 
   return (
-    <div className="pj-loader" role="status" aria-live="polite" aria-busy="true">
+    <div className="pj-loader" role="status" aria-label="Loading Pimpalgaon Joge Dam" aria-busy="true">
       <video
         ref={videoRef}
         className="pj-loader-video"
         src={loaderVideo}
+        poster="/pimpalgaon-loading-poster.jpg"
+        onPlaying={onPlaying}
         autoPlay
         muted
         playsInline

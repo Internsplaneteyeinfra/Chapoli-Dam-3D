@@ -47,6 +47,8 @@ export class TerrainMesh {
 
   // Reservoir Bed Mesh (Inside reservoir boundary)
   private bedGeometry: THREE.BufferGeometry;
+  /** Land beyond the mapped square, so the view has no empty sides. Scenery only, not survey data. */
+  private apronMesh: THREE.Mesh | null = null;
   private bedMaterial: THREE.MeshStandardMaterial;
   private bedMesh: THREE.Mesh;
 
@@ -325,6 +327,8 @@ export class TerrainMesh {
     this.bedMesh.visible = this.options.bedVisible !== false;
     this.group.add(this.bedMesh);
 
+    this.refreshApron();
+
     // No decorative shoreline LineLoop — keep tank boundary in GIS data only.
     // (Chapoli historically drew AuthoritativeShoreline; that stroke reads as an artificial outline.)
   }
@@ -462,6 +466,115 @@ export class TerrainMesh {
   /** Intentionally unused: tank.coords_local stays in data; never draw a decorative shoreline stroke. */
   private addBoundaryOutline() {
     return;
+  }
+
+  /**
+   * Rings of land running outward from the DEM's edge. The first ring shares the edge's height and
+   * colour; further out it settles to the average, with gentle relief, and fades into the haze.
+   */
+  private refreshApron() {
+    const w = this.data.dem.width;
+    const h = this.data.dem.height;
+    const pos = this.terrainGeometry.attributes.position;
+    const col = this.terrainGeometry.attributes.color;
+
+    // Boundary vertices in order round the grid, each with its outward direction
+    const edge: { i: number; dx: number; dz: number }[] = [];
+    const add = (c: number, r: number) => {
+      const i = r * w + c;
+      const east = Math.sign(pos.getX(r * w + w - 1) - pos.getX(r * w));
+      const south = Math.sign(pos.getZ((h - 1) * w + c) - pos.getZ(c));
+      edge.push({ i, dx: c === 0 ? -east : c === w - 1 ? east : 0, dz: r === 0 ? -south : r === h - 1 ? south : 0 });
+    };
+    for (let c = 0; c < w - 1; c++) add(c, 0);
+    for (let r = 0; r < h - 1; r++) add(w - 1, r);
+    for (let c = w - 1; c > 0; c--) add(c, h - 1);
+    for (let r = h - 1; r > 0; r--) add(0, r);
+
+    const n = edge.length;
+    let meanY = 0;
+    const mean = [0, 0, 0];
+    // Running total of edge heights, for averaging over a stretch of the boundary
+    const sumY = new Float64Array(n * 3 + 1);
+    for (let e = 0; e < n * 3; e++) sumY[e + 1] = sumY[e] + pos.getY(edge[e % n].i);
+    for (const { i } of edge) {
+      meanY += pos.getY(i) / n;
+      mean[0] += col.getX(i) / n;
+      mean[1] += col.getY(i) / n;
+      mean[2] += col.getZ(i) / n;
+    }
+
+    const span = Math.max(
+      Math.abs(pos.getX(w - 1) - pos.getX(0)),
+      Math.abs(pos.getZ((h - 1) * w) - pos.getZ(0))
+    );
+    // Smooth patches that depend only on map position, so nothing streaks outward from the edge
+    const hash = (x: number, z: number) => {
+      const v = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const noise = (x: number, z: number) => {
+      const xi = Math.floor(x), zi = Math.floor(z);
+      const fx = x - xi, fz = z - zi;
+      const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+      const top = hash(xi, zi) * (1 - u) + hash(xi + 1, zi) * u;
+      const bottom = hash(xi, zi + 1) * (1 - u) + hash(xi + 1, zi + 1) * u;
+      return (top * (1 - v) + bottom * v) * 2 - 1;
+    };
+    const smooth = (t: number) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
+
+    // Close together near the map, wider towards the horizon
+    const rings = [0];
+    for (let d = 0.006; d < 4; d = d * 1.09 + 0.004) rings.push(d);
+    rings.push(4);
+    const verts = new Float32Array(rings.length * n * 3);
+    const colors = new Float32Array(rings.length * n * 3);
+    rings.forEach((ring, k) => {
+      const out = ring * span;
+      const window = Math.min(Math.floor(n / 2) - 1, Math.round(ring * n * 0.8));
+      const blend = smooth(ring / 0.07);
+      const settle = smooth(ring / 0.5);
+      const relief = smooth(ring / 0.12) * (1 - smooth((ring - 1.2) / 1.6));
+      edge.forEach(({ i, dx, dz }, e) => {
+        const x = pos.getX(i) + dx * out;
+        const z = pos.getZ(i) + dz * out;
+        const nearby = (sumY[n + e + window + 1] - sumY[n + e - window]) / (window * 2 + 1);
+        const broad = noise(x / 900, z / 900);
+        const fine = noise(x / 260 + 31, z / 260 + 17);
+        const o = (k * n + e) * 3;
+        verts[o] = x;
+        verts[o + 1] = nearby * (1 - settle) + meanY * settle + (broad * 0.75 + fine * 0.25) * relief * span * 0.012;
+        verts[o + 2] = z;
+        const tone = 1 + (broad * 0.1 + fine * 0.09) * blend;
+        colors[o] = (col.getX(i) * (1 - blend) + mean[0] * blend) * tone;
+        colors[o + 1] = (col.getY(i) * (1 - blend) + mean[1] * blend) * tone;
+        colors[o + 2] = (col.getZ(i) * (1 - blend) + mean[2] * blend) * tone;
+      });
+    });
+
+    const index: number[] = [];
+    for (let k = 0; k < rings.length - 1; k++) {
+      for (let e = 0; e < n; e++) {
+        const a = k * n + e;
+        const b = k * n + ((e + 1) % n);
+        index.push(a, b, a + n, b, b + n, a + n);
+      }
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geom.setIndex(index);
+    geom.computeVertexNormals();
+
+    if (this.apronMesh) {
+      this.apronMesh.geometry.dispose();
+      this.apronMesh.geometry = geom;
+      return;
+    }
+    // Shares the terrain material, so hillshade and see-through modes apply to it too
+    this.apronMesh = new THREE.Mesh(geom, this.terrainMaterial);
+    this.apronMesh.name = 'SurroundingLandApron';
+    this.group.add(this.apronMesh);
   }
 
   public updateExaggeration(exaggeration: number) {
@@ -637,6 +750,7 @@ export class TerrainMesh {
     posAttrBed.needsUpdate = true;
     this.bedGeometry.computeVertexNormals();
     this.bedGeometry.computeBoundingSphere();
+    this.refreshApron();
   }
 
   /**
@@ -760,6 +874,7 @@ export class TerrainMesh {
   }
 
   public dispose() {
+    this.apronMesh?.geometry.dispose();
     this.terrainGeometry.dispose();
     this.terrainMaterial.dispose();
     this.bedGeometry.dispose();
