@@ -76,7 +76,9 @@ async function fetchStreamHistory(segment: TributarySegment, network: TributaryN
   return rows;
 }
 
-function StreamHistoryChart({ points, selectedDate, zoomDays }: { points: DailyStreamPoint[]; selectedDate: string; zoomDays: number | null }) {
+function StreamHistoryChart({ points, selectedDate, zoomDays, onSelectDate }: { points: DailyStreamPoint[]; selectedDate: string; zoomDays: number | null; onSelectDate: (date: string) => void }) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const W = 1000;
   const H = 300;
   const box = { x: 54, y: 14, w: 900, h: 230 };
@@ -97,9 +99,31 @@ function StreamHistoryChart({ points, selectedDate, zoomDays }: { points: DailyS
   const lower = visible.map((p, i) => p.qLo == null ? '' : `${xAt(i).toFixed(1)},${yQ(p.qLo).toFixed(1)}`).filter(Boolean).reverse();
   const band = upper.length > 1 && lower.length > 1 ? `${upper.join(' ')} L${lower.join(' L')} Z` : '';
   const selectedIndex = visible.findIndex((p) => p.date === selectedDate);
+  const hoveredIndex = hoverIndex != null && hoverIndex < visible.length ? hoverIndex : null;
+  const activeIndex = hoveredIndex ?? selectedIndex;
+  const activePoint = hoveredIndex == null ? null : visible[hoveredIndex];
+  const activeX = activeIndex >= 0 ? xAt(activeIndex) : null;
+  const tooltipX = activeX == null ? box.x + 10 : activeX > box.x + box.w - 205 ? activeX - 195 : activeX + 10;
   const tickIndices = [0, Math.floor((visible.length - 1) / 3), Math.floor(((visible.length - 1) * 2) / 3), Math.max(0, visible.length - 1)];
   return (
-    <svg className="nt-stream-history-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Selected joining stream daily discharge and rainfall history">
+    <svg
+      ref={svgRef}
+      className="nt-stream-history-svg"
+      viewBox={`0 0 ${W} ${H}`}
+      role="img"
+      aria-label="Selected joining stream daily discharge and rainfall history. Hover to inspect a date; click to select it."
+      onPointerMove={(event) => {
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (!rect || visible.length < 1) return;
+        const svgX = ((event.clientX - rect.left) / rect.width) * W;
+        const ratio = Math.max(0, Math.min(1, (svgX - box.x) / box.w));
+        setHoverIndex(Math.round(ratio * (visible.length - 1)));
+      }}
+      onPointerLeave={() => setHoverIndex(null)}
+      onClick={() => {
+        if (activePoint) onSelectDate(activePoint.date);
+      }}
+    >
       {[0, 0.25, 0.5, 0.75, 1].map((t) => (
         <g key={t}>
           <line x1={box.x} x2={box.x + box.w} y1={box.y + box.h * t} y2={box.y + box.h * t} className="nt-grid" />
@@ -112,8 +136,17 @@ function StreamHistoryChart({ points, selectedDate, zoomDays }: { points: DailyS
       ))}
       {band ? <path d={band} className="nt-q24-band" /> : null}
       <path d={line((p) => p.q)} className="nt-qnow" />
-      {selectedIndex >= 0 ? <line x1={xAt(selectedIndex)} x2={xAt(selectedIndex)} y1={box.y} y2={box.y + box.h} className="nt-cursor" /> : null}
-      {selectedIndex >= 0 && visible[selectedIndex]?.q != null ? <circle cx={xAt(selectedIndex)} cy={yQ(visible[selectedIndex].q!)} r="5" className="nt-hover-dot" /> : null}
+      {activeIndex >= 0 ? <line x1={xAt(activeIndex)} x2={xAt(activeIndex)} y1={box.y} y2={box.y + box.h} className="nt-cursor" /> : null}
+      {activeIndex >= 0 && visible[activeIndex]?.q != null ? <circle cx={xAt(activeIndex)} cy={yQ(visible[activeIndex].q!)} r="5" className="nt-hover-dot" /> : null}
+      {activePoint && activeX != null ? (
+        <g className="nt-chart-tooltip" pointerEvents="none">
+          <rect x={tooltipX} y={box.y + 10} width="185" height="84" rx="7" />
+          <text x={tooltipX + 10} y={box.y + 28} className="nt-chart-tooltip-date">{activePoint.date}</text>
+          <text x={tooltipX + 10} y={box.y + 47}>Q {activePoint.q == null ? '—' : `${activePoint.q.toFixed(3)} m³/s`}</text>
+          <text x={tooltipX + 10} y={box.y + 65}>Range {activePoint.qLo == null || activePoint.qHi == null ? '—' : `${activePoint.qLo.toFixed(3)}–${activePoint.qHi.toFixed(3)} m³/s`}</text>
+          <text x={tooltipX + 10} y={box.y + 82}>Rain {activePoint.rain == null ? '—' : `${activePoint.rain.toFixed(1)} mm/day`}</text>
+        </g>
+      ) : null}
       <rect x={box.x} y={box.y} width={box.w} height={box.h} className="nt-frame" />
       {tickIndices.map((i) => visible[i] ? <text key={`${visible[i].date}-${i}`} x={xAt(i)} y={H - 14} textAnchor={i === 0 ? 'start' : i === visible.length - 1 ? 'end' : 'middle'} className="nt-axis">{visible[i].date}</text> : null)}
       <text x={box.x} y={H - 1} className="nt-axis">Date</text>
@@ -216,7 +249,7 @@ export const PimpalgaonJoiningStreams: React.FC<Props> = ({ network, networkVisi
             {ZOOM_OPTIONS.map(([label, days]) => <button key={label} type="button" className={zoomDays === days ? 'on' : ''} onClick={() => setZoomDays(days)}>{label}</button>)}
           </div>
         </div>
-        {error ? <p className="nt-stream-error">{error}</p> : history.length ? <StreamHistoryChart points={history} selectedDate={selectedDate} zoomDays={zoomDays} /> : <div className="nt-stream-loading">{loading ? 'Loading historical discharge and rainfall…' : 'Select a stream to load its history.'}</div>}
+        {error ? <p className="nt-stream-error">{error}</p> : history.length ? <StreamHistoryChart points={history} selectedDate={selectedDate} zoomDays={zoomDays} onSelectDate={setSelectedDate} /> : <div className="nt-stream-loading">{loading ? 'Loading historical discharge and rainfall…' : 'Select a stream to load its history.'}</div>}
         <div className="nt-legend nt-stream-legend"><i className="lg-q" /> Daily discharge <i className="lg-q24" /> Model range <i className="lg-rain" /> Rainfall</div>
       </div>
       <p className="nt-stream-source">Source: Open-Meteo Flood and Archive APIs at the selected stream midpoint. Discharge is modelled grid data, not a stream gauge measurement. {network.stats.segments} joining stream lines loaded.</p>

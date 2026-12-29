@@ -122,6 +122,7 @@ export class SimulatorDamAnchor {
   private gateRoots: THREE.Object3D[] = [];
   private closedY: number[] = [];
   private states: GateRuntimeState[] = [];
+  private externalDischarge: Record<string, number> = {};
   private bays: BayFx[] = [];
   private simTime = 0;
   private pose = { x: 0, y: 0, z: 0, scale: 1, crestY: 0, dx: 0, dz: 0, ax: 0, az: 0 };
@@ -278,6 +279,23 @@ export class SimulatorDamAnchor {
     this.states[gateIndex].targetOpening_pct = Math.min(100, Math.max(0, pct));
   }
 
+  /** Apply the reservoir-stage discharge model used by the rest of the digital twin. */
+  public setHydraulicOverrides(states: Record<string, { q_m3s: number; opening_m: number; openingPct?: number }>): void {
+    this.externalDischarge = {};
+    for (let i = 0; i < this.states.length; i++) {
+      const gate = cfg.gates[i];
+      const hydraulic = states[`spillway_gate_${i + 1}`];
+      if (!hydraulic) continue;
+      this.externalDischarge[`spillway_gate_${i + 1}`] = Math.max(0, hydraulic.q_m3s);
+      this.states[i].targetOpening_pct = THREE.MathUtils.clamp(
+        hydraulic.openingPct ?? (hydraulic.opening_m / Math.max(0.001, gate.travel_m)) * 100,
+        0,
+        100
+      );
+    }
+    this.recomputeHydraulics();
+  }
+
   public getStates(): GateRuntimeState[] {
     return this.states.map((s) => ({ ...s }));
   }
@@ -325,6 +343,13 @@ export class SimulatorDamAnchor {
     const h = cfg.hydraulics;
     for (let i = 0; i < this.states.length; i++) {
       const g = cfg.gates[i];
+      const externalId = `spillway_gate_${i + 1}`;
+      if (Object.prototype.hasOwnProperty.call(this.externalDischarge, externalId)) {
+        this.states[i].discharge_m3s = this.externalDischarge[externalId];
+        this.states[i].regime = this.externalDischarge[externalId] > 0 ? 'free_flow' : 'closed';
+        this.states[i].message = 'Using the live dam-view spillway calculation';
+        continue;
+      }
       const r = computeGateDischarge({
         opening_m: this.states[i].lift_m,
         width_m: g.width_m,

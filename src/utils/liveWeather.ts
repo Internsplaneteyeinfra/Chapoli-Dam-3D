@@ -116,7 +116,8 @@ export type RainIntensity = 'none' | 'light' | 'moderate' | 'heavy';
 
 /** Rain intensity from the precipitation total reported for the preceding hour. */
 export const rainIntensityFor = (precipitationMm: number): RainIntensity => {
-  if (precipitationMm <= 0) return 'none';
+  // Below 0.1 mm is a model trace: it prints as 0.0 mm and is not rain on the ground
+  if (precipitationMm < 0.1) return 'none';
   if (precipitationMm < 2.5) return 'light';
   if (precipitationMm < 7.6) return 'moderate';
   return 'heavy';

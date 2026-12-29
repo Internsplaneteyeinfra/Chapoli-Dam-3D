@@ -3,6 +3,7 @@
 import { JALNETRA_HOST, JALNETRA_ORIGIN } from './evapotranspiration';
 
 export const BANK_EROSION_KML_URL = '/pimpalgaon-joga-reservoir.kml';
+const BANK_EROSION_SNAPSHOT_URL = '/pimpalgaon-bank-erosion.json';
 
 export interface BankErosionCategory {
   id: number;
@@ -39,10 +40,14 @@ export interface BankErosionPayload {
   kml_id: string;
   overlay: BankErosionOverlay;
   fetchedAt: string;
+  /** Last day of imagery, when the saved analysis states it. */
+  data_through?: string;
 }
 
 const CACHE_KEY = 'pj-bank-erosion-v1';
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+// JalNetra's 2016–2026 Landsat analysis is expensive and changes slowly.
+// Keep a completed result for 30 days so opening this layer does not rerun it daily.
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** The 10-year Landsat run takes several minutes on the server. */
 const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -134,7 +139,24 @@ export async function fetchBankErosion(): Promise<BankErosionPayload> {
   }
 }
 
+/**
+ * Result saved by scripts/fetch_pimpalgaon_bank_erosion.py and shipped with the site.
+ * The whole reservoir in one request exceeds JalNetra's 5-minute gateway limit.
+ */
+async function loadSnapshot(): Promise<BankErosionPayload | null> {
+  try {
+    const res = await fetch(BANK_EROSION_SNAPSHOT_URL, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const payload = (await res.json()) as BankErosionPayload;
+    return payload?.overlay?.imageUrl ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadBankErosion(force = false): Promise<BankErosionPayload> {
+  const snapshot = await loadSnapshot();
+  if (snapshot) return snapshot;
   if (!force) {
     const cached = readCache();
     if (cached) return cached;

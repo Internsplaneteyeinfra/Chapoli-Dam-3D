@@ -132,11 +132,11 @@ export interface ReservoirCanvasProps {
   /** Discharge per outlet id, m³/s; 0 stops that release animation */
   outletDischarge?: Record<string, number>;
   /** Calculated spillway-gate discharge used by the nappe layer */
-  spillwayDischarge?: Record<string, { q_m3s: number; opening_m: number }>;
+  spillwayDischarge?: Record<string, { q_m3s: number; opening_m: number; openingPct?: number }>;
+  /** Keep the dam-view gate panel and the shared spillway flow model in sync. */
+  onSpillwayOpeningChange?: (id: string, pct: number) => void;
   /** Called when Dam view is selected — parent can enable outlet release demo flow */
   onDamFocus?: () => void;
-  /** When set, the Dam view button opens this instead of moving the camera (Pimpalgaon dam simulator page) */
-  onOpenDamSimulator?: () => void;
   etPayload?: EtPayload | null;
   etVisible?: boolean;
   etPolygonsVisible?: boolean;
@@ -316,8 +316,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   outletsVisible = true,
   outletDischarge,
   spillwayDischarge,
+  onSpillwayOpeningChange,
   onDamFocus,
-  onOpenDamSimulator,
   etPayload = null,
   etVisible = false,
   etPolygonsVisible = true,
@@ -1232,6 +1232,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     }
     if (hydro && riverId && !applied.has(riverId)) hydro.setDischarge(riverId, spillQ);
     spillwayRef.current?.setDischarges(spillwayDischarge ?? {});
+    simulatorDamRef.current?.setHydraulicOverrides(spillwayDischarge ?? {});
     const dam = damRef.current;
     if (dam && spillwayDischarge) {
       for (const bay of dam.getSpillwayBays()) {
@@ -1827,6 +1828,20 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(mouse, cameraRef.current);
 
+    const stream = kmlTribRef.current?.pick(raycaster);
+    if (stream) {
+      kmlTribRef.current?.setHovered(stream.id);
+      const [lon, lat] = geoRef.current.localToWGS84(stream.point.x, stream.point.z);
+      setHoverInfo({
+        x: clientX - rect.left,
+        y: clientY - rect.top,
+        color: '#38bdf8',
+        text: `${stream.id} · order ${stream.order} · ${(stream.lengthM / 1000).toFixed(2)} km · ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E`
+      });
+      return;
+    }
+    kmlTribRef.current?.setHovered(null);
+
     const erosion = bankErosionRef.current?.pick(raycaster);
     if (erosion) {
       const c = erosion.category;
@@ -1883,6 +1898,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     hoverTimerRef.current = null;
     if (pointerBusyRef.current) {
       setHoverInfo(null);
+      kmlTribRef.current?.setHovered(null);
       return;
     }
     const { clientX, clientY } = event;
@@ -2372,6 +2388,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = null;
         setHoverInfo(null);
+        kmlTribRef.current?.setHovered(null);
       }}
     >
       {/* 3D Navigation Controls Stack (Compass + Zoom) */}
@@ -2501,7 +2518,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
               {liveWeather.ok
                 ? rainIntensityFor(liveWeather.precipitationMm) === 'none'
                   ? `${liveWeather.cloudCover}% cloud`
-                  : `${liveWeather.precipitationMm.toFixed(1)} mm in last hour`
+                  : `${liveWeather.precipitationMm.toFixed(1)} mm in last 15 min`
                 : 'Offline'}
             </span>
             {liveWeather.ok && nextHourEta && liveWeather.nextHourForecast && (
@@ -2649,7 +2666,11 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
             }}
             onSlider={(pct) => {
               setSimSlider(pct);
-              simulatorDamRef.current?.setTarget(simGate, pct);
+              const gate = simStates[simGate];
+              if (gate) {
+                simulatorDamRef.current?.setTarget(simGate, pct);
+                onSpillwayOpeningChange?.(`spillway_gate_${simGate + 1}`, pct);
+              }
             }}
           />
         </div>
@@ -2681,9 +2702,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
           { id: 'depth' as const, label: 'Basin Depth', action: setLowObliqueView, title: 'Low Oblique View (Inspecting Basin Depth)' },
           { id: 'side' as const, label: 'Side Profile', action: setSideView, title: 'Side Profile View (Dam Embankment)' },
           ...(data.dam_geometry
-            ? [onOpenDamSimulator
-              ? { id: 'dam' as const, label: 'Dam', action: onOpenDamSimulator, title: 'Open the Pimpalgaon Joge dam 3D engineering & spillway simulator' }
-              : { id: 'dam' as const, label: 'Dam', action: setDamView, title: 'Inspect earthfill embankment, riprap face and localized spillway' }]
+            ? [{ id: 'dam' as const, label: 'Dam', action: setDamView, title: 'Inspect the dam and operate its spillway gates' }]
             : [])
         ].map((preset) => {
           const isActive = activePreset === preset.id;

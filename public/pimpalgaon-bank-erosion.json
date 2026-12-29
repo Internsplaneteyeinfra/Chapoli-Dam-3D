@@ -1,0 +1,59 @@
+{
+  "start_year": 2016,
+  "end_year": 2026,
+  "satellite": "Landsat 8/9",
+  "resolution_m": 30,
+  "analysis_area_ha": 3431.06,
+  "categories": [
+    {
+      "id": 0,
+      "name": "No / Very Low Erosion",
+      "erosion_years_range": "0",
+      "color": "#90EE90",
+      "area_ha": 2285.29,
+      "percent": 66.6
+    },
+    {
+      "id": 1,
+      "name": "Low Erosion",
+      "erosion_years_range": "1-2",
+      "color": "#FFFF00",
+      "area_ha": 134.97,
+      "percent": 3.9
+    },
+    {
+      "id": 2,
+      "name": "Moderate Erosion",
+      "erosion_years_range": "3-4",
+      "color": "#FFA500",
+      "area_ha": 0.0,
+      "percent": 0.0
+    },
+    {
+      "id": 3,
+      "name": "High Erosion",
+      "erosion_years_range": "5-7",
+      "color": "#FF0000",
+      "area_ha": 0.0,
+      "percent": 0.0
+    },
+    {
+      "id": 4,
+      "name": "Very High Erosion",
+      "erosion_years_range": "8+",
+      "color": "#800000",
+      "area_ha": 0.0,
+      "percent": 0.0
+    }
+  ],
+  "kml_id": "Pimplegaon_bank_erosion.kml",
+  "overlay": {
+    "imageUrl": "/pimpalgaon-bank-erosion.png?v=2",
+    "north": 19.3718916,
+    "south": 19.29099048,
+    "east": 73.88493405,
+    "west": 73.80556832
+  },
+  "fetchedAt": "2026-12-29T00:00:00+05:30",
+  "data_through": "2026-08-20"
+}

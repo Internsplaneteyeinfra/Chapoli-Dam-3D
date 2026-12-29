@@ -110,14 +110,18 @@ export class DamEmbankment {
     const {
       topOfDam_m,
       crestWidth_m,
-      upstreamSlope,
-      downstreamSlope,
       northAbutmentLocal,
       southAbutmentLocal,
       spillwayCrest_m
     } = this.damGeom;
 
     const sy = (elev: number) => this.sceneY(elev);
+
+    // Some site files write slopes as text ("1:2.5 (stone revetment)"): take the run figure
+    const run = (value: unknown, fallback: number) =>
+      Number(/1\s*:\s*([\d.]+)/.exec(String(value))?.[1] ?? value) || fallback;
+    const upstreamSlope = run(this.damGeom.upstreamSlope, 2.5);
+    const downstreamSlope = run(this.damGeom.downstreamSlope, 2);
 
     // Vector along dam axis from North Abutment to South Abutment
     const pN = new THREE.Vector2(northAbutmentLocal[0], northAbutmentLocal[1]);

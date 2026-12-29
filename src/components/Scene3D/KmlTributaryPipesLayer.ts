@@ -17,7 +17,9 @@ function visualOrder(order: number): number {
 }
 
 function pipeRadius(order: number): number {
-  return 3.6 + visualOrder(order) * 2.2;
+  // Keep the network as a readable channel trace at the dam close-up scale.
+  // The old 6–21 m radii merged adjacent tributaries into broad coloured slabs.
+  return 0.55 + visualOrder(order) * 0.3;
 }
 
 /** Same palette as the KML LineStyle (Strahler order). */
@@ -135,7 +137,10 @@ export class KmlTributaryPipesLayer {
   private arrowMesh: THREE.Mesh | null = null;
   private arrowMat: THREE.ShaderMaterial | null = null;
   private arrowTex: THREE.CanvasTexture | null = null;
-  private draped: { order: number; color: [number, number, number]; pts: THREE.Vector3[]; lengthM: number }[] = [];
+  private draped: { id: string; order: number; color: [number, number, number]; pts: THREE.Vector3[]; lengthM: number }[] = [];
+  private pipeRanges: Array<{ start: number; end: number; stream: { id: string; order: number; lengthM: number; color: [number, number, number] } }> = [];
+  private hoveredId: string | null = null;
+  private hoverMeshes: THREE.Mesh[] = [];
   private lookDir = new THREE.Vector3();
 
   constructor(payload: TributaryNetworkPayload, terrain: TerrainMesh, options: KmlTributaryPipesOptions) {
@@ -173,13 +178,12 @@ export class KmlTributaryPipesLayer {
       const flush = () => {
         this.simplify(run);
         if (run.length >= 2) {
-          let lengthM = 0;
-          for (let i = 1; i < run.length; i++) lengthM += run[i].distanceTo(run[i - 1]);
           this.draped.push({
+            id: seg.id,
             order: seg.order,
             color: seg.color ?? colorForOrder(seg.order),
             pts: run,
-            lengthM
+            lengthM: seg.lengthM
           });
         }
         run = [];
@@ -207,6 +211,9 @@ export class KmlTributaryPipesLayer {
   }
 
   private rebuildMeshes() {
+    this.clearHoverMeshes();
+    this.hoveredId = null;
+    this.pipeRanges = [];
     if (this.pipeMesh) {
       this.group.remove(this.pipeMesh);
       this.pipeMesh.geometry.dispose();
@@ -226,6 +233,7 @@ export class KmlTributaryPipesLayer {
 
     const pipeGeos: THREE.BufferGeometry[] = [];
     const ribbonGeos: THREE.BufferGeometry[] = [];
+    let triangleOffset = 0;
 
     for (const seg of this.draped) {
       if (seg.pts.length < 2) continue;
@@ -233,6 +241,13 @@ export class KmlTributaryPipesLayer {
       const tubular = Math.max(6, Math.min(48, seg.pts.length * 2));
       const r = pipeRadius(seg.order);
       const pipe = new THREE.TubeGeometry(curve, tubular, r, 12, false);
+      const triangleCount = (pipe.index?.count ?? 0) / 3;
+      this.pipeRanges.push({
+        start: triangleOffset,
+        end: triangleOffset + triangleCount,
+        stream: { id: seg.id, order: seg.order, lengthM: seg.lengthM, color: seg.color }
+      });
+      triangleOffset += triangleCount;
       const nVert = pipe.attributes.position.count;
       const col = new Float32Array(nVert * 3);
       const tint = new THREE.Color().setRGB(seg.color[0], seg.color[1], seg.color[2], THREE.SRGBColorSpace);
@@ -353,6 +368,45 @@ export class KmlTributaryPipesLayer {
 
   public setVisible(visible: boolean) {
     this.group.visible = visible;
+    if (!visible) this.setHovered(null);
+  }
+
+  public pick(raycaster: THREE.Raycaster): { id: string; order: number; lengthM: number; color: [number, number, number]; point: THREE.Vector3 } | null {
+    if (!this.group.visible || !this.pipeMesh?.visible) return null;
+    const hit = raycaster.intersectObject(this.pipeMesh, false)[0];
+    if (!hit || hit.faceIndex == null) return null;
+    const range = this.pipeRanges.find((item) => hit.faceIndex! >= item.start && hit.faceIndex! < item.end);
+    if (!range) return null;
+    return { ...range.stream, point: hit.point };
+  }
+
+  public setHovered(id: string | null) {
+    if (id === this.hoveredId) return;
+    this.clearHoverMeshes();
+    this.hoveredId = id;
+    if (!id || !this.group.visible) return;
+    const streams = this.draped.filter((seg) => seg.id === id);
+    for (const seg of streams) {
+      if (seg.pts.length < 2) continue;
+      const curve = new THREE.CatmullRomCurve3(seg.pts, false, 'catmullrom', 0.15);
+      const mesh = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, Math.max(6, Math.min(48, seg.pts.length * 2)), pipeRadius(seg.order) + 0.65, 12, false),
+        new THREE.MeshBasicMaterial({ color: 0xe8fbff, transparent: true, opacity: 0.95, depthWrite: false })
+      );
+      mesh.renderOrder = 20;
+      mesh.userData.streamHover = true;
+      this.hoverMeshes.push(mesh);
+      this.group.add(mesh);
+    }
+  }
+
+  private clearHoverMeshes() {
+    for (const mesh of this.hoverMeshes) {
+      this.group.remove(mesh);
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.hoverMeshes = [];
   }
 
   public setVerticalExaggeration(ve: number) {
@@ -380,6 +434,7 @@ export class KmlTributaryPipesLayer {
   }
 
   public dispose() {
+    this.clearHoverMeshes();
     this.pipeMesh?.geometry.dispose();
     this.pipeMat?.dispose();
     this.arrowMesh?.geometry.dispose();

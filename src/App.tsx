@@ -127,7 +127,7 @@ const pimpalgaonBoot: Promise<PimpalgaonBundle> | null =
 
 const getWeatherEmoji = (weather: LiveWeather | null): string => {
   if (!weather || !weather.ok) return '🌦️';
-  if (weather.precipitationMm > 0) {
+  if (weather.precipitationMm >= 0.1) {
     if (weather.precipitationMm >= 7.6) return '⛈️';
     if (weather.precipitationMm >= 2.5) return '🌧️';
     return '🌦️';
@@ -452,32 +452,6 @@ export const App: React.FC = () => {
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [isDepthBathymetryOpen, setIsDepthBathymetryOpen] = useState<boolean>(false);
   const [isDepthChartOpen, setIsDepthChartOpen] = useState<boolean>(false);
-  const [isDamSimulatorOpen, setIsDamSimulatorOpen] = useState<boolean>(false);
-  const damSimFrameRef = useRef<HTMLIFrameElement | null>(null);
-
-  useEffect(() => {
-    if (!isDamSimulatorOpen || !wrdLive?.liveStorage_MCM) return;
-    const win = damSimFrameRef.current?.contentWindow;
-    if (!win) return;
-    const obs = wrdLive.lastObservation || '';
-    const dm = obs.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
-    const tm = obs.match(/(\d{1,2}:\d{2}\s*[AP]M)/i);
-    win.postMessage(
-      {
-        type: 'wrd-live',
-        row: {
-          todayLive_mcm: wrdLive.liveStorage_MCM,
-          todayGross_mcm: wrdLive.reportedStorage_MCM,
-          designedLive_mcm: wrdLive.designedLive_MCM ?? 110.15,
-          designedGross_mcm: wrdLive.designedGross_MCM ?? 235.34,
-          todayLivePercent: wrdLive.livePercent,
-          date: dm?.[1] ?? '',
-          time: tm?.[1] ?? ''
-        }
-      },
-      window.location.origin
-    );
-  }, [isDamSimulatorOpen, wrdLive]);
   const [twinGlassOpen, setTwinGlassOpen] = useState<boolean>(false);
   const [etOpen, setEtOpen] = useState(false);
   const [etPayload, setEtPayload] = useState<EtPayload | null>(() => cachedEvapotranspiration());
@@ -623,7 +597,8 @@ export const App: React.FC = () => {
   const spillwayGateState = useMemo(() => {
     const spill = data.dam_geometry?.spillway;
     if (siteId !== 'pimpalgaon' || !spill?.gates) return [];
-    const n = Math.max(1, Math.min(10, spill.gates));
+    // The embedded spillway GLB and the dam-view panel contain five operable gates.
+    const n = Math.max(1, Math.min(5, spill.gates));
     const pier = spill.pierWidth_m || 2.4;
     const span = Math.max(40, Math.min(180, spill.chainageTo_m - spill.chainageFrom_m));
     const width = Math.max(5, (span - pier * (n + 1)) / n);
@@ -646,13 +621,13 @@ export const App: React.FC = () => {
         minOpening_m: 0.04,
         submergenceLimit: 0.7
       });
-      return { id, label: `G${i + 1}`, openingPct, q_m3s: r.Q_m3s, opening_m };
+      return { id, label: `Gate ${i + 1}`, openingPct, q_m3s: r.Q_m3s, opening_m };
     });
   }, [siteId, data.dam_geometry, spillwayOpening, waterLevel, data.baseline_specs]);
 
   const spillwayDischarge = useMemo(() => {
-    const out: Record<string, { q_m3s: number; opening_m: number }> = {};
-    for (const g of spillwayGateState) out[g.id] = { q_m3s: g.q_m3s, opening_m: g.opening_m };
+    const out: Record<string, { q_m3s: number; opening_m: number; openingPct: number }> = {};
+    for (const g of spillwayGateState) out[g.id] = { q_m3s: g.q_m3s, opening_m: g.opening_m, openingPct: g.openingPct };
     return out;
   }, [spillwayGateState]);
 
@@ -696,7 +671,8 @@ export const App: React.FC = () => {
       ? {
           temperatureC: nadiClimate.temperatureC,
           cloudCover: liveWeather?.cloudCover ?? 0,
-          precipitationMm: nadiClimate.rainNowMmH,
+          // Same current reading that drives the 3D rain, so card and scene always agree
+          precipitationMm: liveWeather?.precipitationMm ?? 0,
           weatherCode: liveWeather?.weatherCode ?? 0,
           isDay: liveWeather?.isDay ?? true,
           windSpeedKmh: nadiClimate.windKmh,
@@ -887,51 +863,6 @@ export const App: React.FC = () => {
           />
         </div>
       )}
-      {isDamSimulatorOpen && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 2000, background: '#0b111a', animation: 'depthBathymetryEnter 220ms cubic-bezier(0.2, 0.75, 0.25, 1) both' }}>
-          <style>{'@keyframes depthBathymetryEnter { from { opacity: 0; transform: translateY(8px) scale(0.995); } to { opacity: 1; transform: translateY(0) scale(1); } }'}</style>
-          <iframe
-            ref={damSimFrameRef}
-            title="Pimpalgaon Joge Dam 3D Engineering Simulator"
-            src="/pimpalgaon-dam-simulator.html"
-            style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
-            onLoad={() => {
-              const tel = wrdLiveRef.current;
-              if (!tel?.liveStorage_MCM || !damSimFrameRef.current?.contentWindow) return;
-              const obs = tel.lastObservation || '';
-              const dm = obs.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
-              const tm = obs.match(/(\d{1,2}:\d{2}\s*[AP]M)/i);
-              damSimFrameRef.current.contentWindow.postMessage(
-                {
-                  type: 'wrd-live',
-                  row: {
-                    todayLive_mcm: tel.liveStorage_MCM,
-                    todayGross_mcm: tel.reportedStorage_MCM,
-                    designedLive_mcm: tel.designedLive_MCM ?? 110.15,
-                    designedGross_mcm: tel.designedGross_MCM ?? 235.34,
-                    todayLivePercent: tel.livePercent,
-                    date: dm?.[1] ?? '',
-                    time: tm?.[1] ?? ''
-                  }
-                },
-                window.location.origin
-              );
-            }}
-          />
-          <button
-            onClick={() => setIsDamSimulatorOpen(false)}
-            title="Close the dam simulator and return to the digital twin"
-            style={{
-              position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 1,
-              height: 34, padding: '0 14px', fontSize: 12, fontWeight: 600, borderRadius: 8,
-              border: '1px solid rgba(56, 189, 248, 0.4)', background: 'rgba(8, 14, 28, 0.88)', color: '#e0f2fe',
-              cursor: 'pointer', backdropFilter: 'blur(12px)', boxShadow: '0 4px 18px rgba(0, 0, 0, 0.45)'
-            }}
-          >
-            ✕ Back to twin
-          </button>
-        </div>
-      )}
       {/* Main Workspace: 3D Viewport + Engineering Sidebars */}
       <div className="workspace-shell" style={{ flex: 1, position: 'relative', display: 'flex', overflow: 'hidden' }}>
         {/* Three.js Interactive 3D Canvas */}
@@ -1021,6 +952,9 @@ export const App: React.FC = () => {
             outletsVisible={outletsVisible}
             outletDischarge={outletDischarge}
             spillwayDischarge={spillwayDischarge}
+            onSpillwayOpeningChange={(id, pct) =>
+              setSpillwayOpening((prev) => ({ ...prev, [id]: Math.min(100, Math.max(0, pct)) }))
+            }
             onDamFocus={
               siteId === 'pimpalgaon'
                 ? () => {
@@ -1031,7 +965,6 @@ export const App: React.FC = () => {
                 : undefined
             }
             hudLayout={siteId === 'pimpalgaon' ? 'pimpalgaon' : 'default'}
-            onOpenDamSimulator={siteId === 'pimpalgaon' ? () => setIsDamSimulatorOpen(true) : undefined}
             etPayload={siteId === 'pimpalgaon' && etOpen ? etPayload : null}
             etVisible={siteId === 'pimpalgaon' && etOpen}
             bankErosionPayload={siteId === 'pimpalgaon' ? bankErosionPayload : null}
@@ -1783,7 +1716,7 @@ export const App: React.FC = () => {
                       {displayWeather.ok
                         ? rainIntensityFor(displayWeather.precipitationMm) === 'none'
                           ? `${displayWeather.cloudCover}% cloud cover`
-                          : `${displayWeather.precipitationMm.toFixed(1)} mm in last hour`
+                          : `${displayWeather.precipitationMm.toFixed(1)} mm in last 15 min`
                         : 'Telemetry offline'}
                     </span>
                   </div>

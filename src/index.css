@@ -1847,6 +1847,10 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .nt-stream-history-svg .nt-rain-bar { fill: #a78bfa; opacity: .5; }
 .nt-stream-history-svg .nt-cursor { stroke: #fbbf24; stroke-width: 1.5; stroke-dasharray: 5 4; }
 .nt-stream-history-svg .nt-hover-dot { fill: #fbbf24; stroke: #10232d; stroke-width: 2; }
+.nt-stream-history-svg { cursor: crosshair; touch-action: pan-y; }
+.nt-stream-history-svg .nt-chart-tooltip rect { fill: #071722; stroke: #56c8f0; stroke-width: 1; opacity: .96; }
+.nt-stream-history-svg .nt-chart-tooltip text { fill: #d8f3ff; font-size: 11px; font-weight: 600; }
+.nt-stream-history-svg .nt-chart-tooltip .nt-chart-tooltip-date { fill: #7dd3fc; font-size: 12px; font-weight: 800; }
 .nt-stream-legend { display: flex; align-items: center; gap: 8px; color: #b7cbd4; font-size: 11px; }
 .nt-stream-source, .nt-stream-loading, .nt-stream-error { margin: 0; color: #9db5c0; font-size: 11px; }
 .nt-stream-error { color: #fca5a5; }

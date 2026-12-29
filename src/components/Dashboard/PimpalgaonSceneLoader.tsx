@@ -10,6 +10,7 @@ interface PimpalgaonSceneLoaderProps {
 }
 
 export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
+  phase,
   sceneReady = false,
   onDone
 }) => {
@@ -23,12 +24,20 @@ export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
   onDoneRef.current = onDone;
 
   useEffect(() => {
-    if (doneRef.current) return;
-    if (sceneReady && playedOnceRef.current) {
+    if (doneRef.current || phase !== 'scene') return;
+    // Do not let autoplay policy or a late WebGL ready event hold the whole app
+    // behind the intro. The scene keeps rendering underneath the short fade.
+    if (sceneReady) {
       doneRef.current = true;
       onDoneRef.current?.();
+      return;
     }
-  }, [sceneReady]);
+    const revealTimer = window.setTimeout(() => {
+      doneRef.current = true;
+      onDoneRef.current?.();
+    }, 5000);
+    return () => window.clearTimeout(revealTimer);
+  }, [phase, sceneReady]);
 
   useEffect(() => {
     const el = videoRef.current;

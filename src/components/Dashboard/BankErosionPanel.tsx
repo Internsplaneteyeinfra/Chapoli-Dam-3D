@@ -37,7 +37,7 @@ export const BankErosionPanel: React.FC<BankErosionPanelProps> = ({ payload, loa
               : 'Landsat 8/9 · 2016–2026 · JalNetra'}
           </span>
         </div>
-        <button type="button" onClick={onRefresh} disabled={loading} title="Re-run the JalNetra analysis" aria-label="Refresh">
+        <button type="button" onClick={onRefresh} disabled={loading} title="Reload the analysis" aria-label="Refresh">
           <RefreshCw size={13} className={loading ? 'spin' : undefined} />
         </button>
         <button type="button" onClick={onClose} title="Hide bank erosion" aria-label="Close">
@@ -70,7 +70,9 @@ export const BankErosionPanel: React.FC<BankErosionPanelProps> = ({ payload, loa
             ))}
           </ul>
           <p className="bank-erosion-foot">
-            Analysis area {payload.analysis_area_ha.toFixed(1)} ha · hover the map for class values
+            Analysis area {payload.analysis_area_ha.toFixed(1)} ha · {payload.data_through ? 'data to' : 'analysed'}{' '}
+            {new Date(payload.data_through ?? payload.fetchedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} ·
+            hover the map for class values
           </p>
         </>
       ) : null}

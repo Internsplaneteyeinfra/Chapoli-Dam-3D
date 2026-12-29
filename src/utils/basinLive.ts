@@ -1,5 +1,7 @@
 /** Open-Meteo weather + GloFAS river discharge for the Pimpalgaon reach. */
 
+import { addDays, dayIST, loadDischarge } from './nadiDischarge';
+
 /** Same upstream GloFAS cell NADITWIN uses for Pimpalgaon Joga. */
 export const PIMPALGAON_RIVER = { lat: 19.325005, lon: 73.875015 };
 
@@ -319,6 +321,17 @@ function climateFromNadi(
 
 let nadiCache: { at: number; key: string; value: GlofasReach } | null = null;
 
+/** Position of every 10 m station, needed to pick its GloFAS cell. */
+let stationPos: { lat: number[]; lon: number[] } | null = null;
+
+async function stationPositions(): Promise<{ lat: number[]; lon: number[] } | null> {
+  if (!stationPos) {
+    const st = (await nadiJson(NADITWIN_PATHS.stations)) as Record<string, unknown> | null;
+    if (st) stationPos = { lat: numList(st.lat), lon: numList(st.lon) };
+  }
+  return stationPos;
+}
+
 export function qAtChainage(feed: GlofasReach | null | undefined, chainageM: number): number {
   const qs = feed?.qAlong;
   const ch = feed?.chainageM;
@@ -374,19 +387,23 @@ export async function fetchNadiTwinReach(opts?: { at?: string }): Promise<Glofas
   }> = Array.isArray(json.segments) ? (json.segments as typeof segs) : [];
   const first = segs[0];
   const last = segs[segs.length - 1];
-  const qAlong = numList(st.q);
-  const q24Along = numList(st.q24);
-  const q72Along = numList(st.q72);
-  const peakAlong = numList(st.q_peak72);
   const chainageM = numList(st.chainage_m);
-  const qOutlet =
-    asQ(qAlong[qAlong.length - 1]) ??
-    asQ(last?.q_now) ??
-    asQ((json.outlet_check as { model_outlet_m3s?: number } | undefined)?.model_outlet_m3s);
-  const qUp =
-    asQ((first as { components?: { upstream_inflow?: number } } | undefined)?.components?.upstream_inflow) ??
-    asQ(qAlong[0]) ??
-    asQ(first?.q_now);
+  stationPos = { lat: numList(st.lat), lon: numList(st.lon) };
+  const today = dayIST(new Date(stamp));
+  const flow = await loadDischarge(stationPos.lat, stationPos.lon, today, addDays(today, 3));
+  const n = stationPos.lat.length;
+  const along = (offset: number, band: 'q' | 'lo' | 'hi' = 'q') =>
+    flow ? Array.from({ length: n }, (_, i) => flow.onDay(i, addDays(today, offset), band)) : [];
+  const qAlong = along(0);
+  const q24Along = along(1);
+  const q72Along = along(3);
+  const peakAlong = flow
+    ? Array.from({ length: n }, (_, i) =>
+        Math.max(...[0, 1, 2, 3].map((d) => flow.onDay(i, addDays(today, d))).filter(Number.isFinite))
+      )
+    : [];
+  const qUp = asQ(qAlong[0]);
+  const qOutlet = asQ(qAlong[qAlong.length - 1]);
   const qNow = qUp ?? qOutlet;
   if (qNow == null) {
     if (nadiCache?.key === cacheKey && nadiCache.value.ok && Date.now() - nadiCache.at <= 120_000) {
@@ -394,20 +411,18 @@ export async function fetchNadiTwinReach(opts?: { at?: string }): Promise<Glofas
     }
     return empty;
   }
-  const f24 = last?.forecast?.['24'] ?? first?.forecast?.['24'];
-  const f72 = last?.forecast?.['72'] ?? first?.forecast?.['72'];
-  const peaks = segs.map((s) => asQ(s.q_peak_72h_median)).filter((v): v is number => v != null);
+  const tail = (values: number[]) => asQ(values[values.length - 1]);
   const value: GlofasReach = {
     ok: true,
     fetchedAt: stamp,
     qNow,
-    q24: asQ(q24Along[q24Along.length - 1]) ?? asQ(f24?.p50) ?? qNow,
-    q72: asQ(q72Along[q72Along.length - 1]) ?? asQ(f72?.p50) ?? qNow,
-    peak72: asQ(peakAlong[peakAlong.length - 1]) ?? (peaks.length ? Math.max(...peaks) : qNow),
-    p10_24: asQ(f24?.p10),
-    p90_24: asQ(f24?.p90),
-    p10_72: asQ(f72?.p10),
-    p90_72: asQ(f72?.p90),
+    q24: tail(q24Along) ?? qNow,
+    q72: tail(q72Along) ?? qNow,
+    peak72: tail(peakAlong) ?? qNow,
+    p10_24: tail(along(1, 'lo')),
+    p90_24: tail(along(1, 'hi')),
+    p10_72: tail(along(3, 'lo')),
+    p90_72: tail(along(3, 'hi')),
     members: 51,
     source: at ? 'historic' : 'live',
     climate: climateFromNadi(json.weather as Record<string, unknown> | undefined, stamp, at ? 'historic' : 'live'),
@@ -423,10 +438,10 @@ export async function fetchNadiTwinReach(opts?: { at?: string }): Promise<Glofas
     velAlong: numList(st.velocity_ms),
     marginAlong: numList(st.margin_m),
     rainAlong: numList(st.rain_now_mmh),
-    q24p10Along: numList(st.q24_p10),
-    q24p90Along: numList(st.q24_p90),
-    q72p10Along: numList(st.q72_p10),
-    q72p90Along: numList(st.q72_p90),
+    q24p10Along: along(1, 'lo'),
+    q24p90Along: along(1, 'hi'),
+    q72p10Along: along(3, 'lo'),
+    q72p90Along: along(3, 'hi'),
     qUp,
     qOutlet
   };
@@ -629,7 +644,48 @@ export async function fetchNadiHydroSeries(opts: {
   const path = parts[0] + '&' + parts.slice(1).join('&').replace(/&&+/g, '&');
   const json = (await nadiJson(path)) as Record<string, unknown> | null;
   if (!json || (!Array.isArray(json.times) && !json.forecast)) return [];
+  await applyDischarge(json, opts.i0 ?? 0, opts.i1 ?? 1984);
   return hydroPointsFromNadi(json, opts.window);
+}
+
+/** Swap the API's modelled discharge for the GloFAS values, averaged over stations i0…i1. */
+async function applyDischarge(json: Record<string, unknown>, i0: number, i1: number): Promise<void> {
+  const times = Array.isArray(json.times) ? json.times.map(String) : [];
+  const fc = json.forecast as Record<string, unknown> | undefined;
+  const fcTimes = Array.isArray(fc?.times) ? (fc.times as unknown[]).map(String) : [];
+  const all = [...times, ...fcTimes].map(parseNadiTime).filter(Number.isFinite);
+  const pos = await stationPositions();
+  const flow =
+    pos && all.length
+      ? await loadDischarge(
+          pos.lat,
+          pos.lon,
+          addDays(dayIST(Math.min(...all)), -1),
+          addDays(dayIST(Math.max(...all)), 1)
+        )
+      : null;
+  const daily = json.agg === 'daily' || Number(json.step_h) >= 24;
+  const series = (stamps: string[], band: 'q' | 'lo' | 'hi' = 'q') =>
+    stamps.map((s) => {
+      if (!flow) return NaN;
+      const ms = parseNadiTime(s);
+      let sum = 0;
+      let count = 0;
+      for (let i = i0; i <= i1; i++) {
+        const v = daily ? flow.onDay(i, dayIST(ms), band) : flow.atTime(i, ms, band);
+        if (Number.isFinite(v)) {
+          sum += v;
+          count++;
+        }
+      }
+      return count ? Math.round((sum / count) * 1000) / 1000 : NaN;
+    });
+  json.observed_q = series(times);
+  if (fc) {
+    fc.q_median = series(fcTimes);
+    fc.q_p10 = series(fcTimes, 'lo');
+    fc.q_p90 = series(fcTimes, 'hi');
+  }
 }
 
 export async function fetchHydroSeries(opts: {

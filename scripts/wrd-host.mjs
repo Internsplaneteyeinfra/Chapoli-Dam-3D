@@ -4,7 +4,9 @@
  */
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { WRD_API_PATH, serveWrdApi } from './wrd-extract.mjs';
 
 const DIST = path.join(process.cwd(), 'dist');
@@ -38,6 +40,32 @@ function send(res, code, body, headers = {}) {
   res.end(body);
 }
 
+/** Same prefixes as the Vite dev proxy, so live data works the same way on the hosted site. */
+const UPSTREAMS = {
+  '/jalnetra': 'jalnetra-software-production.up.railway.app',
+  '/naditwin': 'naditwin-production.up.railway.app'
+};
+
+function proxy(req, res, host, pathAndQuery) {
+  const headers = { ...req.headers, host };
+  delete headers.origin;
+  delete headers.referer;
+  delete headers.cookie;
+  delete headers.authorization;
+  const fail = () => {
+    if (res.headersSent) res.destroy();
+    else send(res, 502, 'Upstream unavailable', { 'Content-Type': 'text/plain' });
+  };
+  const upstream = https.request({ host, path: pathAndQuery, method: req.method, headers }, (up) => {
+    res.writeHead(up.statusCode ?? 502, up.headers);
+    up.on('error', fail);
+    up.pipe(res);
+  });
+  upstream.setTimeout(15 * 60 * 1000, () => upstream.destroy(new Error('timeout')));
+  upstream.on('error', fail);
+  req.pipe(upstream);
+}
+
 function safeJoin(root, urlPath) {
   const decoded = decodeURIComponent((urlPath.split('?')[0] || '/'));
   const rel = decoded.replace(/^\/+/, '');
@@ -46,16 +74,23 @@ function safeJoin(root, urlPath) {
   return full;
 }
 
+/** Text assets shrink several-fold; images, video and models are sent as they are. */
+const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.kml', '.txt', '.wasm']);
+
 function serveFile(res, file) {
   const ext = path.extname(file).toLowerCase();
   const ctype = MIME[ext] || 'application/octet-stream';
   const stream = fs.createReadStream(file);
+  const gzip = COMPRESSIBLE.has(ext) && /\bgzip\b/.test(res.req.headers['accept-encoding'] ?? '');
   res.writeHead(200, {
     'Content-Type': ctype,
-    'Cache-Control': ext === '.html' || ext === '.json' ? 'no-store' : 'public, max-age=3600'
+    'Cache-Control': ext === '.html' || ext === '.json' ? 'no-store' : 'public, max-age=3600',
+    Vary: 'Accept-Encoding',
+    ...(gzip ? { 'Content-Encoding': 'gzip' } : {})
   });
-  stream.on('error', () => send(res, 404, 'Not found'));
-  stream.pipe(res);
+  stream.on('error', () => res.destroy());
+  if (gzip) stream.pipe(zlib.createGzip()).pipe(res);
+  else stream.pipe(res);
 }
 
 const server = http.createServer((req, res) => {
@@ -64,6 +99,12 @@ const server = http.createServer((req, res) => {
 
   if (pathname === WRD_API_PATH) {
     void serveWrdApi(req, res);
+    return;
+  }
+
+  const prefix = Object.keys(UPSTREAMS).find((p) => pathname.startsWith(`${p}/`));
+  if (prefix) {
+    proxy(req, res, UPSTREAMS[prefix], url.slice(prefix.length));
     return;
   }
 
