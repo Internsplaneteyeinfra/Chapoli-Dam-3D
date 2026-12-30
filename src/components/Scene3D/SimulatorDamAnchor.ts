@@ -14,7 +14,7 @@ import { rowTravelTimes_s, sampleSpillwayRows } from '../../simulator/spillwaySa
 const cfg = damConfig as unknown as DamConfig;
 /** Crest length along the OSM dam road — not scaled up to the full 1.8 km earthfill. */
 export const SIMULATOR_CREST_M = 160;
-const HIDE_NAME = /wetsheen|forebank|backdrop|BankGrass|BankSoil|Reservoir|Tailwater|Stilling|RiverBed/i;
+export const HIDE_NAME = /wetsheen|forebank|backdrop|BankGrass|BankSoil|Reservoir|Tailwater|Stilling|RiverBed/i;
 
 function nearestCentreline(
   cl: [number, number][],
@@ -105,6 +105,57 @@ export function simulatorCrestGap(
   return { x: a.x, z: a.z, halfLength_m: Math.max(8, simulatorAbutmentHalfM() - 2) };
 }
 
+/** Plain concrete and steel finishes for a mesh of the dam model */
+export function dressDamMesh(mesh: THREE.Mesh) {
+  const src = mesh.material as THREE.MeshStandardMaterial;
+  if (!src || !('color' in src)) return;
+  const mat = src.clone();
+  mesh.material = mat;
+  mat.map = null;
+  mat.emissiveMap = null;
+  mat.normalMap = null;
+  mat.side = THREE.DoubleSide;
+  const name = `${mesh.name} ${mesh.parent?.name ?? ''}`;
+  if (/Reservoir/i.test(name)) {
+    mat.color.set(0x2d7ab8);
+    mat.transparent = true;
+    mat.opacity = 0.88;
+    mat.roughness = 0.32;
+    return;
+  }
+  if (/Tailwater|Stilling/i.test(name)) {
+    mat.color.set(0x3a6a62);
+    mat.transparent = true;
+    mat.opacity = 0.8;
+    mat.roughness = 0.28;
+    return;
+  }
+  if (/Gate_|Steel|Guide|Hoist|Rib/i.test(name)) {
+    mat.color.set(0xb0b6bc);
+    mat.metalness = 0.12;
+    mat.roughness = 0.48;
+    return;
+  }
+  if (/Grass|BankGrass/i.test(name)) {
+    mat.color.set(0x6a7c5e);
+    mat.roughness = 0.95;
+    return;
+  }
+  if (/Soil|Rock|RiverBed/i.test(name)) {
+    mat.color.set(0x6e655a);
+    mat.roughness = 0.96;
+    return;
+  }
+  if (/Spillway|BaySill|Apron/i.test(name)) {
+    mat.color.set(0x9c9890);
+    mat.roughness = 0.55;
+    return;
+  }
+  mat.color.set(0xd0ccc4);
+  mat.roughness = 0.72;
+  mat.metalness = 0;
+}
+
 interface BayFx {
   water: SpillwayWaterHandle;
   history: QHistory;
@@ -181,7 +232,7 @@ export class SimulatorDamAnchor {
         obj.userData = { ...obj.userData, isDam: true, component: 'gated_spillway' };
         obj.castShadow = !/Spillway|Water|Reservoir|Tailwater/i.test(obj.name);
         obj.receiveShadow = true;
-        this.dressMesh(obj);
+        dressDamMesh(obj);
       }
     });
     this.group.renderOrder = 6;
@@ -197,6 +248,25 @@ export class SimulatorDamAnchor {
     this.buildSpillwayWater(root);
     this.loaded = true;
     this.place(data, verticalExaggeration, waterRefLevel, basinExaggeration, outlets);
+    this.group.visible = true;
+    this.recomputeHydraulics();
+  }
+
+  /** Work the gates and nappes of a model that another view has loaded and placed itself */
+  public adopt(root: THREE.Object3D): void {
+    this.disposeFx();
+    this.group.clear();
+    this.root = root;
+    this.group.add(root);
+    this.gateRoots = cfg.nodes.gates.map((name) => {
+      const obj = root.getObjectByName(name);
+      if (!obj) throw new Error(`Missing gate ${name}`);
+      return obj;
+    });
+    this.closedY = this.gateRoots.map((g) => g.position.y);
+    this.applyGateTransforms();
+    this.buildSpillwayWater(root);
+    this.loaded = true;
     this.group.visible = true;
     this.recomputeHydraulics();
   }
@@ -413,53 +483,4 @@ export class SimulatorDamAnchor {
     this.gateRoots = [];
   }
 
-  private dressMesh(mesh: THREE.Mesh) {
-    const src = mesh.material as THREE.MeshStandardMaterial;
-    if (!src || !('color' in src)) return;
-    const mat = src.clone();
-    mesh.material = mat;
-    mat.map = null;
-    mat.emissiveMap = null;
-    mat.normalMap = null;
-    mat.side = THREE.DoubleSide;
-    const name = `${mesh.name} ${mesh.parent?.name ?? ''}`;
-    if (/Reservoir/i.test(name)) {
-      mat.color.set(0x2d7ab8);
-      mat.transparent = true;
-      mat.opacity = 0.88;
-      mat.roughness = 0.32;
-      return;
-    }
-    if (/Tailwater|Stilling/i.test(name)) {
-      mat.color.set(0x3a6a62);
-      mat.transparent = true;
-      mat.opacity = 0.8;
-      mat.roughness = 0.28;
-      return;
-    }
-    if (/Gate_|Steel|Guide|Hoist|Rib/i.test(name)) {
-      mat.color.set(0xb0b6bc);
-      mat.metalness = 0.12;
-      mat.roughness = 0.48;
-      return;
-    }
-    if (/Grass|BankGrass/i.test(name)) {
-      mat.color.set(0x6a7c5e);
-      mat.roughness = 0.95;
-      return;
-    }
-    if (/Soil|Rock|RiverBed/i.test(name)) {
-      mat.color.set(0x6e655a);
-      mat.roughness = 0.96;
-      return;
-    }
-    if (/Spillway|BaySill|Apron/i.test(name)) {
-      mat.color.set(0x9c9890);
-      mat.roughness = 0.55;
-      return;
-    }
-    mat.color.set(0xd0ccc4);
-    mat.roughness = 0.72;
-    mat.metalness = 0;
-  }
 }

@@ -28,6 +28,7 @@ import {
 import { PimpalgaonChainageCharts } from './PimpalgaonChainageCharts';
 import { PimpalgaonHydrograph } from './PimpalgaonHydrograph';
 import { PimpalgaonJoiningStreams } from './PimpalgaonJoiningStreams';
+import { dayIST } from '../../utils/nadiDischarge';
 
 interface Props {
   loading: boolean;
@@ -47,7 +48,25 @@ interface Props {
 }
 
 function n(v: number | null | undefined, d = 2): string {
-  return v == null || !Number.isFinite(v) ? 'â€”' : v.toFixed(d);
+  return v == null || !Number.isFinite(v) ? '—' : v.toFixed(d);
+}
+
+/** Ticks on its own, so the rest of the board is not redrawn every second. */
+const Clock: React.FC = () => {
+  const [now, setNow] = useState(fmtClock());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(fmtClock()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  return <>{now}</>;
+};
+
+/** A feed's time stamp (UTC) as the India date and time */
+function istStamp(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return iso;
+  const time = new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
+  return `${dayIST(t)} ${time} IST`;
 }
 
 function hourAmpm(hhmm: string): string {
@@ -81,8 +100,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
   onToggleStreamNetwork
 }) => {
   const [mode, setMode] = useState<'live' | 'historic'>('live');
-  const [histDate, setHistDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [clock, setClock] = useState(fmtClock());
+  const [histDate, setHistDate] = useState(() => dayIST(Date.now()));
   const [liveReach, setLiveReach] = useState<GlofasReach | null>(null);
   const [histReach, setHistReach] = useState<GlofasReach | null>(null);
   const [liveWx, setLiveWx] = useState<BasinClimate | null>(null);
@@ -104,11 +122,6 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
   const minCh = chainage.points[0]?.chainage_m ?? 0;
   const maxCh = chainage.points[chainage.points.length - 1]?.chainage_m ?? 0;
 
-  useEffect(() => {
-    const t = window.setInterval(() => setClock(fmtClock()), 1000);
-    return () => window.clearInterval(t);
-  }, []);
-
   const twinAt = mode === 'historic' ? nadiAtIso(histDate, histTime) : undefined;
 
   useEffect(() => {
@@ -122,9 +135,13 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
     };
     void pull();
     const t = window.setInterval(pull, 60_000);
+    // Catch up at once after the computer sleeps or the tab has been in the background
+    const onVisible = () => { if (document.visibilityState === 'visible') void pull(); };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [lat, lon]);
 
@@ -360,9 +377,22 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
   };
 
   const kmOptions = Math.ceil(maxCh / 1000);
+  // The hydrograph covers one kilometre, so its alert levels come from that kilometre too
+  const bandKm = segKm >= 0 ? segKm : Math.floor(chainageM / 1000);
+  const bandLevel = (key: 'watch_m' | 'warn_m' | 'danger_m', fallback: number) => {
+    const levels = stations
+      .filter((s) => Math.floor(s.chainage_m / 1000) === bandKm)
+      .map((s) => s[key])
+      .filter((v): v is number => v != null);
+    return levels.length ? levels.reduce((a, b) => a + b, 0) / levels.length : fallback;
+  };
   const [panel, setPanel] = useState<'charts' | 'streams' | 'margin'>('charts');
   const marginBands = useMemo(() => marginKmBands(stations), [stations]);
-  const twinDate = mode === 'historic' ? histDate : new Date().toISOString().slice(0, 10);
+  const twinDate = mode === 'historic' ? histDate : dayIST(Date.now());
+  const chartStations = useMemo(
+    () => (segKm < 0 ? stations : stations.filter((s) => Math.floor(s.chainage_m / 1000) === segKm)),
+    [stations, segKm]
+  );
 
   return (
     <div className="nt-board">
@@ -379,7 +409,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
             <label className="nt-hist-lab">
               DATE
               <span className="nt-date-wrap">
-                <input type="date" value={histDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setHistDate(e.target.value)} />
+                <input type="date" value={histDate} max={dayIST(Date.now())} onChange={(e) => setHistDate(e.target.value)} />
               </span>
             </label>
             <label className="nt-hist-lab">
@@ -400,16 +430,16 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
             </span>
             <span className="nt-step">
               STEP 30 min
-              <button type="button" onClick={() => setHistTime((t) => shiftHalfHour(t, -1))}>âˆ’</button>
+              <button type="button" onClick={() => setHistTime((t) => shiftHalfHour(t, -1))}>−</button>
               <button type="button" onClick={() => setHistTime((t) => shiftHalfHour(t, 1))}>+</button>
             </span>
           </>
         ) : null}
         <select value={segKm} onChange={(e) => setSegKm(Number(e.target.value))}>
-          <option value={-1}>All locations (dam â†’ NH61)</option>
+          <option value={-1}>All locations (dam → NH61)</option>
           {Array.from({ length: kmOptions }, (_, i) => (
             <option key={i} value={i}>
-              {i}+000 â€“ {i + 1}+000
+              {i}+000 – {i + 1}+000
             </option>
           ))}
         </select>
@@ -431,26 +461,27 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
       </div>
 
       {panel !== 'streams' ? <><p className="nt-meta">
-        <b>Coverage:</b> 2021-01-01 â€“ {twinDate} Â· <b>Stretch:</b> dam â†’ NH61 Â· <b>Hydro range:</b> {hydroWin.label}
-        <span className="nt-clock">{clock}</span>
+        <b>Coverage:</b> 2021-01-01 – {twinDate} · <b>Stretch:</b> dam → NH61 · <b>Hydro range:</b> {hydroWin.label}
+        <span className="nt-clock"><Clock /></span>
       </p>
       <p className="nt-meta nt-meta-2">
-        <b>Mode:</b> {mode === 'live' ? 'LIVE' : 'HISTORIC'} Â· <b>Date:</b> {twinDate}
+        <b>Mode:</b> {mode === 'live' ? 'LIVE' : 'HISTORIC'} · <b>Date:</b> {twinDate}
         {mode === 'historic' ? (
           <>
             {' '}
-            Â· <b>Hour:</b> {hourAmpm(histTime)}
+            · <b>Hour:</b> {hourAmpm(histTime)}
           </>
         ) : null}{' '}
-        Â· <b>Now:</b> {mode === 'historic' ? `${histDate} ${hourAmpm(histTime)}` : wrdAt ?? clock} Â·{' '}
-        <b>Last successful fetch:</b> {wrdFetch ? wrdFetch.replace('T', ' ').slice(0, 16) : 'â€”'} Â· <b>Live / hist window:</b>{' '}
-        {hydro.length ? `${new Date(hydro[0].t).toISOString().slice(0, 13)}Z â†’ ${new Date(hydro[hydro.length - 1].t).toISOString().slice(0, 13)}Z` : 'â€”'} Â·{' '}
-        <b>Forecast horizon:</b> 72 h Â· <b>Browser clock:</b> {clock}{' '}
+        · <b>WRD reading:</b> {mode === 'historic' ? `${histDate} ${hourAmpm(histTime)}` : wrdAt ?? '—'} ·{' '}
+        <b>Last successful fetch:</b> {wrdFetch ? istStamp(wrdFetch) : '—'} · <b>River feed:</b>{' '}
+        {glofas ? `updates every minute, last ${istStamp(glofas.fetchedAt)}` : 'loading…'} · <b>Live / hist window:</b>{' '}
+        {hydro.length ? `${istStamp(new Date(hydro[0].t).toISOString())} → ${istStamp(new Date(hydro[hydro.length - 1].t).toISOString())}` : 'loading…'} ·{' '}
+        <b>Forecast horizon:</b> 72 h · <b>Browser clock:</b> <Clock />{' '}
         <b className="nt-live-word">{mode === 'live' ? 'LIVE' : 'HISTORIC'}</b>
       </p>
       {mode === 'historic' ? (
         <p className="nt-hist-banner">
-          Selected: {histDate} {hourAmpm(histTime)} Â· Coverage: 2021-01-01 â†’ {twinDate} Â· Stretch: dam â†’ NH61 Â· Hydro range:{' '}
+          Selected: {histDate} {hourAmpm(histTime)} · Coverage: 2021-01-01 → {twinDate} · Stretch: dam → NH61 · Hydro range:{' '}
           {hydroWin.label}
         </p>
       ) : null}
@@ -463,7 +494,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
       {panel === 'margin' ? (
         <div className="nt-margin-board">
           <p className="nt-margin-head">
-            Margin board â€” every 1 km of chainage Â· SAFE â‰¥ 1.7 m Â· WATCH &lt; 1.7 m Â· WARNING &lt; 0.7 m Â· DANGER â‰¤ 0
+            Margin board — every 1 km of chainage · SAFE ≥ 1.7 m · WATCH &lt; 1.7 m · WARNING &lt; 0.7 m · DANGER ≤ 0
           </p>
           <div className="nt-margin-grid">
             {marginBands.map((b) => {
@@ -477,7 +508,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
                   onClick={() => onChainageChange(s.chainage_m)}
                 >
                   <div className="nt-margin-km">
-                    {b.km0.toFixed(1)}â€“{b.km1.toFixed(1)} km{b.last ? ' (end)' : ''}
+                    {b.km0.toFixed(1)}–{b.km1.toFixed(1)} km{b.last ? ' (end)' : ''}
                   </div>
                   <div className="nt-margin-zone">{b.zone}</div>
                   <div className="nt-margin-plus">
@@ -485,17 +516,17 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
                     {b.margin_m.toFixed(2)} m
                   </div>
                   <p>
-                    Q {n(s.q_m3s, 1)} mÂ³/s Â· stage {n(s.stage_m, 2)} m Â· depth {n(s.depth_m, 2)} m
+                    Q {n(s.q_m3s, 1)} m³/s · stage {n(s.stage_m, 2)} m · depth {n(s.depth_m, 2)} m
                   </p>
                   <p>
                     Danger level {n(s.danger_m, 2)} m
                     {s.bank_m != null ? ` (bank ${n(s.bank_m - (s.danger_m ?? 0), 1)} m)` : ''}
                   </p>
                   <p>
-                    72 h peak: Q {n(s.peak72_m3s, 1)} Â· stage {n(s.stage_m, 2)} m
+                    72 h peak: Q {n(s.peak72_m3s, 1)} · stage {n(s.stage_m, 2)} m
                   </p>
                   <p>
-                    Rain: now {n(climate?.rainNowMmH, 1)} mm/h Â· past 24 h {n(climate?.rainPast24Mm, 1)} Â· next 24 h{' '}
+                    Rain: now {n(climate?.rainNowMmH, 1)} mm/h · past 24 h {n(climate?.rainPast24Mm, 1)} · next 24 h{' '}
                     {n(climate?.rainNext24Mm, 1)} mm
                   </p>
                   <p className="nt-margin-weak">
@@ -510,7 +541,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
       <div className="nt-plots">
         {stations.length > 2 ? (
           <PimpalgaonChainageCharts
-            stations={segKm < 0 ? stations : stations.filter((s) => Math.floor(s.chainage_m / 1000) === segKm)}
+            stations={chartStations}
             waterLevel={glofas?.stageAlong?.[0] ?? waterLevel}
             totalQ={riverQ}
             rainNowMmH={climate?.rainNowMmH ?? 0}
@@ -520,7 +551,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
             clockLabel={mode === 'historic' ? `${histDate} ${hourAmpm(histTime)}` : 'LIVE'}
           />
         ) : (
-          <p className="nt-empty">{loading ? 'Reading the 10 m chainage onto the DEMâ€¦' : 'Chainage is not loaded yet.'}</p>
+          <p className="nt-empty">{loading ? 'Reading the 10 m chainage onto the DEM…' : 'Chainage is not loaded yet.'}</p>
         )}
         <PimpalgaonHydrograph
           series={hydro}
@@ -528,18 +559,9 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
           minCh={(segKm >= 0 ? segKm : Math.floor(chainageM / 1000)) * 1000}
           maxCh={(segKm >= 0 ? segKm : Math.floor(chainageM / 1000)) * 1000 + 1000}
           nStations={100}
-          watch_m={
-            (stations.reduce((a, s) => a + (s.watch_m ?? 0), 0) / Math.max(1, stations.filter((s) => s.watch_m != null).length) ||
-              waterLevel + 2)
-          }
-          warning_m={
-            stations.reduce((a, s) => a + (s.warn_m ?? 0), 0) / Math.max(1, stations.filter((s) => s.warn_m != null).length) ||
-            waterLevel + 3
-          }
-          danger_m={
-            stations.reduce((a, s) => a + (s.danger_m ?? 0), 0) /
-              Math.max(1, stations.filter((s) => s.danger_m != null).length) || waterLevel + 4
-          }
+          watch_m={bandLevel('watch_m', waterLevel + 2)}
+          warning_m={bandLevel('warn_m', waterLevel + 3)}
+          danger_m={bandLevel('danger_m', waterLevel + 4)}
           window={hydroWin}
           windows={HYDRO_WINDOWS}
           onWindow={setHydroId}
@@ -551,19 +573,19 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
       )}
 
       {panel !== 'streams' ? <footer className="nt-foot-bar">
-        CH {formatChainage(here?.chainage_m ?? 0)} Â· Q {n(here?.q_m3s, 2)} mÂ³/s Â· stage {n(here?.stage_m, 2)} m
+        CH {formatChainage(here?.chainage_m ?? 0)} · Q {n(here?.q_m3s, 2)} m³/s · stage {n(here?.stage_m, 2)} m
         {mode === 'live' ? (
           <>
             {' '}
-            Â· water {waterLevel.toFixed(2)} m MSL Â· gross {(liveTelemetry?.reportedStorage_MCM ?? storageMCM).toFixed(2)} Mcum
-            {liveTelemetry?.livePercent != null ? ` Â· live ${liveTelemetry.livePercent.toFixed(1)}%` : ''}
+            · water {waterLevel.toFixed(2)} m MSL · gross {(liveTelemetry?.reportedStorage_MCM ?? storageMCM).toFixed(2)} Mcum
+            {liveTelemetry?.livePercent != null ? ` · live ${liveTelemetry.livePercent.toFixed(1)}%` : ''}
           </>
         ) : (
-          <> Â· {histDate} {hourAmpm(histTime)}</>
+          <> · {histDate} {hourAmpm(histTime)}</>
         )}{' '}
-        Â· {chainage.count} stations
+        · {chainage.count} stations
         <button type="button" className="nt-xls" onClick={() => exportCsv(true)}>
-          Excel Â· all locations
+          Excel · all locations
         </button>
       </footer> : null}
     </div>

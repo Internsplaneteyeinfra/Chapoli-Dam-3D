@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { GateRuntimeState } from '../../simulator/types';
 
 function fmt(n: number, digits = 1): string {
@@ -15,6 +15,8 @@ export const DamSimulatorPanel: React.FC<{
   onSlider: (pct: number) => void;
 }> = ({ states, totalQ, selected, slider, onSelect, onSlider }) => {
   const sel = states[selected];
+  // Starts folded on small screens, where it would cover the dam
+  const [open, setOpen] = useState(() => window.innerWidth >= 1300 && window.innerHeight >= 720);
   return (
     <div
       className="glass-panel"
@@ -31,8 +33,20 @@ export const DamSimulatorPanel: React.FC<{
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
         <h3 style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>Dam discharge</h3>
-        <span className="badge badge-simulated">SIMULATED</span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="badge badge-simulated">SIMULATED</span>
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            title={open ? 'Fold the gate controls away' : 'Show the gate controls'}
+            style={{ width: 24, height: 24, borderRadius: 6, border: '1px solid rgba(125, 211, 252, 0.4)', background: 'transparent', color: '#e2e8f0', cursor: 'pointer' }}
+          >
+            {open ? '−' : '+'}
+          </button>
+        </span>
       </div>
+      {open ? <>
       <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
         Pushpavati river head · gated spillway · Q = Cd·b·a·√(2gH1)
       </span>
@@ -118,6 +132,7 @@ export const DamSimulatorPanel: React.FC<{
           </li>
         ))}
       </ul>
+      </> : null}
     </div>
   );
 };

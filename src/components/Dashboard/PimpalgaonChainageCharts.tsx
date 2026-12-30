@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { formatChainage, formatChainageKm, type ChainageStation } from '../../utils/chainageProfile';
 import { ChartHoverTip, ChartPanel, PlotFrame, fmtTick, niceScale, usePlotSize } from './ChartPanel';
 
@@ -82,28 +82,58 @@ function ChainSvg({
   onPick,
   onLeave,
   onClick,
+  onZoom,
+  onReset,
   children
 }: {
   onPick: (px: number, box: ChartBox, client: { x: number; y: number }) => void;
   onLeave: () => void;
   onClick: () => void;
+  /** Ends of a dragged stretch, as fractions of the plot width */
+  onZoom: (from: number, to: number) => void;
+  onReset: () => void;
   children: (g: { W: number; H: number; box: ChartBox }) => React.ReactNode;
 }) {
   const { w: W, h: H } = usePlotSize();
   const box: ChartBox = { x0: 48, y0: 8, w: Math.max(40, W - 88), h: Math.max(40, H - 30) };
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+  const at = (ev: React.MouseEvent<SVGSVGElement>) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    return ((ev.clientX - r.left) / r.width) * W;
+  };
+  const inPlot = (px: number) => Math.min(box.x0 + box.w, Math.max(box.x0, px));
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
       className="nt-svg"
       onMouseMove={(ev) => {
-        const r = ev.currentTarget.getBoundingClientRect();
-        onPick(((ev.clientX - r.left) / r.width) * W, box, { x: ev.clientX, y: ev.clientY });
+        const px = at(ev);
+        onPick(px, box, { x: ev.clientX, y: ev.clientY });
+        if (drag) setDrag({ from: drag.from, to: inPlot(px) });
       }}
-      onMouseLeave={onLeave}
-      onClick={onClick}
+      onMouseDown={(ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        const px = inPlot(at(ev));
+        setDrag({ from: px, to: px });
+      }}
+      onMouseUp={() => {
+        if (!drag) return;
+        setDrag(null);
+        if (Math.abs(drag.to - drag.from) < 8) onClick();
+        else onZoom((Math.min(drag.from, drag.to) - box.x0) / box.w, (Math.max(drag.from, drag.to) - box.x0) / box.w);
+      }}
+      onMouseLeave={() => {
+        setDrag(null);
+        onLeave();
+      }}
+      onDoubleClick={onReset}
     >
       {children({ W, H, box })}
+      {drag && Math.abs(drag.to - drag.from) >= 8 ? (
+        <rect className="nt-zoom-box" x={Math.min(drag.from, drag.to)} y={box.y0} width={Math.abs(drag.to - drag.from)} height={box.h} />
+      ) : null}
     </svg>
   );
 }
@@ -119,6 +149,65 @@ interface PimpalgaonChainageChartsProps {
   clockLabel?: string;
 }
 
+const ROW_H = 25;
+const COLUMNS = ['Location', 'Chainage', 'Width m', 'Q now m³/s', 'Q +24 h', 'Q +72 h', 'Peak Q 72 h', 'Velocity m/s',
+  'Water depth m', 'River stage m WSE', 'Danger m WSE', 'Margin m', 'Zone', 'Rain now mm/h'];
+
+/** Only the rows in sight are drawn: the whole river is about 2,000 rows. */
+const ChainageTable = memo(function ChainageTable({
+  stations,
+  cursorM,
+  rainNowMmH,
+  onPick
+}: {
+  stations: ChainageStation[];
+  cursorM: number | null;
+  rainNowMmH: number;
+  onPick: (m: number) => void;
+}) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0);
+  const selected = cursorM == null ? -1 : stations.findIndex((s) => Math.abs(s.chainage_m - cursorM) < 5);
+
+  // Bring the chosen chainage into view when it is changed from a chart or the buttons
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el || selected < 0) return;
+    const y = selected * ROW_H;
+    if (y < el.scrollTop || y + ROW_H * 2 > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, y - ROW_H);
+  }, [selected]);
+
+  const first = Math.max(0, Math.min(stations.length - 1, Math.floor(top / ROW_H) - 4));
+  const rows = stations.slice(first, first + 24);
+  const val = (v: number | undefined, digits = 2) => v == null || !Number.isFinite(v) ? '—' : v.toFixed(digits);
+  const spacer = (count: number) => count > 0 ? <tr aria-hidden style={{ height: count * ROW_H }}><td colSpan={COLUMNS.length} /></tr> : null;
+
+  return (
+    <div className="nt-table-wrap nt-chainage-table-wrap" ref={wrap} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
+      <table className="nt-table nt-chainage-table">
+        <thead><tr>{COLUMNS.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+        <tbody>
+          {spacer(first)}
+          {rows.map((s, i) => {
+            const here = first + i === selected;
+            return <tr key={s.chainage_m} className={`${here ? 'here' : ''}${(first + i) % 2 ? ' odd' : ''}`} onClick={() => onPick(s.chainage_m)} title="Click to select this chainage">
+              <td>{here ? 'Selected' : 'River'}</td><td>{formatChainageKm(s.chainage_m)} km</td>
+              <td>{val(s.width_m, 1)}</td><td><strong>{val(s.q_m3s, 3)}</strong></td>
+              <td>{val(s.q24_m3s, 3)} ({val(s.q24_lo, 3)}–{val(s.q24_hi, 3)})</td>
+              <td>{val(s.q72_m3s, 3)} ({val(s.q72_lo, 3)}–{val(s.q72_hi, 3)})</td>
+              <td>{val(s.peak72_m3s, 3)}</td><td>{val(s.velocity_ms)}</td><td>{val(s.depth_m)}</td>
+              <td>{val(s.stage_m)}</td><td>{val(s.danger_m)}</td><td>{val(s.margin_m)}</td>
+              <td><span className={`nt-zone-pill zone-${(s.zone ?? 'SAFE').toLowerCase()}`}>{s.zone ?? 'SAFE'}</span></td>
+              <td>{val(s.rain_now_mmh ?? rainNowMmH, 1)}</td>
+            </tr>;
+          })}
+          {spacer(stations.length - first - rows.length)}
+        </tbody>
+      </table>
+    </div>
+  );
+});
+
 export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> = ({
   stations,
   waterLevel,
@@ -132,8 +221,26 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
   const [hoverCh, setHoverCh] = useState<number | null>(null);
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
   const [hoverSrc, setHoverSrc] = useState<'q' | 'stage' | null>(null);
-  const ch0 = stations[0]?.chainage_m ?? 0;
-  const ch1 = stations[stations.length - 1]?.chainage_m ?? 1;
+  const firstCh = stations[0]?.chainage_m ?? 0;
+  const lastCh = stations[stations.length - 1]?.chainage_m ?? 1;
+  const [zoom, setZoom] = useState<[number, number] | null>(null);
+  // A different stretch of river starts unzoomed
+  useEffect(() => setZoom(null), [firstCh, lastCh]);
+  const ch0 = zoom?.[0] ?? firstCh;
+  const ch1 = zoom?.[1] ?? lastCh;
+  /** The stations on show in the graphs */
+  const view = useMemo(
+    () => (zoom ? stations.filter((s) => s.chainage_m >= zoom[0] && s.chainage_m <= zoom[1]) : stations),
+    [stations, zoom]
+  );
+  const zoomTo = (from: number, to: number) => {
+    const a = ch0 + Math.max(0, from) * (ch1 - ch0);
+    const b = ch0 + Math.min(1, to) * (ch1 - ch0);
+    if (b - a >= 100) setZoom([Math.floor(a / 10) * 10, Math.ceil(b / 10) * 10]);
+  };
+  const pickRef = useRef(onCursor);
+  pickRef.current = onCursor;
+  const pickRow = useRef((m: number) => pickRef.current?.(m)).current;
 
   const qVals = stations.map((s) => s.q_m3s);
   const q24s = stations.map((s) => s.q24_m3s ?? s.q_m3s);
@@ -217,7 +324,10 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
         className="nt-card-discharge"
         title="Discharge at every chainage (10 m) — whole river"
         subtitle={`${stations.length} points · Q now ${qNowMin.toFixed(2)} – ${qNowMax.toFixed(2)} m³/s · CH ${formatChainage(hover?.chainage_m ?? cursorM ?? 0)}`}
-        extra={<span className="nt-live-pill">{loading ? 'LOADING' : clockLabel}</span>}
+        extra={<>
+          {zoom ? <button type="button" className="nt-zoom-reset" onClick={() => setZoom(null)}>Reset zoom</button> : null}
+          <span className="nt-live-pill">{loading ? 'LOADING' : clockLabel}</span>
+        </>}
       >
         <div className="nt-legend">
           <i className="lg-q" /> Q now
@@ -246,13 +356,15 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
               setHoverSrc(null);
             }}
             onClick={() => hover && onCursor?.(hover.chainage_m)}
+            onZoom={zoomTo}
+            onReset={() => setZoom(null)}
           >
             {({ H, box }) => {
-              const qNow = poly(stations, box, ch0, ch1, (s) => s.q_m3s, qScale.min, qScale.max, 1);
-              const q24 = poly(stations, box, ch0, ch1, (s) => s.q24_m3s ?? s.q_m3s, qScale.min, qScale.max, 1);
-              const q72 = poly(stations, box, ch0, ch1, (s) => s.q72_m3s ?? s.q_m3s, qScale.min, qScale.max, 1);
+              const qNow = poly(view, box, ch0, ch1, (s) => s.q_m3s, qScale.min, qScale.max, 1);
+              const q24 = poly(view, box, ch0, ch1, (s) => s.q24_m3s ?? s.q_m3s, qScale.min, qScale.max, 1);
+              const q72 = poly(view, box, ch0, ch1, (s) => s.q72_m3s ?? s.q_m3s, qScale.min, qScale.max, 1);
               const q24Band = bandPoly(
-                stations,
+                view,
                 box,
                 ch0,
                 ch1,
@@ -265,12 +377,12 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
               const rainTicks = ticks(0, rainMax, 4);
               const cx = hover ? xOf(hover.chainage_m, ch0, ch1, box) : 0;
               const rainRects: React.ReactNode[] = [];
-              const step = Math.max(1, Math.round(stations.length / 400));
-              for (let i = 0; i < stations.length; i += step) {
-                const r = rains[i] ?? 0;
+              const step = Math.max(1, Math.round(view.length / 400));
+              for (let i = 0; i < view.length; i += step) {
+                const r = view[i].rain_now_mmh ?? rainNowMmH;
                 if (r <= 0) continue;
-                const x = xOf(stations[i].chainage_m, ch0, ch1, box);
-                const xNext = xOf(stations[Math.min(i + step, stations.length - 1)].chainage_m, ch0, ch1, box);
+                const x = xOf(view[i].chainage_m, ch0, ch1, box);
+                const xNext = xOf(view[Math.min(i + step, view.length - 1)].chainage_m, ch0, ch1, box);
                 const w = Math.max(1.1, xNext - x);
                 const y1 = yRain(r);
                 const y0 = yRain(0);
@@ -316,7 +428,7 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
                       {formatChainageKm(ch)}
                     </text>
                   ))}
-                  {hover ? (
+                  {hover && hover.chainage_m >= ch0 && hover.chainage_m <= ch1 ? (
                     <>
                       <line x1={cx} x2={cx} y1={box.y0} y2={box.y0 + box.h} className="nt-cursor" />
                       <circle cx={cx} cy={yOf(hover.q_m3s, qScale.min, qScale.max, box)} r="4.5" className="nt-hover-dot" />
@@ -328,35 +440,13 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
           </ChainSvg>
         </PlotFrame>
 
-        <div className="nt-table-wrap nt-chainage-table-wrap">
-          <table className="nt-table nt-chainage-table">
-            <thead><tr>
-              <th>Location</th><th>Chainage</th><th>Width m</th><th>Q now m³/s</th><th>Q +24 h</th>
-              <th>Q +72 h</th><th>Peak Q 72 h</th><th>Velocity m/s</th><th>Water depth m</th>
-              <th>River stage m WSE</th><th>Danger m WSE</th><th>Margin m</th><th>Zone</th><th>Rain now mm/h</th>
-            </tr></thead>
-            <tbody>{stations.map((s) => {
-              const selected = cursorM != null && Math.abs(s.chainage_m - cursorM) < 5;
-              const val = (v: number | undefined, digits = 2) => v == null || !Number.isFinite(v) ? '—' : v.toFixed(digits);
-              return <tr key={s.chainage_m} className={selected ? 'here' : undefined}>
-                <td>{selected ? 'Selected' : 'River'}</td><td>{formatChainageKm(s.chainage_m)} km</td>
-                <td>{val(s.width_m, 1)}</td><td><strong>{val(s.q_m3s, 3)}</strong></td>
-                <td>{val(s.q24_m3s, 3)} ({val(s.q24_lo, 3)}–{val(s.q24_hi, 3)})</td>
-                <td>{val(s.q72_m3s, 3)} ({val(s.q72_lo, 3)}–{val(s.q72_hi, 3)})</td>
-                <td>{val(s.peak72_m3s, 3)}</td><td>{val(s.velocity_ms)}</td><td>{val(s.depth_m)}</td>
-                <td>{val(s.stage_m)}</td><td>{val(s.danger_m)}</td><td>{val(s.margin_m)}</td>
-                <td><span className={`nt-zone-pill zone-${(s.zone ?? 'SAFE').toLowerCase()}`}>{s.zone ?? 'SAFE'}</span></td>
-                <td>{val(s.rain_now_mmh ?? rainNowMmH, 1)}</td>
-              </tr>;
-            })}</tbody>
-          </table>
-        </div>
-        <p className="nt-table-note">Chainage data at 10 m intervals. Scroll to inspect the full river reach.</p>
+        <ChainageTable stations={stations} cursorM={cursorM} rainNowMmH={rainNowMmH} onPick={pickRow} />
+        <p className="nt-table-note">Every 10 m of the river. Scroll to browse, click a row to select it. On the graphs: hover for values, drag to zoom, double-click to reset.</p>
       </ChartPanel>
 
       <ChartPanel
         title="River stage (water level)"
-        subtitle={`All locations · ${formatChainageKm(ch0)}–${formatChainageKm(ch1)} km`}
+        subtitle={`${zoom ? 'Zoomed stretch' : 'All locations'} · ${formatChainageKm(ch0)}–${formatChainageKm(ch1)} km`}
       >
         <div className="nt-stage-stats">
           <div>
@@ -419,10 +509,12 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
               setHoverSrc(null);
             }}
             onClick={() => hover && onCursor?.(hover.chainage_m)}
+            onZoom={zoomTo}
+            onReset={() => setZoom(null)}
           >
             {({ H, box }) => {
               const bedP = poly(
-                stations,
+                view,
                 box,
                 ch0,
                 ch1,
@@ -430,13 +522,13 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
                   s.stage_m != null && s.depth_m != null ? s.stage_m - s.depth_m : s.bed_m,
                 zScale.min,
                 zScale.max,
-                2
+                zoom ? 1 : 2
               );
-              const waterP = poly(stations, box, ch0, ch1, (s) => s.stage_m ?? waterLevel, zScale.min, zScale.max);
-              const watchP = poly(stations, box, ch0, ch1, (s) => s.watch_m ?? (s.danger_m != null ? s.danger_m - 1.7 : null), zScale.min, zScale.max);
-              const warnP = poly(stations, box, ch0, ch1, (s) => s.warn_m ?? (s.danger_m != null ? s.danger_m - 0.7 : null), zScale.min, zScale.max);
-              const dangP = poly(stations, box, ch0, ch1, (s) => s.danger_m, zScale.min, zScale.max);
-              const bankP = poly(stations, box, ch0, ch1, (s) => s.bank_m ?? (s.danger_m != null ? s.danger_m + 0.8 : null), zScale.min, zScale.max);
+              const waterP = poly(view, box, ch0, ch1, (s) => s.stage_m ?? waterLevel, zScale.min, zScale.max, zoom ? 1 : 4);
+              const watchP = poly(view, box, ch0, ch1, (s) => s.watch_m ?? (s.danger_m != null ? s.danger_m - 1.7 : null), zScale.min, zScale.max, zoom ? 1 : 4);
+              const warnP = poly(view, box, ch0, ch1, (s) => s.warn_m ?? (s.danger_m != null ? s.danger_m - 0.7 : null), zScale.min, zScale.max, zoom ? 1 : 4);
+              const dangP = poly(view, box, ch0, ch1, (s) => s.danger_m, zScale.min, zScale.max, zoom ? 1 : 4);
+              const bankP = poly(view, box, ch0, ch1, (s) => s.bank_m ?? (s.danger_m != null ? s.danger_m + 0.8 : null), zScale.min, zScale.max, zoom ? 1 : 4);
               const bedFill = bedP
                 ? `${bedP} L${xOf(ch1, ch0, ch1, box).toFixed(1)},${yOf(zScale.min, zScale.min, zScale.max, box).toFixed(1)} L${xOf(ch0, ch0, ch1, box).toFixed(1)},${yOf(zScale.min, zScale.min, zScale.max, box).toFixed(1)} Z`
                 : '';
@@ -469,7 +561,7 @@ export const PimpalgaonChainageCharts: React.FC<PimpalgaonChainageChartsProps> =
                       {formatChainageKm(ch)}
                     </text>
                   ))}
-                  {hover ? (
+                  {hover && hover.chainage_m >= ch0 && hover.chainage_m <= ch1 ? (
                     <>
                       <line
                         x1={xOf(hover.chainage_m, ch0, ch1, box)}

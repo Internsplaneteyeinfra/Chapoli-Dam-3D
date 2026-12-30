@@ -214,21 +214,39 @@ export function clipPolygon(
   return out;
 }
 
-/** Stepped ET0 palette: mint / azure / violet — reads on water. */
-export function et0Color(v: number): [number, number, number] {
-  if (v < 3.86) return [0.18, 0.92, 0.78];
-  if (v < 3.92) return [0.22, 0.62, 1.0];
-  return [0.62, 0.48, 1.0];
+/** Told apart easily on water and on the dark panel */
+const ET_COLOURS = [
+  '#2ee6c7', '#38a0ff', '#9e7aff', '#ff8a5b', '#ffd23f', '#ff5d8f', '#7ed957', '#e05cff',
+  '#c0844a', '#f04e3e', '#b7e3ff', '#3f7d5a'
+];
+
+/** One class of polygons sharing a value */
+export interface EtClass {
+  /** The value as shown, mm/day to two places */
+  value: string;
+  count: number;
+  colour: string;
+  /** Difference from the average of all polygons, % */
+  change: number;
 }
 
-export function wet0Color(v: number): [number, number, number] {
-  if (v < 4.05) return [0.18, 0.92, 0.78];
-  if (v < 4.12) return [0.22, 0.62, 1.0];
-  return [0.62, 0.48, 1.0];
-}
-
-export function colorForVariable(v: number, variable: EtVariable): [number, number, number] {
-  return variable === 'WET0' ? wet0Color(v) : et0Color(v);
+/** A colour for each different value, lowest first: polygons match only when their values do */
+export function etClasses(cells: EtCell[], variable: EtVariable): EtClass[] {
+  const counts = new Map<string, number>();
+  for (const cell of cells) {
+    const value = valueForCell(cell, variable).toFixed(2);
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  const mean = cells.reduce((sum, cell) => sum + valueForCell(cell, variable), 0) / (cells.length || 1);
+  return [...counts.entries()]
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map(([value, count], i) => ({
+      value,
+      count,
+      // Past the list, hues a golden angle apart stay distinct
+      colour: ET_COLOURS[i] ?? `hsl(${Math.round((i * 137.5) % 360)}, 75%, 58%)`,
+      change: mean ? (Number(value) / mean - 1) * 100 : 0
+    }));
 }
 
 export function valueForCell(cell: EtCell, variable: EtVariable): number {

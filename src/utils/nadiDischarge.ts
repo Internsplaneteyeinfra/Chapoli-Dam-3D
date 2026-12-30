@@ -16,8 +16,11 @@ export interface Discharge {
   atTime: (i: number, ms: number, band?: DischargeBand) => number;
 }
 
+// Made once: creating a formatter costs far more than using it, and this runs for every station and hour
+const IST_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
+
 export function dayIST(t: Date | number): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(t);
+  return IST_DAY.format(t);
 }
 
 export function addDays(day: string, n: number): string {

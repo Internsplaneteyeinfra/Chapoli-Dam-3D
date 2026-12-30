@@ -3037,3 +3037,115 @@ input[type="range"]::-webkit-slider-thumb:hover {
   z-index: 1000;
   font-family: var(--font-main);
 }
+
+/* Pimpalgaon charts: mouse feedback */
+.nt-shell button, .nt-shell select, .nt-shell input[type='date'] { cursor: pointer; transition: filter 0.12s ease; }
+.nt-shell button:hover:not(:disabled), .nt-shell select:hover { filter: brightness(1.3); }
+.nt-chainage-table tbody tr { height: 25px; }
+.nt-chainage-table tbody tr:nth-child(even) { background: none; }
+.nt-chainage-table tbody tr.odd { background: rgba(148, 163, 184, 0.05); }
+.nt-chainage-table tbody tr[title] { cursor: pointer; }
+.nt-chainage-table tbody tr[title]:hover { background: #1d4f66 !important; }
+.nt-chainage-table tbody tr[aria-hidden] td { padding: 0; border: 0; }
+.nt-margin-card:hover { filter: brightness(1.12); transform: translateY(-2px); }
+.nt-zoom-box { fill: rgba(56, 189, 248, 0.18); stroke: #38bdf8; stroke-width: 1; }
+.nt-card-tools .nt-zoom-reset { width: auto; padding: 0 8px; font-size: 11px; font-weight: 700; }
+
+/* ── Pimpalgaon: fit every screen size ───────────────────────────── */
+
+/* In the Dam view the summary box would cover the dam (a clicked point's readout still shows) */
+.app-shell.site-pimpalgaon:has(.dam-height-panel) .reservoir-inspector-panel:not(:has(.inspector-coordinate-row)) { display: none !important; }
+.app-shell.site-pimpalgaon .scene-shell .dam-height-panel { left: 16px !important; bottom: 168px !important; max-height: min(38vh, 300px) !important; }
+
+/* Toolbar: icons only, names on hover */
+@media (max-width: 1750px) {
+  .site-pimpalgaon .scene-actions-row > button > span:not(:only-child) { display: none; }
+  .site-pimpalgaon .scene-actions-row > button:has(> span:not(:only-child)) { width: 38px; padding: 0 !important; justify-content: center; }
+}
+@media (max-width: 1300px) {
+  .nt-meta { white-space: normal; }
+}
+/* Toolbar in two rows, with the chainage stepper under it */
+@media (max-width: 1100px) {
+  .site-pimpalgaon .scene-actions-row { flex-wrap: wrap; justify-content: flex-end; max-width: 184px; row-gap: 6px; }
+  .site-pimpalgaon .scene-navigation-controls { top: 112px !important; }
+  .app-shell.site-pimpalgaon .scene-shell .dam-sim-panel-right { top: auto !important; bottom: 150px !important; right: 12px !important; max-height: 46vh !important; }
+}
+@media (max-width: 900px) {
+  .ch-rail-tick:nth-child(even), .ch-rail-tick:nth-last-child(2) { display: none; }
+  .app-shell.site-pimpalgaon .scene-shell .dam-height-panel { left: 8px !important; bottom: 190px !important; width: min(340px, calc(100vw - 16px)) !important; max-height: 24vh !important; }
+}
+/* Phones */
+@media (max-width: 600px) {
+  .site-pimpalgaon .scene-actions { top: 92px !important; right: 8px !important; }
+  .site-pimpalgaon .scene-actions-row { flex-wrap: nowrap; max-width: none; }
+  .site-pimpalgaon .scene-actions-row > button { width: 34px !important; min-width: 34px !important; height: 34px !important; }
+  .site-pimpalgaon .scene-navigation-controls { top: 136px !important; }
+  .site-pimpalgaon .site-selector { top: 186px !important; }
+  .site-pimpalgaon .view-preset-controls { top: 262px !important; }
+  .app-shell.site-pimpalgaon .reservoir-inspector-panel { top: 340px !important; max-height: calc(100dvh - 340px - 200px) !important; }
+  .ch-rail-tick:not(:nth-child(5n + 1)) { display: none; }
+}
+
+/* Keep the top cards, toolbar and chainage stepper from covering each other */
+.site-pimpalgaon .pj-brand > .pj-q-now { min-width: 0; overflow: hidden; }
+.site-pimpalgaon .pj-brand .pj-q-viewport { max-width: 100%; }
+@media (max-width: 1100px) {
+  .app-shell.site-pimpalgaon .scene-shell .pj-brand { max-width: calc(100vw - 250px) !important; }
+  .app-shell.site-pimpalgaon .scene-shell .twin-center-stack { top: 100px !important; right: 56px !important; }
+}
+/* Narrow screens: gate panel sits above the toggle bar, height check above that on phones */
+@media (max-width: 900px) {
+  .app-shell.site-pimpalgaon .scene-shell .dam-sim-panel-right { bottom: 176px !important; }
+}
+@media (max-width: 600px) {
+  .app-shell.site-pimpalgaon .scene-shell .pj-brand { max-width: calc(100vw - 16px) !important; }
+  .app-shell.site-pimpalgaon .scene-shell .dam-height-panel { bottom: 236px !important; }
+}
+@media (min-width: 601px) and (max-width: 1100px) {
+  /* three cards share the space left of the toolbar */
+  .app-shell.site-pimpalgaon .scene-shell .pj-q-now { --kpi-card: calc((100vw - 250px - 97px - 16px) / 3) !important; width: calc(100vw - 250px - 97px) !important; max-width: calc(100vw - 250px - 97px) !important; }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  /* the toggle bar needs the full width here; rail labels would touch */
+  .app-shell.site-pimpalgaon .scene-shell .bottom-control-dock { left: 16px !important; right: 72px !important; }
+  .app-shell.site-pimpalgaon .scene-shell .dam-sim-panel-right { right: 44px !important; }
+}
+@media (max-width: 1200px) {
+  .ch-rail-tick:nth-child(even), .ch-rail-tick:nth-last-child(2) { display: none; }
+}
+
+/* ── Pushpawati River view: mouse feedback ── */
+.pr-btn { padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(125, 211, 252, 0.35); background: rgba(8, 15, 30, 0.85); color: #e2e8f0; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s; }
+.pr-btn:hover { background: #0c4a6e; border-color: #7dd3fc; }
+.pr-btn:active { transform: scale(0.95); }
+.pr-btn:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+.pr-back { position: absolute; top: 14px; right: 14px; background: #075985; }
+.pr-zoom { position: absolute; right: 14px; bottom: 36px; display: flex; flex-direction: column; gap: 6px; }
+.pr-zoom .pr-btn { width: 40px; height: 40px; padding: 0; font-size: 20px; }
+.pr-row { padding: 2px 6px; margin: -2px -6px; border-radius: 6px; }
+.pr-row:hover { background: rgba(125, 211, 252, 0.14); }
+.pr-row input { cursor: pointer; }
+.pr-tip { position: absolute; top: 0; left: 0; display: none; flex-direction: column; gap: 2px; max-width: 260px; padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(125, 211, 252, 0.45); background: rgba(8, 15, 30, 0.94); color: #cbd5e1; font-size: 12px; pointer-events: none; z-index: 5; }
+.pr-tip strong { color: #f8fafc; font-size: 13px; }
+.pr-gates { position: absolute; top: 56px; right: 14px; width: 316px; max-width: calc(100vw - 28px); max-height: calc(100% - 118px); overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding: 12px; border-radius: 12px; border: 1px solid rgba(56, 189, 248, 0.3); background: rgba(8, 15, 30, 0.93); color: #e2e8f0; font-size: 12px; z-index: 4; }
+.pr-gates > * { flex-shrink: 0; }
+.pr-gates input[type='range'] { cursor: pointer; }
+.pr-mini { padding: 2px 8px; }
+.pr-off { background: rgba(76, 5, 25, 0.8); border-color: rgba(244, 63, 94, 0.45); }
+.pr-mid { background: rgba(69, 26, 3, 0.85); border-color: rgba(245, 158, 11, 0.45); }
+.pr-all { background: rgba(2, 44, 34, 0.85); border-color: rgba(16, 185, 129, 0.45); }
+.pr-cams { position: absolute; left: 50%; bottom: 30px; transform: translateX(-50%); display: flex; gap: 6px; white-space: nowrap; max-width: calc(100vw - 28px); overflow-x: auto; }
+@media (max-width: 1250px) { .pr-cams { left: 14px; transform: none; max-width: calc(100vw - 420px); } }
+@media (max-width: 700px) { .pr-info { max-height: 34% !important; top: 56px !important; } .pr-gates { top: auto; bottom: 96px; max-height: 45%; } .pr-cams { bottom: 52px; left: 14px; transform: none; max-width: calc(100vw - 28px); } }
+.pr-btn[aria-pressed='true'] { background: #075985; border-color: #7dd3fc; }
+.pr-info { max-height: calc(100% - 28px); }
+.pr-info > * { flex-shrink: 0; }
+.pr-map { position: absolute; right: 66px; bottom: 72px; width: 236px; }
+.pr-map.gates { right: 394px; }
+@media (max-width: 1500px) { .pr-map { width: 228px; } }
+@media (max-width: 900px) { .pr-map.gates { right: 342px; bottom: 170px; } }
+@media (max-width: 700px) { .pr-map, .pr-map.gates { left: 14px; right: auto; top: 12px; bottom: auto; } }
+/* The panels stop short of the camera bar and the credit line */
+@media (max-width: 1250px) { .pr-info { max-height: calc(100% - 62px) !important; } .pr-cams ~ .pr-info { max-height: calc(100% - 92px) !important; } }
+@media (max-width: 700px) { .pr-info, .pr-cams ~ .pr-info { max-height: 34% !important; } .pr-zoom { bottom: 96px !important; } .pr-credit { font-size: 8px !important; left: 10px; } }

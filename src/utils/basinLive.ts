@@ -669,10 +669,11 @@ async function applyDischarge(json: Record<string, unknown>, i0: number, i1: num
     stamps.map((s) => {
       if (!flow) return NaN;
       const ms = parseNadiTime(s);
+      const day = dayIST(ms);
       let sum = 0;
       let count = 0;
       for (let i = i0; i <= i1; i++) {
-        const v = daily ? flow.onDay(i, dayIST(ms), band) : flow.atTime(i, ms, band);
+        const v = daily ? flow.onDay(i, day, band) : flow.atTime(i, ms, band);
         if (Number.isFinite(v)) {
           sum += v;
           count++;

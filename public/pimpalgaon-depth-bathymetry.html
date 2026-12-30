@@ -1172,6 +1172,8 @@
 
 } )();
 </script>
+<div id="radar" style="position:fixed;z-index:900;right:14px;bottom:122px;width:232px"></div>
+<script src="kml-radar.js"></script>
 <script>
 (function(){
 "use strict";
@@ -1474,6 +1476,15 @@ function placeTip(){
 function resize(){ const w=innerWidth,h=innerHeight; renderer.setSize(w,h); camera.aspect=w/h; camera.updateProjectionMatrix(); }
 addEventListener('resize',resize); resize();
 function animate(){ requestAnimationFrame(animate); controls.update(); placeTip(); renderer.render(scene,camera); }
+// KML AOI radar: scene x/z back to lon/lat, the grid being centred on the origin and spanning BOUNDS
+createKmlRadar($('radar'), () => {
+  if (!widthM) return null;
+  const at = p => ({ lon: BOUNDS.west + (p.x / (widthM / UNIT) + 0.5) * (BOUNDS.east - BOUNDS.west),
+                     lat: BOUNDS.north - (p.z / (heightM / UNIT) + 0.5) * (BOUNDS.north - BOUNDS.south) });
+  const look = at(controls.target), cam = at(camera.position);
+  // The page draws the water at full level
+  return { lon: look.lon, lat: look.lat, camLon: cam.lon, camLat: cam.lat, level: 686.80 };
+});
 })();
 </script>
 </body>

@@ -259,9 +259,10 @@ export const PimpalgaonHydrograph: React.FC<Props> = ({
     for (let i = 1; i < series.length; i++) if (series[i].q > series[peakI].q) peakI = i;
     let stageI = 0;
     for (let i = 1; i < series.length; i++) if (series[i].stage > series[stageI].stage) stageI = i;
-    const dtH = series.length > 1 ? (series[1].t - series[0].t) / 3600000 : 1;
     const rainTotal = rains.reduce((a, b) => a + b, 0);
-    const hoursOver = (th: number) => series.reduce((h, p) => h + (p.stage >= th ? dtH : 0), 0);
+    // Each point stands for the time up to the next one: the history is daily, the forecast hourly
+    const hoursOver = (th: number) => series.reduce(
+      (h, p, i) => h + (p.stage >= th ? (i + 1 < series.length ? (series[i + 1].t - p.t) / 3600000 : 0) : 0), 0);
     return {
       sMin,
       sMax,

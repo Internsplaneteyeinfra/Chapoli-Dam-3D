@@ -119,10 +119,10 @@
                 <div class="rounded-xl bg-slate-900/75 border border-cyan-500/25 p-2.5">
                     <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Remains</div>
                     <div class="mt-0.5 flex items-baseline gap-1">
-                        <span id="remainsMcmEl" class="text-lg font-mono-tech font-bold text-cyan-300">65.86</span>
+                        <span id="remainsMcmEl" class="text-lg font-mono-tech font-bold text-cyan-300">—</span>
                         <span class="text-[10px] text-slate-400">Mcum</span>
                     </div>
-                    <div class="text-[10px] font-mono-tech text-slate-500 mt-0.5"><span id="remainsPctEl">59.8</span>% of live</div>
+                    <div class="text-[10px] font-mono-tech text-slate-500 mt-0.5"><span id="remainsPctEl">—</span>% of live</div>
                 </div>
             </div>
             <div class="rounded-xl bg-slate-900/75 border border-amber-400/25 p-2.5">
@@ -173,7 +173,7 @@
             <div class="rounded-xl bg-slate-900/80 border border-slate-700/60 p-2.5">
                 <div class="text-[10px] font-mono-tech text-slate-400 uppercase">Live / FRL</div>
                 <div class="mt-1">
-                    <span id="storagePctDisplay" class="text-base font-mono-tech font-bold text-emerald-400">59.79%</span>
+                    <span id="storagePctDisplay" class="text-base font-mono-tech font-bold text-emerald-400">—</span>
                 </div>
             </div>
         </div>
@@ -210,7 +210,7 @@
             <div class="flex items-center justify-between text-xs">
                 <span class="font-semibold text-sky-300">Live water</span>
                 <span id="reservoirLevelText" class="font-mono-tech text-[11px] text-slate-200 font-semibold">
-                    685.24 m · 65.86 / 110.15 Mcum
+                    —
                 </span>
             </div>
             <input id="reservoirSlider" type="range" min="0" max="100" step="0.01" value="59.16">
@@ -220,7 +220,7 @@
                 <span>FRL 686.93 m</span>
             </div>
             <div class="flex justify-between text-[11px] font-mono-tech pt-1 border-t border-slate-700/50">
-                <span class="text-cyan-300">Live <b id="canDrawMcm">65.86</b> Mcum</span>
+                <span class="text-cyan-300">Live <b id="canDrawMcm">—</b> Mcum</span>
                 <span class="text-amber-200">Empty <b id="emptyMcm">44.29</b> Mcum</span>
             </div>
         </div>
@@ -372,7 +372,16 @@
         const GATE_H_M = 5;
         const GATE_CD = 0.60;
         const G_MS2 = 9.80665;
-        const DEFAULT_LIVE_MCM = 65.17;
+        // Starts from the last WRD entry the server saved, never a made-up figure
+        const SAVED_WRD = (() => {
+            try {
+                const req = new XMLHttpRequest();
+                req.open('GET', '/wrd-pimpalgaon.json', false);
+                req.send();
+                return req.status === 200 ? JSON.parse(req.responseText) : null;
+            } catch { return null; }
+        })();
+        const DEFAULT_LIVE_MCM = Number.isFinite(SAVED_WRD?.todayLive_mcm) ? SAVED_WRD.todayLive_mcm : 0;
         const DEFAULT_STORAGE_PCT = (DEFAULT_LIVE_MCM / LIVE_CAP_MCM) * 100;
         const Y_DEAD = 15.8;
         const Y_FRL = 20.3;
@@ -1718,6 +1727,7 @@
         function gateFracsNow() {
             return state.gates.map((g) => (g.enabled ? g.currentPct : g.targetPct) / 100);
         }
+        var bulletinSeen;
         function updateReservoirStorageUI() {
             const pct = state.storagePct;
             const live = liveMcmNow();
@@ -1755,6 +1765,16 @@
             if (emptyHrsEl) {
                 const hrs = hoursToEmptyAlongCurve(live);
                 emptyHrsEl.textContent = hrs > 0.05 ? hrs.toFixed(1) : '—';
+            }
+            // With no bulletin at all there are no reservoir figures to show, not an empty dam
+            if (!SAVED_WRD && !bulletinSeen) {
+                for (const id of ['remainsMcmEl', 'remainsPctEl', 'canDrawMcm', 'emptyMcm', 'emptyHoursEl']) {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = '—';
+                }
+                reservoirLevelText.textContent = 'Waiting for the WRD bulletin';
+                storagePctDisplay.textContent = '—';
+                elevBadgeText.textContent = '—';
             }
         }
 
@@ -1812,9 +1832,10 @@
         }
         function applyWrdRow(row) {
             if (!row || !Number.isFinite(row.todayLive_mcm) || !Number.isFinite(row.designedLive_mcm) || row.designedLive_mcm <= 0) return false;
+            bulletinSeen = true;
             const key = `${row.date}|${row.time}|${row.todayLive_mcm}|${row.todayGross_mcm}`;
             const note = document.getElementById('wrdBulletinEl');
-            if (note) note.textContent = `${row.date}${row.time ? ' ' + row.time : ''} IST · auto`;
+            if (note) note.textContent = `${row.date}${row.time ? ' ' + row.time : ''} IST · ${wrdDateIso(row.date) === wrdTodayIso() ? 'auto' : 'last entry, not today’s'}`;
             if (key === lastWrdKey) return true;
             lastWrdKey = key;
             LIVE_CAP_MCM = row.designedLive_mcm;
@@ -1846,6 +1867,7 @@
                     scheduleWrd(null);
                 });
         }
+        if (SAVED_WRD) applyWrdRow(SAVED_WRD);
         pullWrdLive();
         document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pullWrdLive(); });
         window.addEventListener('online', pullWrdLive);
@@ -1922,7 +1944,7 @@
             panorama: () => {
                 const posW = damLocalToWorld(38, 128);
                 const tgtW = damLocalToWorld(34, 6);
-                return { pos: new THREE.Vector3(posW.x, 68, posW.z), target: new THREE.Vector3(tgtW.x, 12, tgtW.z) };
+                return { pos: new THREE.Vector3(posW.x, 130, posW.z), target: new THREE.Vector3(tgtW.x, 12, tgtW.z) };
             },
             spillway: () => {
                 const posW = damLocalToWorld(-4, 62);

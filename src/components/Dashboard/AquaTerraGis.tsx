@@ -7,6 +7,7 @@ import {
   cellsToCsv,
   cellsToGeoJson,
   dailySeries,
+  etClasses,
   etKpis,
   excelUrl,
   hourlySeries,
@@ -60,20 +61,11 @@ export const AquaTerraGis: React.FC<AquaTerraGisProps> = ({
   onOpenExcel
 }) => {
   const kpi = etKpis(payload, cells);
-  const hist = useMemo(() => {
-    const vals = cells.map((c) => (variable === 'WET0' ? c.wet0 : c.et0));
-    const bins = [
-      { lo: 3.8, hi: 3.86, n: 0, fill: '#2ee6c7' },
-      { lo: 3.86, hi: 3.92, n: 0, fill: '#38a0ff' },
-      { lo: 3.92, hi: 4.2, n: 0, fill: '#9e7aff' }
-    ];
-    for (const v of vals) {
-      const b = bins.find((x) => v >= x.lo && v < x.hi) ?? bins[bins.length - 1];
-      b.n += 1;
-    }
-    return bins;
-  }, [cells, variable]);
-  const maxN = Math.max(1, ...hist.map((h) => h.n));
+  const classes = useMemo(() => etClasses(cells, variable), [cells, variable]);
+  const colourOf = new Map(classes.map((k) => [k.value, k.colour]));
+  const maxN = Math.max(1, ...classes.map((k) => k.count));
+  const step = 232 / Math.max(1, classes.length);
+  const barWidth = Math.min(48, step * 0.7);
   const [leftOn, setLeftOn] = useState(true);
   const [liveAt, setLiveAt] = useState(() => new Date());
   useEffect(() => {
@@ -163,25 +155,16 @@ export const AquaTerraGis: React.FC<AquaTerraGisProps> = ({
               </button>
             </div>
 
-            <div className="at-gis-leg">
-              <div className="at-gis-sw">
-                <i style={{ background: '#2ee6c7' }} />
-                <span>
-                  <b>Low</b> 3.80–3.86 — cooler / less loss
-                </span>
-              </div>
-              <div className="at-gis-sw">
-                <i style={{ background: '#38a0ff' }} />
-                <span>
-                  <b>Typical</b> 3.86–3.92 — around the lake average
-                </span>
-              </div>
-              <div className="at-gis-sw">
-                <i style={{ background: '#9e7aff' }} />
-                <span>
-                  <b>High</b> 3.92–4.20 — warmer / more loss
-                </span>
-              </div>
+            <div className="at-gis-leg" style={{ maxHeight: 132, overflowY: 'auto', flexShrink: 0 }}>
+              {classes.map((k) => (
+                <div className="at-gis-sw" key={k.value}>
+                  <i style={{ background: k.colour, width: 14, flex: 'none' }} />
+                  <span>
+                    <b>{k.value}</b> mm/day · {k.change >= 0 ? '+' : '−'}
+                    {Math.abs(k.change).toFixed(1)}% from average · {k.count}
+                  </span>
+                </div>
+              ))}
             </div>
 
             <div className="at-gis-kpi">
@@ -228,27 +211,31 @@ export const AquaTerraGis: React.FC<AquaTerraGisProps> = ({
         <div className="at-gis-hist-card">
           <svg className="at-gis-hist" viewBox="0 0 248 92" preserveAspectRatio="none">
             <line x1="8" y1="70" x2="240" y2="70" stroke="rgba(148,163,184,0.22)" />
-            {hist.map((h, i) => {
-              const bh = (h.n / maxN) * 58;
-              const x = 14 + i * 78;
+            {classes.map((k, i) => {
+              const bh = (k.count / maxN) * 48;
+              const middle = 8 + step * (i + 0.5);
               return (
-                <g key={h.lo}>
+                <g key={k.value}>
                   <rect
                     className="at-gis-bar"
-                    x={x}
+                    x={middle - barWidth / 2}
                     y={70 - bh}
-                    width={48}
+                    width={barWidth}
                     height={bh}
-                    rx="5"
-                    fill={h.fill}
-                    style={{ transformOrigin: `${x + 24}px 70px` }}
+                    rx="4"
+                    fill={k.colour}
+                    style={{ transformOrigin: `${middle}px 70px` }}
                   />
-                  <text x={x + 24} y={14} textAnchor="middle" fill="#e2e8f0" fontSize="11" fontWeight="700">
-                    {h.n}
-                  </text>
-                  <text x={x + 24} y={86} textAnchor="middle" fill="#7dd3fc" fontSize="8">
-                    {h.lo.toFixed(2)}
-                  </text>
+                  {classes.length <= 8 ? (
+                    <>
+                      <text x={middle} y={14} textAnchor="middle" fill="#e2e8f0" fontSize="11" fontWeight="700">
+                        {k.count}
+                      </text>
+                      <text x={middle} y={86} textAnchor="middle" fill="#7dd3fc" fontSize="8">
+                        {k.value}
+                      </text>
+                    </>
+                  ) : null}
                 </g>
               );
             })}
@@ -294,7 +281,15 @@ export const AquaTerraGis: React.FC<AquaTerraGisProps> = ({
                   onClick={() => onSelect(c.id)}
                   onDoubleClick={() => onFlyTo(c.id)}
                 >
-                  <td>{c.id}</td>
+                  <td>
+                    <i
+                      style={{
+                        display: 'inline-block', width: 9, height: 9, borderRadius: 2, marginRight: 6,
+                        background: colourOf.get((variable === 'WET0' ? c.wet0 : c.et0).toFixed(2))
+                      }}
+                    />
+                    {c.id}
+                  </td>
                   <td>{c.et0.toFixed(2)}</td>
                   <td>{c.wet0.toFixed(2)}</td>
                 </tr>
@@ -371,37 +366,19 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
     if (date > kpi.today) setDate(kpi.today);
   }, [kpi.today, date]);
   const daily = dailySeries(payload, selectedId);
-  const monthly = monthlySeries(payload);
-  const hourly = hourlySeries(payload, date, selectedId);
-  const seriesA =
+  const series =
     tab === 'daily'
-      ? daily.map((r) => ({ x: prettyDate(r.date), y: r.et0, full: prettyDate(r.date) }))
-      : tab === 'monthly'
-        ? monthly.map((r) => ({
-            x: r.short,
-            y: r.et0,
-            full: r.month,
-            waterLossMcm: r.waterLossMcm,
-            waterAreaKm2: r.waterAreaKm2,
-            days: r.days
-          }))
-        : hourly.map((r) => ({ x: r.t, y: r.et0, full: `${prettyDate(date)} ${r.t}` }));
-  const seriesB =
-    tab === 'daily'
-      ? daily.map((r) => ({ x: prettyDate(r.date), y: r.wet0 }))
-      : tab === 'monthly'
-        ? monthly.map((r) => ({ x: r.short, y: r.wet0 }))
-        : hourly.map((r) => ({ x: r.t, y: r.wet0 }));
-  const unit = tab === 'daily' ? 'mm/day' : tab === 'monthly' ? 'mm/mo' : 'mm';
+      ? daily.map((r) => ({ x: prettyDate(r.date), y: r.wet0, full: prettyDate(r.date), ahead: r.date > kpi.today }))
+      : hourlySeries(payload, date, selectedId).map((r) => ({
+          x: r.t, y: r.wet0, full: `${prettyDate(date)} ${r.t}`, ahead: date > kpi.today
+        }));
+  // Opens on today, not on the last forecast day
+  const startAt = tab === 'daily' ? daily.findIndex((r) => r.date === kpi.today) : -1;
 
   return (
-    <div className="at-excel at-excel-in" role="dialog" aria-label="Evapotranspiration reports">
+    <div className="at-excel at-excel-in" role="dialog" aria-label="Evaporation reports">
       <header className="at-excel-top">
         <div className="at-excel-title">
-          <p>
-            <i className="at-live-dot" />
-            Pimpalgaon Joga · live Open-Meteo
-          </p>
           <h2>
             Water leaving the lake
             <em>{tab === 'monthly' ? 'Reservoir monthly' : selectedId ?? 'All points'}</em>
@@ -483,26 +460,23 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
       ) : null}
 
       <div className="at-excel-body">
-        <LineChart
-          key={`${tab}-${selectedId ?? 'all'}-${date}`}
-          seriesA={seriesA}
-          seriesB={seriesB}
-          unit={unit}
-          xKind={tab === 'daily' ? 'day' : tab === 'monthly' ? 'month' : 'hour'}
-        />
-        <div className="at-explain">
-          <article>
-            <span className="et">ET0</span>
-            <p>
-              How much water grass would lose from sun and wind. A higher number means a drier, brighter
-              day.
-            </p>
-          </article>
+        {tab === 'monthly' ? (
+          <MonthlyLoss months={monthlySeries(payload)} thisMonth={kpi.today} />
+        ) : (
+          <LineChart
+            key={`${tab}-${selectedId ?? 'all'}-${date}`}
+            series={series}
+            startAt={startAt}
+            unit={tab === 'daily' ? 'mm/day' : 'mm'}
+            xKind={tab === 'daily' ? 'day' : 'hour'}
+          />
+        )}
+        <div className="at-explain" style={{ gridTemplateColumns: '1fr' }}>
           <article>
             <span className="wet">WET0</span>
             <p>
-              The same idea for open lake water. The dam usually loses a little more than grass, so this
-              line sits above ET0.
+              How much water the open lake would lose from sun and wind. A higher number means a drier,
+              brighter day.
             </p>
           </article>
         </div>
@@ -511,33 +485,103 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
   );
 };
 
+/** Water lost from the reservoir by evaporation, month by month */
+function MonthlyLoss({ months, thisMonth }: { months: ReturnType<typeof monthlySeries>; thisMonth: string }) {
+  // Opens on the month that holds today
+  const now = new Date(`${thisMonth}T00:00:00Z`);
+  const nowAt = months.findIndex(
+    (m) => m.month.startsWith(now.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })) && m.month.includes(thisMonth.slice(0, 4))
+  );
+  const [picked, setPicked] = useState<number | null>(null);
+  const at = picked ?? (nowAt >= 0 ? nowAt : months.length - 1);
+  const month = months[at];
+  const most = Math.max(0.001, ...months.map((m) => m.waterLossMcm ?? 0));
+  const known = months.filter((m) => m.waterLossMcm != null);
+  const total = known.reduce((sum, m) => sum + (m.waterLossMcm ?? 0), 0);
+  const show = (v: number | undefined, unit: string) => (v == null ? '—' : `${v.toFixed(2)} ${unit}`);
+
+  if (!month) return <div className="at-chart-card"><div className="at-chart-main" style={{ padding: 18 }}>No monthly figures yet.</div></div>;
+  return (
+    <div className="at-chart-card">
+      <div className="at-chart-main" style={{ padding: 18, gap: 12 }}>
+        <div className="at-chart-legend">
+          <span className="lg et">Evaporation loss from the reservoir (MCM)</span>
+          <span className="hint">Select a month</span>
+        </div>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'stretch', gap: 8, overflowX: 'auto' }}>
+          {months.map((m, i) => (
+            <button
+              key={m.month}
+              type="button"
+              onClick={() => setPicked(i)}
+              aria-pressed={i === at}
+              style={{
+                flex: '1 1 0', minWidth: 46, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5,
+                background: i === at ? 'rgba(94,234,212,0.08)' : 'transparent', border: 0, borderRadius: 10,
+                padding: '6px 2px', cursor: 'pointer', color: i === at ? '#fde68a' : '#cbd5e1', font: 'inherit'
+              }}
+            >
+              <b style={{ fontSize: 12 }}>{m.waterLossMcm == null ? '—' : m.waterLossMcm.toFixed(2)}</b>
+              <span style={{ flex: 1, width: '100%', minHeight: 0, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+                <span
+                  style={{
+                    width: '62%', maxWidth: 46, borderRadius: '6px 6px 0 0',
+                    height: `${((m.waterLossMcm ?? 0) / most) * 100}%`,
+                    background: i === at ? '#5eead4' : 'rgba(94,234,212,0.45)'
+                  }}
+                />
+              </span>
+              <span style={{ fontSize: 11 }}>{m.short}</span>
+              <small style={{ fontSize: 9, color: '#64748b' }}>{m.days != null ? `${m.days} days` : ''}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <aside className="at-readout">
+        <p className="at-readout-k">{at === nowAt ? 'This month' : 'Month'}</p>
+        <h3>{month.month}</h3>
+        <div className="at-read-val et">
+          <span>Loss</span>
+          <b>{month.waterLossMcm == null ? '—' : month.waterLossMcm.toFixed(2)} <small>MCM</small></b>
+        </div>
+        <div className="at-read-val wet">
+          <span>WET0</span>
+          <b>{month.wet0.toFixed(2)} <small>mm</small></b>
+        </div>
+        <div className="at-read-avg">
+          Lake area used
+          <div><span>{show(month.waterAreaKm2, 'km²')}</span></div>
+        </div>
+        <div className="at-read-avg">
+          Total of {known.length} months shown
+          <div><span>{known.length ? `${total.toFixed(2)} MCM` : '—'}</span></div>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
 function LineChart({
-  seriesA,
-  seriesB,
+  series,
+  startAt,
   unit,
   xKind
 }: {
-  seriesA: {
-    x: string;
-    y: number;
-    full?: string;
-    waterLossMcm?: number;
-    waterAreaKm2?: number;
-    days?: number;
-  }[];
-  seriesB: { x: string; y: number }[];
+  series: { x: string; y: number; full: string; ahead: boolean }[];
+  startAt: number;
   unit: string;
-  xKind: 'day' | 'month' | 'hour';
+  xKind: 'day' | 'hour';
 }) {
   const w = 920;
   const h = 420;
   const pad = { l: 58, r: 18, t: 18, b: 42 };
-  const last = Math.max(0, seriesA.length - 1);
+  const last = startAt >= 0 ? startAt : Math.max(0, series.length - 1);
   const [hover, setHover] = useState<number | null>(last);
-  const ys = [...seriesA, ...seriesB].map((p) => p.y);
+  const ys = series.map((p) => p.y);
   const ymin = 0;
   const ymax = Math.max(0.01, ...ys) * 1.12;
-  const n = Math.max(seriesA.length, 1);
+  const n = Math.max(series.length, 1);
   const xAt = (i: number) => pad.l + (i / Math.max(1, n - 1)) * (w - pad.l - pad.r);
   const yAt = (v: number) => pad.t + (1 - (v - ymin) / (ymax - ymin)) * (h - pad.t - pad.b);
   const line = (s: { y: number }[]) =>
@@ -564,16 +608,13 @@ function LineChart({
   };
 
   const i = hover ?? last;
-  const a = seriesA[i];
-  const b = seriesB[i];
-  const avgA = seriesA.length ? seriesA.reduce((s, p) => s + p.y, 0) / seriesA.length : 0;
-  const avgB = seriesB.length ? seriesB.reduce((s, p) => s + p.y, 0) / seriesB.length : 0;
+  const a = series[i];
+  const average = series.length ? series.reduce((s, p) => s + p.y, 0) / series.length : 0;
 
   return (
     <div className="at-chart-card">
       <div className="at-chart-main">
         <div className="at-chart-legend">
-          <span className="lg et">ET0 grass</span>
           <span className="lg wet">WET0 lake</span>
           <span className="hint">Hover the line</span>
         </div>
@@ -585,10 +626,6 @@ function LineChart({
           onMouseLeave={() => setHover(last)}
         >
           <defs>
-            <linearGradient id="etFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#5eead4" stopOpacity="0.32" />
-              <stop offset="100%" stopColor="#5eead4" stopOpacity="0" />
-            </linearGradient>
             <linearGradient id="wetFill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#c4b5fd" stopOpacity="0.22" />
               <stop offset="100%" stopColor="#c4b5fd" stopOpacity="0" />
@@ -616,47 +653,26 @@ function LineChart({
           <text x={14} y={16} fill="#64748b" fontSize="11">
             {unit}
           </text>
-          <path className="at-area" d={area(seriesB)} fill="url(#wetFill)" />
-          <path className="at-area" d={area(seriesA)} fill="url(#etFill)" />
+          <path className="at-area" d={area(series)} fill="url(#wetFill)" />
           <path
             className="at-draw at-draw-wet"
-            d={line(seriesB)}
+            d={line(series)}
             fill="none"
             stroke="#c4b5fd"
             strokeWidth="2.6"
-            strokeDasharray="7 5"
             filter="url(#etGlow)"
           />
-          <path
-            className="at-draw at-draw-et"
-            d={line(seriesA)}
-            fill="none"
-            stroke="#5eead4"
-            strokeWidth="3"
-            filter="url(#etGlow)"
-          />
-          {seriesA.map((p, idx) => (
+          {series.map((p, idx) => (
             <g key={`${p.x}-${idx}`}>
               <circle
                 className={i === idx ? 'at-dot on' : 'at-dot'}
                 cx={xAt(idx)}
                 cy={yAt(p.y)}
                 r={i === idx ? 6.5 : 3.2}
-                fill="#5eead4"
+                fill="#c4b5fd"
                 stroke={i === idx ? '#0b1220' : 'none'}
                 strokeWidth={i === idx ? 2 : 0}
               />
-              {seriesB[idx] ? (
-                <circle
-                  className={i === idx ? 'at-dot on' : 'at-dot'}
-                  cx={xAt(idx)}
-                  cy={yAt(seriesB[idx].y)}
-                  r={i === idx ? 6.5 : 3.2}
-                  fill="#c4b5fd"
-                  stroke={i === idx ? '#0b1220' : 'none'}
-                  strokeWidth={i === idx ? 2 : 0}
-                />
-              ) : null}
               <text
                 x={xAt(idx)}
                 y={h - 14}
@@ -683,35 +699,20 @@ function LineChart({
 
       <aside className="at-readout">
         <p className="at-readout-k">
-          {xKind === 'hour' ? 'This hour' : xKind === 'month' ? 'This month' : 'This day'}
+          {xKind === 'hour' ? 'This hour' : 'This day'}
+          {a?.ahead ? ' · forecast' : ''}
         </p>
-        <h3 key={a?.full ?? a?.x}>{a?.full ?? a?.x ?? '—'}</h3>
-        <div className="at-read-val et">
-          <span>ET0</span>
-          <b key={`et-${i}`}>
-            {a ? a.y.toFixed(2) : '—'} <small>{unit}</small>
-          </b>
-        </div>
+        <h3 key={a?.full}>{a?.full ?? '—'}</h3>
         <div className="at-read-val wet">
           <span>WET0</span>
           <b key={`wet-${i}`}>
-            {b ? b.y.toFixed(2) : '—'} <small>{unit}</small>
+            {a ? a.y.toFixed(2) : '—'} <small>{unit}</small>
           </b>
         </div>
-        {a?.waterLossMcm != null ? (
-          <div className="at-read-avg">
-            Reservoir evaporation loss
-            <div>
-              <span>Loss {a.waterLossMcm.toFixed(2)} MCM</span>
-              {a.waterAreaKm2 != null ? <span>Area {a.waterAreaKm2.toFixed(2)} km²</span> : null}
-            </div>
-          </div>
-        ) : null}
         <div className="at-read-avg">
           Average on this chart
           <div>
-            <span>ET0 {avgA.toFixed(2)}</span>
-            <span>WET0 {avgB.toFixed(2)}</span>
+            <span>WET0 {average.toFixed(2)}</span>
           </div>
         </div>
       </aside>

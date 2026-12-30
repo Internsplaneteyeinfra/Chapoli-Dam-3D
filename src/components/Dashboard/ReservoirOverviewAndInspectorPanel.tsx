@@ -4,6 +4,7 @@ import { InspectionResult, BaselineSpecs, LiveTelemetry } from '../../types/rese
 import { toFeet } from '../../utils/units';
 import { SiltMonthRecord, SiltSeriesPayload, SiltVisualMode } from '../../types/silt';
 import { GeoTransform } from '../../utils/coordinates';
+import { isTodaysBulletin } from '../../utils/wrdDailyReport';
 
 interface ReservoirOverviewAndInspectorPanelProps {
   inspection: InspectionResult | null;
@@ -13,6 +14,8 @@ interface ReservoirOverviewAndInspectorPanelProps {
   submergedAreaHa: number;
   submergedVolumeMCM: number;
   liveTelemetry?: LiveTelemetry;
+  /** No bulletin has been read at all: show no water figures rather than the view's own */
+  noBulletin?: boolean;
   onOpenDamProfile?: () => void;
   onOpenCrossSection?: () => void;
   siltVisible?: boolean;
@@ -146,6 +149,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
   submergedAreaHa,
   submergedVolumeMCM,
   liveTelemetry,
+  noBulletin,
   onOpenDamProfile,
   onOpenCrossSection,
   siltVisible = false,
@@ -470,6 +474,9 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
             ) : (
               /* --- RESERVOIR DEFAULT OVERVIEW STATE --- */
               <div className="pj-glance">
+                {noBulletin ? (
+                  <GlanceRow label="WRD bulletin" value="—" unit="" sub="Waiting for the reservoir figures" />
+                ) : (<>
                 <GlanceRow
                   label="Water in view"
                   value={waterLevel.toFixed(2)}
@@ -480,7 +487,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                 />
                 {liveTelemetry && (
                   <GlanceRow
-                    label={compact ? 'Today’s real height' : (liveTelemetry.levelNote ? `Today’s real height ${liveTelemetry.lastObservation.slice(0, 10)}` : 'Live height')}
+                    label={!liveTelemetry.levelNote && !compact ? 'Live height' : isTodaysBulletin(liveTelemetry.lastObservation) ? 'Today’s level (calculated)' : `Level (calculated) ${liveTelemetry.lastObservation.slice(0, 10)}`}
                     value={liveTelemetry.reportedLevel_m.toFixed(2)}
                     unit="m"
                     sub={`${toFeet(liveTelemetry.reportedLevel_m).toFixed(1)} ft${liveTelemetry.livePercent !== undefined ? ` · ${liveTelemetry.livePercent.toFixed(1)}% full` : ''}`}
@@ -490,7 +497,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                 )}
                 {liveTelemetry?.status === 'WRD_DAILY_REPORT' && (
                   <GlanceRow
-                    label="Water today"
+                    label={isTodaysBulletin(liveTelemetry.lastObservation) ? 'Water today' : `Water on ${liveTelemetry.lastObservation.slice(0, 10)}`}
                     value={liveTelemetry.reportedStorage_MCM.toFixed(2)}
                     unit="Mcum"
                     sub={liveTelemetry.liveStorage_MCM != null ? `Usable ${liveTelemetry.liveStorage_MCM.toFixed(2)} Mcum` : undefined}
@@ -520,7 +527,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                   label="Lake area"
                   value={submergedAreaHa.toFixed(2)}
                   unit="ha"
-                  sub={liveTelemetry?.status === 'WRD_DAILY_REPORT' ? 'At today’s water level' : undefined}
+                  sub={liveTelemetry?.status === 'WRD_DAILY_REPORT' ? `At the ${liveTelemetry.lastObservation.slice(0, 10)} level` : undefined}
                 />
                 <GlanceRow
                   label="Water volume"
@@ -530,9 +537,10 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                       : submergedVolumeMCM.toFixed(4)
                   }
                   unit="Mcum"
-                  sub={liveTelemetry?.status === 'WRD_DAILY_REPORT' ? 'Today’s storage' : undefined}
+                  sub={liveTelemetry?.status === 'WRD_DAILY_REPORT' ? `WRD ${liveTelemetry.lastObservation.slice(0, 10)}` : undefined}
                   tone="cyan"
                 />
+                </>)}
                 {specs.topOfDam_m !== undefined && (
                   <GlanceRow
                     label="Top of dam"

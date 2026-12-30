@@ -112,7 +112,6 @@ export function readStoredWrdLive(): LiveTelemetry | null {
     if (!raw) return null;
     const t = JSON.parse(raw) as LiveTelemetry;
     if (t?.damId !== 'pimpalgaon' || !Number.isFinite(t.reportedLevel_m) || !t.lastObservation) return null;
-    if (wrdObservationIso(t.lastObservation) !== wrdTodayIso()) return null;
     return t;
   } catch {
     /* ignore */
@@ -195,6 +194,11 @@ async function fetchWrdPdfDirect(): Promise<WrdPimpalgaonRow> {
   }
 }
 
+/** The last bulletin the server saved: a real entry, to show while today's is being fetched */
+export function fetchSavedWrdRow(): Promise<WrdPimpalgaonRow | null> {
+  return readWrdJson(WRD_SNAPSHOT_PATH).catch(() => null);
+}
+
 export async function fetchWrdPimpalgaonRow(opts?: {
   refresh?: boolean;
   minDateIso?: string;
@@ -225,6 +229,11 @@ export function wrdTodayIso(): string {
     month: '2-digit',
     day: '2-digit'
   }).format(new Date());
+}
+
+/** Whether a bulletin (by its "dd/mm/yyyy …" text) is today's */
+export function isTodaysBulletin(obs?: string | null): boolean {
+  return wrdObservationIso(obs) === wrdTodayIso();
 }
 
 export function wrdObservationIso(obs?: string | null): string {

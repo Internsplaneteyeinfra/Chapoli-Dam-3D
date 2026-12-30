@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { KmlRadar } from './KmlRadar';
 import * as THREE from 'three';
 import { Thermometer, Wind, ArrowUp, Droplets, CloudSun, CloudMoon } from 'lucide-react';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -155,6 +156,8 @@ export interface ReservoirCanvasProps {
   onSceneReady?: () => void;
   /** True while the landing video is up — keep the basin overview, fly to chainage after it lifts. */
   introHold?: boolean;
+  /** Stop drawing while another full-screen view is open */
+  paused?: boolean;
   /** Survey chainage pins (10 m) in WGS84, converted to local metres. */
   chainageData?: ChainagePayload | null;
   /** Live station on the 10 m chainage; camera follows along the river. */
@@ -290,6 +293,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   hudLayout = 'default',
   onSceneReady,
   introHold = false,
+  paused = false,
   onWeatherLoaded,
   catchmentTrees = true,
   vegetationData = null,
@@ -350,6 +354,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const followChainageLabelRef = useRef(followChainageLabel);
   followChainageLabelRef.current = followChainageLabel;
   const introHoldRef = useRef(introHold);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   introHoldRef.current = introHold;
   const introDoneRef = useRef(hudLayout !== 'pimpalgaon');
   const hydroRef = useRef<HydroNetworkLayer | null>(null);
@@ -861,6 +867,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
+      if (pausedRef.current) return; // a full-screen view is covering this scene
 
       if (cameraTransitionRef.current?.isTransitioning) {
         const { startTime, duration, startPos, targetPos, startLookAt, targetLookAt } = cameraTransitionRef.current;
@@ -2115,7 +2122,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     cameraRef.current?.up.set(0, 1, 0);
     const sim = simulatorDamRef.current?.getFrame();
     if (sim && hudLayout === 'pimpalgaon') {
-      const dist = Math.max(220, sim.scale * 95);
+      // Far enough back for the whole structure; farther still on a tall, narrow screen
+      const aspect = cameraRef.current?.aspect ?? 1.6;
+      const dist = Math.max(220, sim.scale * 95) * 1.7 * Math.max(1, 1.5 / aspect);
       const { x, z, crestY, dx, dz, ax, az } = sim;
       const fy = crestY - 18;
       const tgt = new THREE.Vector3(x + dx * 12, fy + 6, z + dz * 12);
@@ -2370,7 +2379,9 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   // Pimpalgaon dam view: the gate panel sits on the right (where the drawer opens), so the
   // compass / zoom stack moves left of it. Hidden while a right-hand drawer is open.
   const damPanelOnRight = activePreset === 'dam' && hudLayout === 'pimpalgaon' && simStates.length > 0 && navigationRightOffset <= 100;
-  const navRight = damPanelOnRight ? 420 : navigationRightOffset;
+  // On narrower screens the gate panel sits at the bottom instead, so the stack stays put
+  const navRight = damPanelOnRight && window.innerWidth > 1100 ? 420 : navigationRightOffset;
+  const [heightCheckOpen, setHeightCheckOpen] = useState(() => window.innerWidth >= 1500 && window.innerHeight >= 800);
 
   return (
     <div
@@ -2391,6 +2402,23 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         kmlTribRef.current?.setHovered(null);
       }}
     >
+      {hudLayout === 'pimpalgaon' && !(etVisible && window.innerWidth <= 900) && (
+        <KmlRadar
+          // Narrow screens stack the layer button and the toggle bar higher
+          // The ET point table stands on the right: the radar sits beside it
+          style={{ position: 'absolute', right: etVisible ? 'calc(min(292px, 28vw) + 68px)' : navRight + 44, bottom: window.innerWidth > 900 ? 128 : 164, width: 236, zIndex: 15 }}
+          getView={() => {
+            const camera = cameraRef.current;
+            const controls = controlsRef.current;
+            if (!camera || !controls) return null;
+            const [lon, lat] = geoRef.current.localToWGS84(controls.target.x, controls.target.z);
+            const [camLon, camLat] = geoRef.current.localToWGS84(camera.position.x, camera.position.z);
+            // No level without a real bulletin behind it
+            return { lon, lat, camLon, camLat, level: liveObservedAt ? waterLevel : NaN };
+          }}
+        />
+      )}
+
       {/* 3D Navigation Controls Stack (Compass + Zoom) */}
       <div
         className={`scene-navigation-controls${navigationRightOffset > 100 ? ' drawer-open' : ''}`}
@@ -2630,7 +2658,19 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
               </button>
             ))}
           </div>
-          {data.dam_geometry.heightSections?.length ? <DamHeightCheck dam={data.dam_geometry} compact /> : null}
+          {data.dam_geometry.heightSections?.length ? (
+            <>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setHeightCheckOpen(!heightCheckOpen); }}
+                aria-expanded={heightCheckOpen}
+                style={{ alignSelf: 'flex-start', padding: '2px 7px', fontSize: 10, fontWeight: 600, borderRadius: 4, border: '1px solid rgba(125, 211, 252, 0.35)', background: 'transparent', color: '#e2e8f0', cursor: 'pointer' }}
+              >
+                {heightCheckOpen ? 'Hide height check' : 'Show height check'}
+              </button>
+              {heightCheckOpen ? <DamHeightCheck dam={data.dam_geometry} compact /> : null}
+            </>
+          ) : null}
           {hudLayout !== 'pimpalgaon' && (
             <div style={{ fontSize: 9.5, color: 'var(--text-muted)', lineHeight: 1.35 }}>
               Axis OSM way 1302226048 · crest width / slopes ASSUMED · spillway DERIVED left bank

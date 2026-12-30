@@ -433,8 +433,10 @@
 }
 
 .at-gis-table-wrap {
-  overflow: hidden;
-  flex: none;
+  /* Scrolls inside the panel, so the download buttons under it stay in view */
+  overflow-y: auto;
+  flex: 0 1 auto;
+  min-height: 0;
   border-radius: 12px;
   border: 1px solid rgba(125, 211, 252, 0.14);
   background: rgba(8, 14, 24, 0.45);
@@ -1224,4 +1226,9 @@
 .twin-et-logo.on {
   border-color: #ffe566 !important;
   box-shadow: 0 0 16px rgba(255, 229, 102, 0.35) !important;
+}
+
+/* On short screens the layers panel scrolls, rather than cutting off the report button */
+.at-gis-side.at-gis-left {
+  overflow-y: auto;
 }

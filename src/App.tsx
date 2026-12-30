@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import rawData from './data/chapoli_data.json';
 import rawVarthur from './data/varthur_data.json';
 import rawSiltData from './data/silt_series.json';
@@ -11,6 +11,8 @@ import { ChapoliData, InspectionResult, ImportedSurvey, DtmSurfaceMode, LiveTele
 import {
   areaFromGrossMcm,
   fetchWrdPimpalgaonRow,
+  fetchSavedWrdRow,
+  isTodaysBulletin,
   readStoredWrdLive,
   wrdObservationIso,
   wrdPollIntervalMs,
@@ -29,7 +31,7 @@ import {
 import { SiltSeriesPayload, SiltVisualMode } from './types/silt';
 import { SedimentAnalysisEngine } from './utils/sedimentAnalysis';
 import { ReservoirCanvas } from './components/Scene3D/ReservoirCanvas';
-import { FileDown, Waves, Thermometer, Wind, Droplets, CloudSun, CloudMoon, Map as MapIcon } from 'lucide-react';
+import { Spline, SlidersHorizontal, FileDown, Waves, Thermometer, Wind, Droplets, CloudSun, CloudMoon, Map as MapIcon } from 'lucide-react';
 import {
   LiveWeather, describeWeather, describeForecastSky, rainIntensityFor, compassLabel, fetchLiveWeather
 } from './utils/liveWeather';
@@ -41,6 +43,7 @@ import { CrossSectionModal } from './components/Dashboard/CrossSectionModal';
 import { SedimentVolumeModal } from './components/Dashboard/SedimentVolumeCard';
 import { SurveyImportModal } from './components/Dashboard/SurveyImportModal';
 import { ExportReportModal } from './components/Dashboard/ExportReportModal';
+import { PushpawatiRiverView } from './components/Scene3D/PushpawatiRiverView';
 import { DamElevationProfileModal } from './components/Dashboard/DamElevationProfileModal';
 import { DepthChartModal } from './components/Dashboard/DepthChartModal';
 import './components/hud/pimpalgaon-hud.css';
@@ -66,7 +69,8 @@ import {
   cachedEvapotranspiration,
   etKpis,
   istToday,
-  loadEvapotranspiration
+  loadEvapotranspiration,
+  dataDateForToday
 } from './utils/evapotranspiration';
 import { ChainageNavigator } from './components/Dashboard/ChainageNavigator';
 import { buildChainageLandmarks, chainageIndexAt, formatChainage, landmarkNear } from './utils/chainageProfile';
@@ -244,6 +248,8 @@ export const App: React.FC = () => {
     };
     const onOnline = () => pull();
 
+    // The last saved entry first, so no made-up figure stands in while today's is read
+    void fetchSavedWrdRow().then((row) => { if (row && !cancelled) applyRow(row); });
     pull();
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
@@ -254,6 +260,11 @@ export const App: React.FC = () => {
       window.removeEventListener('online', onOnline);
     };
   }, [siteId, pimpalgaon]);
+
+  // The water in view stands at the last bulletin's level whenever Pimpalgaon is shown
+  useEffect(() => {
+    if (siteId === 'pimpalgaon' && pimpalgaon && wrdLive) setWaterLevel(wrdLive.reportedLevel_m);
+  }, [siteId, pimpalgaon, wrdLive?.reportedLevel_m]);
 
   // Satellite depth: send today's WRD depth as the scale, then keep the API result only if it
   // measures depth on its own and agrees with the bulletin. Otherwise the WRD depth stays on screen.
@@ -458,6 +469,9 @@ export const App: React.FC = () => {
   const [isVolumeModalOpen, setIsVolumeModalOpen] = useState<boolean>(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [isRiverOpen, setIsRiverOpen] = useState<boolean>(false);
+  const closeRiver = useCallback(() => setIsRiverOpen(false), []);
+  const [isDamSimOpen, setIsDamSimOpen] = useState<boolean>(false);
   const [isDepthBathymetryOpen, setIsDepthBathymetryOpen] = useState<boolean>(false);
   const [isDepthChartOpen, setIsDepthChartOpen] = useState<boolean>(false);
   const [twinGlassOpen, setTwinGlassOpen] = useState<boolean>(false);
@@ -708,6 +722,11 @@ export const App: React.FC = () => {
     }
     return best.wet0;
   }, [etCells, chainagePayload, chainageM]);
+  /** The day the WET0 figure is for, and whether it can no longer be refreshed */
+  const etDataDay = etPayload ? dataDateForToday(etPayload, etIstDay) : null;
+  const etOld = Boolean(etDataDay && (etError || etDataDay !== etIstDay));
+  const shortDay = (iso: string) =>
+    new Date(`${iso}T12:00:00+05:30`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   const soilLoss = useMemo(() => {
     const tl = siltData.timeline;
     if (tl.length < 2) return null;
@@ -716,6 +735,8 @@ export const App: React.FC = () => {
     const firstRec = siltData.months[first.key];
     const lastRec = siltData.months[last.key];
     return {
+      // The last satellite day in the stored series, where its source note gives one
+      through: /through (\d{4}-\d{2}-\d{2})/.exec((siltData as { source?: string }).source ?? '')?.[1],
       m3: last.volumeM3 - first.volumeM3,
       from: first.month,
       to: last.month,
@@ -947,7 +968,7 @@ export const App: React.FC = () => {
                 ? apiDepthIsAccurate(satDepth, wrdLive?.maxDepth_m ?? 0, wrdTodayIso())
                   ? `API ${satDepth?.imageDate ?? ''}`
                   : wrdLive
-                    ? 'WRD today'
+                    ? isTodaysBulletin(wrdLive.lastObservation) ? 'WRD today' : `WRD ${wrdLive.lastObservation.slice(0, 10)}`
                     : ''
                 : ''
             }
@@ -994,6 +1015,7 @@ export const App: React.FC = () => {
               setEtTip({ x, y, cell });
             }}
             introHold={siteId === 'pimpalgaon' && siteLoading}
+            paused={isRiverOpen || isDamSimOpen || (twinGlassOpen && siteId === 'pimpalgaon')}
             onSceneReady={() => {
               if (siteId === 'pimpalgaon') setSceneReady(true);
             }}
@@ -1030,8 +1052,8 @@ export const App: React.FC = () => {
                 className="pj-q-now hud-glass"
                 title={
                   wrdLive?.lastObservation
-                    ? `Today's bulletin ${wrdLive.lastObservation}`
-                    : 'Waiting for today’s reservoir bulletin'
+                    ? `${isTodaysBulletin(wrdLive.lastObservation) ? 'Today’s bulletin' : 'Last bulletin, not today’s:'} ${wrdLive.lastObservation}`
+                    : 'Waiting for the reservoir bulletin'
                 }
               >
                 <KpiCarousel>
@@ -1077,12 +1099,12 @@ export const App: React.FC = () => {
                   className="pj-q-row"
                   title={
                     wrdLive?.liveStorage_MCM != null && Number.isFinite(wrdLive.liveStorage_MCM)
-                      ? `Total water today (Usable ${wrdLive.liveStorage_MCM.toFixed(2)} Mcum)`
-                      : 'Total water in the dam today'
+                      ? `Total water on ${wrdLive.lastObservation.slice(0, 10)} (Usable ${wrdLive.liveStorage_MCM.toFixed(2)} Mcum)`
+                      : 'Total water in the dam'
                   }
                 >
                   <span className="pj-q-now-lab">
-                    Storage · WRD daily
+                    Storage · WRD {wrdLive && !isTodaysBulletin(wrdLive.lastObservation) ? wrdLive.lastObservation.slice(0, 5) : 'daily'}
                     {wrdLive?.liveStorage_MCM != null && Number.isFinite(wrdLive.liveStorage_MCM)
                       ? ` · Usable ${wrdLive.liveStorage_MCM.toFixed(2)}`
                       : ''}
@@ -1110,8 +1132,8 @@ export const App: React.FC = () => {
                   const source = apiOk
                     ? `JalNetra depth ${satDepth?.imageDate}`
                     : wrdLive?.lastObservation
-                      ? `Today's WRD fill ${wrdLive.lastObservation}`
-                      : 'Waiting for today’s WRD bulletin';
+                      ? `WRD fill ${wrdLive.lastObservation}`
+                      : 'Waiting for the WRD bulletin';
                   return (
                     <div
                       className="pj-q-row"
@@ -1156,11 +1178,13 @@ export const App: React.FC = () => {
                   className="pj-q-row"
                   title={
                     wet0AtChainage != null
-                      ? `WET0 at ${formatChainage(chainageM)} from JalNetra (mm/day)`
+                      ? `WET0 at ${formatChainage(chainageM)} from JalNetra (mm/day), calculated for ${etDataDay}${etPayload?.as_of_utc ? `, fetched ${new Date(etPayload.as_of_utc).toLocaleString('en-IN')}` : ''}${etOld ? '. Old: the service could not be refreshed' : ''}`
                       : 'WET0 loads with the live ET feed'
                   }
                 >
-                  <span className="pj-q-now-lab">WET0 {formatChainage(chainageM)}</span>
+                  <span className="pj-q-now-lab">
+                    WET0 {formatChainage(chainageM)}{etDataDay ? ` · ${shortDay(etDataDay)}` : ''}{etOld ? ' · old' : ''}
+                  </span>
                   <span className="pj-q-val">
                     <b>{wet0AtChainage != null && Number.isFinite(wet0AtChainage) ? wet0AtChainage.toFixed(2) : '—'}</b>
                     <span className="pj-q-now-unit">mm/d</span>
@@ -1170,12 +1194,12 @@ export const App: React.FC = () => {
                   className="pj-q-row"
                   title={
                     soilLoss
-                      ? `Silt volume change ${soilLoss.fromFull} → ${soilLoss.toFull} (soil into the reservoir)`
+                      ? `Satellite silt index change ${soilLoss.fromFull} → ${soilLoss.toFull}. A relative estimate from stored data, not a surveyed sediment volume`
                       : 'Needs first and latest silt entries'
                   }
                 >
                   <span className="pj-q-now-lab">
-                    Soil loss {soilLoss ? `${soilLoss.from}→${soilLoss.to}` : ''}
+                    Silt index change (satellite{soilLoss ? `, to ${soilLoss.through ? shortDay(soilLoss.through) : soilLoss.to}` : ''})
                   </span>
                   <span className="pj-q-val">
                     <b>
@@ -1450,6 +1474,7 @@ export const App: React.FC = () => {
           {/* Floating Left Panel: Reservoir Basin Overview & 3D Point Inspector (RIVER.EYE) */}
           {!(siteId === 'pimpalgaon' && etOpen) ? (
           <ReservoirOverviewAndInspectorPanel
+              noBulletin={siteId === 'pimpalgaon' && !wrdLive}
             inspection={inspectedPoint}
             onClearInspection={() => setInspectedPoint(null)}
             specs={data.baseline_specs}
@@ -1655,6 +1680,38 @@ export const App: React.FC = () => {
               <FileDown size={15} />
               <span>Export</span>
             </button>
+            {siteId === 'pimpalgaon' && (
+              <button
+                onClick={() => setIsRiverOpen(true)}
+                title="Open the Pushpawati River 3D view"
+                style={{
+                  height: 38, padding: '0 14px', fontSize: 12, fontWeight: 600, borderRadius: 8,
+                  border: '1px solid rgba(56, 189, 248, 0.4)', background: 'rgba(8, 14, 28, 0.88)', color: '#e0f2fe',
+                  display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', whiteSpace: 'nowrap',
+                  boxShadow: '0 4px 18px rgba(0, 0, 0, 0.45)'
+                }}
+                className="hover:brightness-110 active:scale-95"
+              >
+                <Spline size={15} />
+                <span>Pushpawati River</span>
+              </button>
+            )}
+            {siteId === 'pimpalgaon' && (
+              <button
+                onClick={() => setIsDamSimOpen(true)}
+                title="Open the 3D dam and spillway simulator"
+                style={{
+                  height: 38, padding: '0 14px', fontSize: 12, fontWeight: 600, borderRadius: 8,
+                  border: '1px solid rgba(56, 189, 248, 0.4)', background: 'rgba(8, 14, 28, 0.88)', color: '#e0f2fe',
+                  display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', whiteSpace: 'nowrap',
+                  boxShadow: '0 4px 18px rgba(0, 0, 0, 0.45)'
+                }}
+                className="hover:brightness-110 active:scale-95"
+              >
+                <SlidersHorizontal size={15} />
+                <span>Dam Simulations</span>
+              </button>
+            )}
             </div>
 
             {siltVisible && siltMonthRecord && (
@@ -1910,6 +1967,22 @@ export const App: React.FC = () => {
         onSelectSurvey={setActiveSurveyId}
       />
 
+      {isRiverOpen && <PushpawatiRiverView onClose={closeRiver} />}
+      {isDamSimOpen && (
+        // The back button has its own bar, so it never covers the simulator's controls
+        <div role="dialog" aria-label="Dam Simulations" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: '#0b1620', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 14px', color: '#e2e8f0', fontSize: 13, fontWeight: 600 }}>
+            <span>Dam Simulations</span>
+            <button
+              onClick={() => setIsDamSimOpen(false)}
+              style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid rgba(125, 211, 252, 0.35)', background: '#075985', color: '#e2e8f0', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+            >
+              ← Back to Digital Twin
+            </button>
+          </div>
+          <iframe title="Dam Simulations" src="/pimpalgaon-dam-simulator.html" style={{ flex: 1, width: '100%', border: 0, display: 'block' }} />
+        </div>
+      )}
       {/* Export Report Modal */}
       <ExportReportModal
         isOpen={isExportModalOpen}

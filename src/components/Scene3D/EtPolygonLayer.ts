@@ -10,7 +10,7 @@ import {
   EtPayload,
   EtVariable,
   buildEtCells,
-  colorForVariable,
+  etClasses,
   istToday,
   valueForCell
 } from '../../utils/evapotranspiration';
@@ -335,11 +335,13 @@ export class EtPolygonLayer {
       for (let i = 0; i < 6; i++) borderCol.push(cr, cg, cb);
     };
 
+    const colourOf = new Map(etClasses(this.cells, this.variable).map((c) => [c.value, new THREE.Color(c.colour)]));
     this.cells.forEach((cell, ci) => {
       if (cell.ringLonLat.length < 3) return;
       const local = cell.ringLonLat.map(([lon, lat]) => this.lonLatToLocal(lon, lat));
       const selected = cell.id === this.selectedId;
-      let [r, g, b] = colorForVariable(valueForCell(cell, this.variable), this.variable);
+      // Vertex colours are linear; the class colour converts to it
+      let { r, g, b } = colourOf.get(valueForCell(cell, this.variable).toFixed(2))!;
       if (selected) {
         r = Math.min(1, r + 0.18);
         g = Math.min(1, g + 0.12);
