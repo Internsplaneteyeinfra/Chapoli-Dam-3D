@@ -3,7 +3,6 @@ import { X } from 'lucide-react';
 import type { ChapoliData, LiveTelemetry } from '../../types/reservoir';
 import type { ChainagePayload } from '../../types/chainage';
 import type { ReleaseOutlet } from '../../types/osm';
-import type { TributaryNetworkPayload } from '../../types/tributaries';
 import { PimpalgaonLiveBoard } from './PimpalgaonLiveBoard';
 import { formatChainage } from '../../utils/chainageProfile';
 
@@ -116,9 +115,7 @@ interface PimpalgaonTwinGlassBoxProps {
   outletQ: Record<string, number>;
   chainageM?: number;
   onChainageChange?: (m: number) => void;
-  tributaries?: TributaryNetworkPayload | null;
-  streamNetworkVisible: boolean;
-  onToggleStreamNetwork: (visible: boolean) => void;
+  onShowStreamFlow: (date: string, streamId: string | null) => void;
 }
 
 export const PimpalgaonTwinGlassBox: React.FC<PimpalgaonTwinGlassBoxProps> = ({
@@ -135,9 +132,7 @@ export const PimpalgaonTwinGlassBox: React.FC<PimpalgaonTwinGlassBoxProps> = ({
   outletQ,
   chainageM = 0,
   onChainageChange,
-  tributaries,
-  streamNetworkVisible,
-  onToggleStreamNetwork
+  onShowStreamFlow
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -183,9 +178,7 @@ export const PimpalgaonTwinGlassBox: React.FC<PimpalgaonTwinGlassBoxProps> = ({
             outletQ={outletQ}
             chainageM={chainageM}
             onChainageChange={onChainageChange ?? (() => undefined)}
-            tributaries={tributaries}
-            streamNetworkVisible={streamNetworkVisible}
-            onToggleStreamNetwork={onToggleStreamNetwork}
+            onShowStreamFlow={onShowStreamFlow}
           />
         ) : (
           <p className="twin-glass-lead">

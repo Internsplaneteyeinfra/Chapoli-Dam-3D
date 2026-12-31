@@ -1809,6 +1809,34 @@ input[type="range"]::-webkit-slider-thumb:hover {
   min-height: 360px;
   height: min(56vh, 560px);
 }
+.nt-plots > .nt-river-card,
+.nt-plots > .nt-river-card.nt-card-hydro {
+  height: auto;
+  min-height: 0;
+  padding-bottom: 6px;
+}
+.nt-river-card .nt-plot { flex: none; height: clamp(240px, 40vh, 420px); }
+.nt-river-card.nt-card-full .nt-card-body { overflow-y: auto; }
+.nt-river-card.nt-card-full .nt-plot { flex: 1 0 320px; height: auto; }
+.nt-river-card .nt-hstats { flex-wrap: wrap; }
+.nt-river-card .nt-stage-stats b { white-space: normal; overflow: visible; }
+@media (max-width: 600px) {
+  .nt-river-card .nt-card-head { flex-wrap: wrap; }
+  .nt-river-card .nt-card-tools { width: 100%; justify-content: space-between; min-width: 0; }
+  .nt-river-card .nt-hydro-win { min-width: 0; flex: 1; }
+  .nt-river-card .nt-hydro-win select { min-width: 0; flex: 1; max-width: 100%; }
+  .nt-river-card .nt-plot { grid-template-columns: 12px minmax(0, 1fr) 12px; }
+}
+.nt-fc { fill: none; stroke: #a78bfa; stroke-width: 2.1; }
+.nt-fcband { fill: rgba(167, 139, 250, 0.22); stroke: none; }
+.nt-qfc { stroke-dasharray: 6 4; }
+.nt-dot-wl { fill: #38bdf8; }
+.nt-dot-q { fill: #2dd4bf; }
+.lg-fc { background: #a78bfa; }
+.nt-mouse-tip .nt-tip-row { display: flex; align-items: center; gap: 6px; }
+.nt-mouse-tip .nt-tip-row i { flex: none; width: 12px; height: 3px; border-radius: 2px; }
+.nt-mouse-tip .nt-tip-row i.lg-rain, .nt-mouse-tip .nt-tip-row i.lg-band { height: 8px; }
+.nt-river-card .lg-band { width: 16px; height: 8px; background: rgba(167, 139, 250, 0.35); }
 .nt-plots > .nt-card.nt-card-full,
 .nt-charts .nt-card.nt-card-full,
 .nt-plots > .nt-card-hydro.nt-card-full {
@@ -3149,3 +3177,66 @@ input[type="range"]::-webkit-slider-thumb:hover {
 /* The panels stop short of the camera bar and the credit line */
 @media (max-width: 1250px) { .pr-info { max-height: calc(100% - 62px) !important; } .pr-cams ~ .pr-info { max-height: calc(100% - 92px) !important; } }
 @media (max-width: 700px) { .pr-info, .pr-cams ~ .pr-info { max-height: 34% !important; } .pr-zoom { bottom: 96px !important; } .pr-credit { font-size: 8px !important; left: 10px; } }
+
+/* Joining stream flow: live or a history date */
+.stream-bar, .stream-bar-open {
+  position: absolute; left: 8px; top: 8px; z-index: 49;
+  background: rgba(8, 18, 32, 0.88); border: 1px solid rgba(125, 190, 255, 0.35);
+  color: #e8f2ff; font-size: 12px; pointer-events: auto; backdrop-filter: blur(6px);
+}
+.stream-bar { width: min(400px, calc(100% - 16px)); box-sizing: border-box; border-radius: 12px; padding: 8px 10px; }
+.stream-bar-open { border-radius: 999px; padding: 7px 14px; cursor: pointer; font-weight: 600; white-space: nowrap; }
+.stream-bar-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.stream-bar-row strong { margin-right: auto; }
+.stream-bar button, .stream-bar input {
+  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.18);
+  color: inherit; border-radius: 6px; padding: 4px 8px; font: inherit; color-scheme: dark;
+}
+.stream-bar button { cursor: pointer; }
+.stream-bar button:disabled { opacity: 0.4; cursor: default; }
+.stream-bar-live.on { background: #0a4fe0; border-color: #6fb4ff; }
+.stream-bar-date { display: inline-flex; gap: 3px; }
+.stream-bar .stream-bar-x { padding: 4px; display: inline-flex; }
+.stream-bar-status { margin: 7px 0 5px; font-weight: 600; }
+.stream-bar-legend { display: flex; gap: 12px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+.stream-bar-legend i { display: inline-block; width: 14px; height: 5px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+.stream-bar-note { margin: 5px 0 0; font-size: 10.5px; opacity: 0.65; }
+.stream-bar-note a { color: #8fd0ff; }
+@media (max-height: 560px), (max-width: 420px) {
+  .stream-bar { padding: 6px 8px; font-size: 11px; }
+  .stream-bar { z-index: 70; }
+  .stream-bar-note, .stream-bar-legend { display: none; }
+  .stream-bar-status { margin: 5px 0 0; }
+}
+
+/* Joining streams panel */
+.js-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.js-bar b { width: 46px; color: #a9bfcb; }
+.js-bar button, .nt-stream-zoom select {
+  border: 1px solid #285064; border-radius: 7px; background: #142c38; color: #e6f2f7;
+  padding: 5px 11px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.js-bar button:hover, .js-bar button.on, .nt-stream-date-tools button.on { background: #075985; border-color: #38bdf8; }
+.js-bar button:disabled { opacity: 0.35; cursor: default; }
+.js-rule { margin: 0; color: #a9bfcb; font-size: 12px; line-height: 1.6; }
+.js-rule i, .js-table-card td i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 5px 0 2px; }
+.js-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; flex: 0 0 auto; }
+.js-pair > * { min-width: 0; }
+.js-map { min-height: 460px; border: 1px solid #1c3d4c; border-radius: 10px; background: #0d202a; isolation: isolate; }
+.js-map .leaflet-control-layers { color: #10232d; }
+.js-chart { width: 100%; cursor: crosshair; touch-action: pan-y; }
+@media (max-width: 1000px) {
+  .js-pair { grid-template-columns: minmax(0, 1fr); }
+  .js-map { min-height: 0; height: 360px; }
+}
+.js-chart svg { display: block; }
+.js-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 470px), 1fr)); gap: 10px; }
+.js-table-card { min-height: 0; min-width: 0; }
+.js-table-card h3 { margin: 0; color: #edf7fa; font-size: 14px; }
+.js-table-card p { margin: 0; color: #8da8b6; font-size: 11px; }
+.js-scroll { overflow: auto; max-height: 300px; }
+.js-scroll table { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+.js-scroll th { position: sticky; top: 0; background: #142c38; color: #a9bfcb; text-align: left; padding: 6px 8px; }
+.js-scroll td { padding: 5px 8px; border-bottom: 1px solid #1b3d4d; color: #dce8ef; }
+.js-scroll tbody tr:hover { background: #142c38; cursor: pointer; }
+.js-scroll tbody tr.sel { background: #0b4a6f; }

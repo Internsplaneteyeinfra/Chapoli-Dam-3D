@@ -1,403 +1,315 @@
-import React, { useMemo, useState } from 'react';
-import type { HydroPoint, HydroWindow } from '../../utils/basinLive';
-import { formatChainage } from '../../utils/chainageProfile';
+import React, { useEffect, useState } from 'react';
+import type { HydroWindow } from '../../utils/basinLive';
+import { fetchHydro, fetchRiverMeta, stationRange, type Hydro } from '../../utils/nadiRiver';
 import { ChartHoverTip, ChartPanel, PlotFrame, fmtTick, niceScale, usePlotSize } from './ChartPanel';
 
 interface Props {
-  series: HydroPoint[];
-  chainageM: number;
-  minCh: number;
-  maxCh: number;
-  nStations: number;
-  watch_m: number;
-  warning_m: number;
-  danger_m: number;
+  /** Kilometre stretch chosen on the board; below zero means the whole river */
+  segment: number;
+  /** Historic moment; empty for live */
+  at?: string;
   window: HydroWindow;
   windows: HydroWindow[];
   onWindow: (id: string) => void;
-  selectedT?: number | null;
-  onSelectT?: (t: number) => void;
-  asOfT?: number;
+  /** First and last time on show */
+  onRange?: (range: [number, number] | null) => void;
 }
 
-function yOf(v: number, min: number, max: number, y0: number, h: number): number {
-  return y0 + h - ((v - min) / Math.max(1e-6, max - min)) * h;
+const ist = (t: number, opts: Intl.DateTimeFormatOptions) =>
+  new Date(t).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', ...opts });
+const dayLabel = (t: number) => ist(t, { day: 'numeric', month: 'short' });
+const hourLabel = (t: number) => `${dayLabel(t)} ${ist(t, { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+const hours = (v: number) => (v >= 48 ? `${v} h (${(v / 24).toFixed(1)} days)` : `${v} h`);
+
+/** Line with a break wherever a value is missing */
+function path(values: (number | null)[], x: (i: number) => number, y: (v: number) => number): string {
+  let d = '';
+  let open = false;
+  values.forEach((v, i) => {
+    if (v == null) {
+      open = false;
+      return;
+    }
+    d += `${open ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)} `;
+    open = true;
+  });
+  return d;
 }
 
-function fmtIst(t: number, opts: Intl.DateTimeFormatOptions) {
-  return new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', ...opts });
-}
-
-function monthTicks(t0: number, t1: number): number[] {
-  const start = new Date(t0);
-  const y = Number(start.toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric' }));
-  const m0 = Number(start.toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', month: 'numeric' })) - 1;
-  const out: number[] = [];
-  for (let i = 0; i < 14; i++) {
-    const mm = m0 + i;
-    const t = Date.parse(`${y + Math.floor(mm / 12)}-${String((mm % 12) + 1).padStart(2, '0')}-01T00:00:00+05:30`);
-    if (t >= t0 - 12 * 3600000 && t <= t1 + 12 * 3600000) out.push(Math.min(t1, Math.max(t0, t)));
-  }
-  if (!out.length || out[0] > t0 + 86400000) out.unshift(t0);
-  if (out[out.length - 1] < t1 - 20 * 86400000) out.push(t1);
-  return out;
-}
-
-function evenTicks(t0: number, t1: number, n: number): number[] {
-  return Array.from({ length: n + 1 }, (_, i) => t0 + ((t1 - t0) * i) / n);
-}
-
-function HydroSvg({
-  series,
-  sMin,
-  sMax,
-  qMax,
-  rainMax,
-  watch_m,
-  warning_m,
-  danger_m,
-  now,
-  hoverI,
-  setHoverI,
-  setHoverPos,
-  selectedT,
-  onSelectT
+function Plot({
+  h,
+  timeLabel,
+  hover,
+  onHover
 }: {
-  series: HydroPoint[];
-  sMin: number;
-  sMax: number;
-  qMax: number;
-  rainMax: number;
-  watch_m: number;
-  warning_m: number;
-  danger_m: number;
-  now: number;
-  hoverI: number | null;
-  setHoverI: (i: number | null) => void;
-  setHoverPos: (p: { x: number; y: number } | null) => void;
-  selectedT?: number | null;
-  onSelectT?: (t: number) => void;
+  h: Hydro;
+  timeLabel: (t: number) => string;
+  hover: number | null;
+  onHover: (v: { i: number; x: number; y: number } | null) => void;
 }) {
   const { w: W, h: H } = usePlotSize();
-  const box = { x0: 44, y0: 10, w: Math.max(40, W - 86), h: Math.max(40, H - 32) };
-  const t0 = series[0].t;
-  const t1 = series[series.length - 1].t;
-  const spanMs = Math.max(1, t1 - t0);
-  const xOfT = (t: number) => box.x0 + ((t - t0) / spanMs) * box.w;
-  const nowInRange = now >= t0 && now <= t1;
-  const nowI = series.reduce((best, p, i) => (Math.abs(p.t - now) < Math.abs(series[best].t - now) ? i : best), 0);
-  const selI =
-    hoverI ??
-    (selectedT != null
-      ? series.reduce((best, p, i) => (Math.abs(p.t - selectedT) < Math.abs(series[best].t - selectedT) ? i : best), 0)
-      : nowInRange
-        ? nowI
-        : Math.floor(series.length / 2));
-  const hit = series[selI];
-  const hist = series.filter((p) => !p.forecast);
-  const fc = series.filter((p) => p.forecast);
-  const join = hist.length && fc.length ? [hist[hist.length - 1], ...fc] : fc;
-  const stageScale = niceScale(sMin, sMax, 5);
-  const qScale = niceScale(0, qMax, 4);
-  const line = (pts: HydroPoint[], pick: (p: HydroPoint) => number, ymin: number, ymax: number) =>
-    pts
-      .map((p, i) => `${i ? 'L' : 'M'}${xOfT(p.t).toFixed(1)},${yOf(pick(p), ymin, ymax, box.y0, box.h).toFixed(1)}`)
-      .join(' ');
-  const band =
-    join.length > 1
-      ? `M${join.map((p) => `${xOfT(p.t).toFixed(1)},${yOf(p.stageHi, stageScale.min, stageScale.max, box.y0, box.h).toFixed(1)}`).join(' L')}` +
-        ` L${[...join].reverse().map((p) => `${xOfT(p.t).toFixed(1)},${yOf(p.stageLo, stageScale.min, stageScale.max, box.y0, box.h).toFixed(1)}`).join(' L')} Z`
-      : '';
-  const tTicks = spanMs > 80 * 86400000 ? monthTicks(t0, t1) : evenTicks(t0, t1, spanMs > 8 * 86400000 ? 6 : 5);
-  const fmtTime = (t: number) => {
-    if (spanMs > 80 * 86400000) return fmtIst(t, { day: 'numeric', month: 'short' });
-    if (spanMs > 2 * 86400000) {
-      return fmtIst(t, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-    }
-    return fmtIst(t, { hour: '2-digit', minute: '2-digit', hour12: false });
-  };
-  const onMove = (ev: React.MouseEvent<SVGSVGElement>) => {
+  // On a phone the rain scale is left out to give the graph the width; the hover card still gives rain in mm
+  const narrow = W < 440;
+  const box = { x0: narrow ? 42 : 52, y0: 10, w: Math.max(40, W - (narrow ? 78 : 142)), h: Math.max(40, H - 34) };
+  const t0 = h.t[0];
+  const t1 = h.t[h.t.length - 1];
+  const x = (i: number) => box.x0 + ((h.t[i] - t0) / Math.max(1, t1 - t0)) * box.w;
+
+  const levels = [h.levels.watch, h.levels.warning, h.levels.danger];
+  const present = (a: (number | null)[]) => a.filter((v): v is number => v != null);
+  const stages = [...present(h.stage), ...present(h.stageLo), ...present(h.stageHi), ...levels];
+  const sc = niceScale(Math.min(...stages) - 0.2, Math.max(...stages) + 0.2, 5);
+  const qc = niceScale(0, Math.max(0.5, ...present(h.q)) * 1.1, 4);
+  const rainMax = Math.max(1, ...present(h.rain)) * 3;
+  const place = (min: number, max: number) => (v: number) => box.y0 + box.h - ((v - min) / (max - min)) * box.h;
+  const ys = place(sc.min, sc.max);
+  const yq = place(qc.min, qc.max);
+
+  const n = h.nObserved;
+  const past = (a: (number | null)[]) => a.map((v, i) => (i < n ? v : null));
+  const future = (a: (number | null)[]) => a.map((v, i) => (i < n ? null : v));
+  const band: number[] = [];
+  for (let i = n; i < h.t.length; i++) if (h.stageLo[i] != null && h.stageHi[i] != null) band.push(i);
+  const barW = Math.max(1, Math.min(8, (box.w / h.t.length) * 0.9));
+  // A short window has only a few points, so each one is marked
+  const dots = h.t.length <= 60;
+  // Time labels sit on real data points, evenly spread
+  const nTicks = Math.max(1, Math.min(10, Math.floor(box.w / 130), h.t.length - 1));
+  const ticks = Array.from({ length: nTicks + 1 }, (_, k) => Math.round((k * (h.t.length - 1)) / nTicks));
+
+  const move = (ev: React.MouseEvent<SVGSVGElement>) => {
     const r = ev.currentTarget.getBoundingClientRect();
-    const px = ((ev.clientX - r.left) / r.width) * W;
-    const t = t0 + ((px - box.x0) / box.w) * (t1 - t0);
+    const t = t0 + ((((ev.clientX - r.left) / r.width) * W - box.x0) / box.w) * (t1 - t0);
     let best = 0;
-    let bd = Infinity;
-    for (let i = 0; i < series.length; i++) {
-      const d = Math.abs(series[i].t - t);
-      if (d < bd) {
-        bd = d;
-        best = i;
-      }
-    }
-    setHoverI(best);
-    setHoverPos({ x: ev.clientX, y: ev.clientY });
+    for (let i = 1; i < h.t.length; i++) if (Math.abs(h.t[i] - t) < Math.abs(h.t[best] - t)) best = i;
+    onHover({ i: best, x: ev.clientX, y: ev.clientY });
   };
-  const nowX = xOfT(series[nowI].t);
-  const selX = xOfT(hit.t);
-  const showNow = nowInRange && nowX < box.x0 + box.w - 70;
-  const barW = Math.max(1.6, Math.min(7, (box.w / Math.max(8, series.length)) * 0.9));
+
   return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      preserveAspectRatio="none"
-      className="nt-svg"
-      onMouseMove={onMove}
-      onMouseLeave={() => {
-        setHoverI(null);
-        setHoverPos(null);
-      }}
-      onClick={() => hit && onSelectT?.(hit.t)}
-    >
-      <defs>
-        <clipPath id="hydro-clip">
-          <rect x={box.x0} y={box.y0} width={box.w} height={box.h} />
-        </clipPath>
-      </defs>
-      {stageScale.ticks.map((v) => {
-        const y = yOf(v, stageScale.min, stageScale.max, box.y0, box.h);
-        return (
-          <g key={`s${v}`}>
-            <line x1={box.x0} x2={box.x0 + box.w} y1={y} y2={y} className="nt-grid" />
-            <text x={box.x0 - 6} y={y + 4} className="nt-axis" textAnchor="end">
-              {fmtTick(v, stageScale.step)}
-            </text>
-          </g>
-        );
-      })}
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="nt-svg" onMouseMove={move} onMouseLeave={() => onHover(null)}>
+      {sc.ticks.map((v) => (
+        <g key={`s${v}`}>
+          <line x1={box.x0} x2={box.x0 + box.w} y1={ys(v)} y2={ys(v)} className="nt-grid" />
+          <text x={box.x0 - 6} y={ys(v) + 4} className="nt-axis" textAnchor="end">{fmtTick(v, sc.step)}</text>
+        </g>
+      ))}
       <rect x={box.x0} y={box.y0} width={box.w} height={box.h} className="nt-frame" />
-      {qScale.ticks.map((v) => (
-        <text
-          key={`q${v}`}
-          x={box.x0 + box.w + 6}
-          y={yOf(v, qScale.min, qScale.max, box.y0, box.h) + 4}
-          className="nt-axis nt-axis-q"
-        >
-          {fmtTick(v, qScale.step)}
+      {qc.ticks.map((v) => (
+        <text key={`q${v}`} x={box.x0 + box.w + 6} y={yq(v) + 4} className="nt-axis nt-axis-q">{fmtTick(v, qc.step)}</text>
+      ))}
+      {(narrow ? [] : [0, rainMax / 3]).map((v) => (
+        <text key={`r${v}`} x={box.x0 + box.w + 44} y={box.y0 + (v / rainMax) * box.h + 4} className="nt-axis-r">
+          {fmtTick(v, rainMax / 3)} mm
         </text>
       ))}
-      <g clipPath="url(#hydro-clip)">
-        {series.map((p, i) => {
-          if (p.rain <= 0.02) return null;
-          const hh = (p.rain / rainMax) * box.h * 0.88;
-          return (
-            <rect key={`r${i}`} x={xOfT(p.t) - barW / 2} y={box.y0} width={barW} height={hh} className="nt-rain-bar" />
-          );
-        })}
-        {band ? <path d={band} className="nt-pband" /> : null}
-        <line x1={box.x0} x2={box.x0 + box.w} y1={yOf(watch_m, stageScale.min, stageScale.max, box.y0, box.h)} y2={yOf(watch_m, stageScale.min, stageScale.max, box.y0, box.h)} className="nt-watch" />
-        <line x1={box.x0} x2={box.x0 + box.w} y1={yOf(warning_m, stageScale.min, stageScale.max, box.y0, box.h)} y2={yOf(warning_m, stageScale.min, stageScale.max, box.y0, box.h)} className="nt-warn" />
-        <line x1={box.x0} x2={box.x0 + box.w} y1={yOf(danger_m, stageScale.min, stageScale.max, box.y0, box.h)} y2={yOf(danger_m, stageScale.min, stageScale.max, box.y0, box.h)} className="nt-dang" />
-        <path d={line(hist, (p) => p.q, qScale.min, qScale.max)} className="nt-qobs" />
-        {join.length > 1 ? <path d={line(join, (p) => p.q, qScale.min, qScale.max)} className="nt-q24" /> : null}
-        <path d={line(hist, (p) => p.stage, stageScale.min, stageScale.max)} className="nt-wl" />
-        {join.length > 1 ? <path d={line(join, (p) => p.stage, stageScale.min, stageScale.max)} className="nt-q24" /> : null}
-        {showNow ? <line x1={nowX} x2={nowX} y1={box.y0} y2={box.y0 + box.h} className="nt-now" /> : null}
-        {hoverI != null ? (
-          <>
-            <line x1={selX} x2={selX} y1={box.y0} y2={box.y0 + box.h} className="nt-cursor" />
-            <circle cx={selX} cy={yOf(hit.stage, stageScale.min, stageScale.max, box.y0, box.h)} r="4" className="nt-hover-dot" />
-            <circle cx={selX} cy={yOf(hit.q, qScale.min, qScale.max, box.y0, box.h)} r="3.5" className="nt-hover-dot-q" />
-          </>
-        ) : null}
-      </g>
-      {showNow ? (
-        <text x={nowX + 5} y={box.y0 + 12} className="nt-now-lab" textAnchor="start">
-          NOW
-        </text>
+      {h.rain.map((v, i) =>
+        v != null && v > 0 ? (
+          <rect key={`b${i}`} x={x(i) - barW / 2} y={box.y0} width={barW} height={(v / rainMax) * box.h} className="nt-rain-bar" />
+        ) : null
+      )}
+      {band.length > 1 ? (
+        <path
+          className="nt-fcband"
+          d={`M${band.map((i) => `${x(i).toFixed(1)},${ys(h.stageHi[i]!).toFixed(1)}`).join(' L')} L${[...band]
+            .reverse()
+            .map((i) => `${x(i).toFixed(1)},${ys(h.stageLo[i]!).toFixed(1)}`)
+            .join(' L')} Z`}
+        />
       ) : null}
-      {tTicks.map((t, i) => (
+      {(['watch', 'warn', 'dang'] as const).map((id, k) => (
+        <line key={id} x1={box.x0} x2={box.x0 + box.w} y1={ys(levels[k])} y2={ys(levels[k])} className={`nt-${id}`} />
+      ))}
+      <path d={path(past(h.q), x, yq)} className="nt-qobs" />
+      <path d={path(future(h.q), x, yq)} className="nt-qobs nt-qfc" />
+      <path d={path(past(h.stage), x, ys)} className="nt-wl" />
+      <path d={path(future(h.stage), x, ys)} className="nt-fc" />
+      {dots
+        ? h.t.map((_, i) => (
+            <g key={`d${i}`}>
+              {h.q[i] != null ? <circle cx={x(i)} cy={yq(h.q[i]!)} r="2.6" className="nt-dot-q" /> : null}
+              {i < n && h.stage[i] != null ? <circle cx={x(i)} cy={ys(h.stage[i]!)} r="2.6" className="nt-dot-wl" /> : null}
+            </g>
+          ))
+        : null}
+      {h.t.length > n && n > 0 ? (
+        <>
+          <line x1={x(n - 1)} x2={x(n - 1)} y1={box.y0} y2={box.y0 + box.h} className="nt-now" />
+          <text x={x(n - 1) + 5} y={box.y0 + box.h - 6} className="nt-now-lab">forecast →</text>
+        </>
+      ) : null}
+      {hover != null ? (
+        <>
+          <line x1={x(hover)} x2={x(hover)} y1={box.y0} y2={box.y0 + box.h} className="nt-cursor" />
+          {h.stage[hover] != null ? <circle cx={x(hover)} cy={ys(h.stage[hover]!)} r="4.5" className="nt-hover-dot" /> : null}
+          {h.q[hover] != null ? <circle cx={x(hover)} cy={yq(h.q[hover]!)} r="4" className="nt-hover-dot-q" /> : null}
+        </>
+      ) : null}
+      {ticks.map((i, k) => (
         <text
-          key={`${t}-${i}`}
-          x={xOfT(t)}
-          y={box.y0 + box.h + 16}
+          key={`t${i}`}
+          x={x(i)}
+          y={box.y0 + box.h + 18}
           className="nt-axis"
-          textAnchor={i === 0 ? 'start' : i === tTicks.length - 1 ? 'end' : 'middle'}
+          textAnchor={k === 0 ? 'start' : k === ticks.length - 1 ? 'end' : 'middle'}
         >
-          {fmtTime(t)}
+          {timeLabel(h.t[i])}
         </text>
       ))}
     </svg>
   );
 }
 
-export const PimpalgaonHydrograph: React.FC<Props> = ({
-  series,
-  chainageM,
-  minCh,
-  maxCh,
-  nStations,
-  watch_m,
-  warning_m,
-  danger_m,
-  window,
-  windows,
-  onWindow,
-  selectedT,
-  onSelectT,
-  asOfT
-}) => {
-  const [hoverI, setHoverI] = useState<number | null>(null);
-  const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
+export const PimpalgaonHydrograph: React.FC<Props> = ({ segment, at, window: win, windows, onWindow, onRange }) => {
+  const key = `${win.id}|${segment}|${at ?? ''}`;
+  const [data, setData] = useState<{ key: string; hydro: Hydro } | null>(null);
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
+  const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null);
 
-  const now = asOfT ?? Date.now();
-  const stats = useMemo(() => {
-    if (!series.length) return null;
-    const stages = series.map((p) => p.stage);
-    const qs = series.map((p) => p.q);
-    const rains = series.map((p) => p.rain);
-    const dataMin = Math.min(...stages);
-    const dataMax = Math.max(...stages);
-    const sMin = asOfT
-      ? dataMin - Math.max(0.25, (dataMax - dataMin) * 0.35)
-      : Math.min(dataMin, watch_m) - 0.35;
-    const sMax = asOfT
-      ? dataMax + Math.max(0.25, (dataMax - dataMin) * 0.35)
-      : Math.max(dataMax, danger_m, warning_m) + 0.45;
-    const qMax = Math.max(0.5, ...qs, ...series.map((p) => p.qHi)) * 1.15;
-    const rainMax = Math.max(0.8, ...rains, 0.4) * 1.08;
-    let peakI = 0;
-    for (let i = 1; i < series.length; i++) if (series[i].q > series[peakI].q) peakI = i;
-    let stageI = 0;
-    for (let i = 1; i < series.length; i++) if (series[i].stage > series[stageI].stage) stageI = i;
-    const rainTotal = rains.reduce((a, b) => a + b, 0);
-    // Each point stands for the time up to the next one: the history is daily, the forecast hourly
-    const hoursOver = (th: number) => series.reduce(
-      (h, p, i) => h + (p.stage >= th ? (i + 1 < series.length ? (series[i + 1].t - p.t) / 3600000 : 0) : 0), 0);
-    return {
-      sMin,
-      sMax,
-      qMax,
-      rainMax,
-      peakQ: series[peakI].q,
-      peakOn: series[peakI].t,
-      peakStage: series[stageI].stage,
-      rainTotal,
-      aboveWatch: hoursOver(watch_m),
-      aboveWarn: hoursOver(warning_m),
-      aboveDang: hoursOver(danger_m)
+  useEffect(() => {
+    let cancelled = false;
+    let timer = 0;
+    const pull = async () => {
+      try {
+        const meta = await fetchRiverMeta();
+        const { i0, i1 } = stationRange(meta, segment);
+        const hydro = await fetchHydro({ windowId: win.id, i0, i1, at });
+        if (cancelled) return;
+        setData({ key, hydro });
+        setFailed(null);
+      } catch (e) {
+        if (!cancelled) setFailed({ key, message: e instanceof Error ? e.message : 'NadiTwin did not answer' });
+      }
+      // Live data is read again a minute after the last answer (long windows take a while to arrive)
+      if (!cancelled && !at) timer = globalThis.window.setTimeout(pull, 60_000);
     };
-  }, [series, watch_m, warning_m, danger_m, asOfT]);
+    setHover(null);
+    void pull();
+    return () => {
+      cancelled = true;
+      globalThis.window.clearTimeout(timer);
+    };
+  }, [key, segment, at, win.id]);
 
-  const km0 = (minCh / 1000).toFixed(1);
-  const km1 = (maxCh / 1000).toFixed(1);
-  const subtitle = `${km0}–${km1} km · CH ${formatChainage(chainageM)} · ${nStations} chainages`;
+  const h = data && data.key === key ? data.hydro : null;
+  useEffect(() => {
+    onRange?.(h?.t.length ? [h.t[0], h.t[h.t.length - 1]] : null);
+  }, [h, onRange]);
 
-  if (!series.length || !stats) {
+  const select = (
+    <label className="nt-hydro-win">
+      Window
+      <select value={win.id} onChange={(e) => onWindow(e.target.value)} aria-label="Hydrograph window">
+        {windows.map((w) => (
+          <option key={w.id} value={w.id}>{w.label}</option>
+        ))}
+      </select>
+    </label>
+  );
+  const title = 'Hydrograph (discharge + river stage + rainfall)';
+
+  if (!h || !h.t.length) {
     return (
-      <ChartPanel title="Hydrograph (discharge + river stage + rainfall)" subtitle={subtitle}>
-        <p className="nt-at nt-at-idle">Waiting for time series…</p>
+      <ChartPanel title={title} className="nt-river-card nt-card-hydro" extra={select}>
+        <p className="nt-at-idle">{failed?.key === key ? failed.message : 'Reading the time series…'}</p>
       </ChartPanel>
     );
   }
 
-  const { sMin, sMax, qMax, rainMax } = stats;
-  const t0 = series[0].t;
-  const t1 = series[series.length - 1].t;
-  const spanMs = Math.max(1, t1 - t0);
-  const hit = series[hoverI ?? 0];
-  const xCaption =
-    spanMs > 80 * 86400000
-      ? `Local time — ${fmtIst(t0, { day: 'numeric', month: 'short', year: 'numeric' })} – ${fmtIst(t1, { day: 'numeric', month: 'short', year: 'numeric' })}`
-      : 'Local time (IST)';
+  const isYear = /^y\d{4}$/.test(win.id);
+  const span = h.t[h.t.length - 1] - h.t[0];
+  const timeLabel =
+    span > 500 * 86400000
+      ? (t: number) => ist(t, { month: 'short', year: 'numeric' })
+      : h.daily || span > 31 * 86400000
+        ? dayLabel
+        : hourLabel;
+
+  let peak = -1;
+  h.q.forEach((v, i) => {
+    if (v != null && (peak < 0 || v > h.q[peak]!)) peak = i;
+  });
+  const yearTiles: [string, string][] = h.year
+    ? [
+        [`Peak discharge ${h.year.year}`, peak < 0 ? '—' : `${h.q[peak]!.toFixed(2)} m³/s`],
+        ['Peak on', peak < 0 ? '—' : ist(h.t[peak], { day: 'numeric', month: 'short', year: 'numeric' })],
+        ['Peak river stage', `${h.year.peakStage} ${h.datum}`],
+        ['Rain in the year', h.year.rainTotal == null ? '—' : `${h.year.rainTotal} mm`],
+        ['Above watch level', hours(h.year.aboveWatch)],
+        ['Above warning level', hours(h.year.aboveWarning)],
+        ['Above danger level', hours(h.year.aboveDanger)]
+      ]
+    : [];
+
+  const rows: [string, string, number | null, string][] = [];
+  if (hover) {
+    const i = hover.i;
+    const forecast = i >= h.nObserved;
+    if (forecast) {
+      rows.push(['band', 'Stage P90', h.stageHi[i], 'm'], ['band', 'Stage P10', h.stageLo[i], 'm']);
+      rows.push(['fc', 'Stage forecast median', h.stage[i], 'm']);
+    } else rows.push(['wl', 'Stage observed', h.stage[i], 'm']);
+    rows.push(
+      ['watch', 'Watch level', h.levels.watch, 'm'],
+      ['warn', 'Warning level', h.levels.warning, 'm'],
+      ['dang', 'Danger level', h.levels.danger, 'm'],
+      ['qobs', forecast ? 'Discharge forecast median' : 'Discharge observed', h.q[i], 'm³/s'],
+      ['rain', 'Rain', h.rain[i], 'mm']
+    );
+  }
 
   return (
     <ChartPanel
-      className="nt-card-hydro"
-      title="Hydrograph (discharge + river stage + rainfall)"
-      subtitle={subtitle}
-      extra={
-        <label className="nt-hydro-win">
-          Window
-          <select value={window.id} onChange={(e) => onWindow(e.target.value)} aria-label="Hydrograph window">
-            {windows.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      }
+      className="nt-river-card nt-card-hydro"
+      title={title}
+      subtitle={`${h.fromLabel} – ${h.toLabel} · ${h.nChainages} chainages`}
+      extra={select}
     >
       <p className="nt-hydro-note">
-        {nStations} chainages ({km0} km – {km1} km) · {window.label}
-        {asOfT ? ` · at ${fmtIst(asOfT, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} IST` : ''}
+        Average of {h.nChainages} chainages ({h.fromLabel} – {h.toLabel})
+        {h.nUsed < h.nChainages ? ` · long window: ${h.nUsed} evenly spaced chainages used` : ''}
+        {h.stepH > 1 && !h.daily ? ` · each point = peak of ${h.stepH} h` : ''} · forecast {h.fcHours} h · danger level varies{' '}
+        {h.levels.minDanger}–{h.levels.maxDanger} m along the stretch
       </p>
-      <div className="nt-hstats">
-        <div className="nt-hstat">
-          <span>Peak discharge</span>
-          <b>{stats.peakQ.toFixed(1)} m³/s</b>
-        </div>
-        <div className="nt-hstat">
-          <span>Peak on</span>
-          <b>
-            {fmtIst(stats.peakOn, {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: true
-            })}
-          </b>
-        </div>
-        <div className="nt-hstat">
-          <span>Peak river stage</span>
-          <b>{stats.peakStage.toFixed(3)} m WSE</b>
-        </div>
-        <div className="nt-hstat">
-          <span>Rain in window</span>
-          <b>{stats.rainTotal.toFixed(1)} mm</b>
-        </div>
-        <div className="nt-hstat">
-          <span>above watch</span>
-          <b>{stats.aboveWatch.toFixed(0)} h</b>
-        </div>
-        <div className="nt-hstat">
-          <span>above warning</span>
-          <b>{stats.aboveWarn.toFixed(0)} h</b>
-        </div>
-        <div className="nt-hstat">
-          <span>above danger</span>
-          <b>{stats.aboveDang.toFixed(0)} h</b>
-        </div>
-      </div>
-      {hoverI != null && hit && hoverPos ? (
-        <ChartHoverTip x={hoverPos.x} y={hoverPos.y}>
-          <b>{fmtIst(hit.t, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}</b>
-          <span className="nt-tip-row"><i className="lg-wl" /> Stage observed: {hit.stage.toFixed(2)} m</span>
-          <span className="nt-tip-row"><i className="lg-watch" /> Watch level: {watch_m.toFixed(2)} m</span>
-          <span className="nt-tip-row"><i className="lg-warn" /> Warning level: {warning_m.toFixed(2)} m</span>
-          <span className="nt-tip-row"><i className="lg-dang" /> Danger level: {danger_m.toFixed(2)} m</span>
-          <span className="nt-tip-row"><i className="lg-qobs" /> Discharge: {hit.q.toFixed(2)} m³/s</span>
-          <span className="nt-tip-row"><i className="lg-rain" /> Rain: {hit.rain.toFixed(2)} mm</span>
+      {h.dischargeError ? <p className="nt-hydro-note">Discharge is not shown: {h.dischargeError}</p> : null}
+      {h.year && isYear ? (
+        <>
+          <div className="nt-hstats">
+            {yearTiles.map(([label, value]) => (
+              <div className="nt-hstat" key={label}>
+                <span>{label}</span>
+                <b>{value}</b>
+              </div>
+            ))}
+          </div>
+          <p className="nt-hydro-note">{h.year.complete ? 'Whole year' : '1 Jan → now'} · average of all chainages of this stretch</p>
+        </>
+      ) : null}
+      {hover && h.t[hover.i] != null ? (
+        <ChartHoverTip x={hover.x} y={hover.y}>
+          <b>{h.daily ? dayLabel(h.t[hover.i]) : ist(h.t[hover.i], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}</b>
+          {rows.filter((r) => r[2] != null).map(([id, label, value, unit]) => (
+            <span className="nt-tip-row" key={label}>
+              <i className={`lg-${id}`} /> {label}: {value!.toFixed(2)} {unit}
+            </span>
+          ))}
         </ChartHoverTip>
       ) : null}
-      <PlotFrame yLeft="River stage (m WSE)" yRight="Discharge (m³/s)" xLabel={xCaption}>
-        <HydroSvg
-          series={series}
-          sMin={sMin}
-          sMax={sMax}
-          qMax={qMax}
-          rainMax={rainMax}
-          watch_m={watch_m}
-          warning_m={warning_m}
-          danger_m={danger_m}
-          now={now}
-          hoverI={hoverI}
-          setHoverI={setHoverI}
-          setHoverPos={setHoverPos}
-          selectedT={selectedT}
-          onSelectT={onSelectT}
-        />
+      <PlotFrame
+        yLeft={`River stage (${h.datum})`}
+        yRight="Discharge (m³/s) · Rain (mm)"
+        xLabel={span > 0 && h.t.length > h.nObserved ? 'Time, IST (observed → | → forecast)' : 'Time, IST'}
+      >
+        <Plot h={h} timeLabel={timeLabel} hover={hover?.i ?? null} onHover={setHover} />
       </PlotFrame>
       <div className="nt-legend nt-legend-hydro">
         <i className="lg-wl" /> Stage observed
-        <i className="lg-band" /> Stage forecast (P10–P90)
-        <i className="lg-qobs" /> Discharge (m³/s)
+        <i className="lg-fc" /> Stage forecast median
+        <i className="lg-band" /> P10–P90
+        <i className="lg-qobs" /> Discharge (right axis)
         <i className="lg-rain" /> Rain mm (bars from top)
         <i className="lg-watch" /> Watch
         <i className="lg-warn" /> Warning
-        <i className="lg-dang" /> Danger
+        <i className="lg-dang" /> Danger (crest − 0.8 m)
       </div>
     </ChartPanel>
   );

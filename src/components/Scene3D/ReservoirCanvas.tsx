@@ -37,6 +37,7 @@ import { VegetationPayload } from '../../types/vegetation';
 import { OsmFeaturesLayer } from './OsmFeaturesLayer';
 import { HydroNetworkLayer } from './HydroNetworkLayer';
 import { KmlTributaryPipesLayer } from './KmlTributaryPipesLayer';
+import type { FlowLine } from '../../utils/streamFlow';
 import { KmlLiveWaterLayer } from './KmlLiveWaterLayer';
 import type { LiveWaterOverlay } from '../../types/liveWater';
 import { SpillwayReleaseLayer } from './SpillwayReleaseLayer';
@@ -125,6 +126,10 @@ export interface ReservoirCanvasProps {
   /** Channel-network KML pipes (Pimpalgaon tributaries) */
   kmlTributaries?: TributaryNetworkPayload | null;
   kmlTributariesVisible?: boolean;
+  /** Joining streams of the day being shown */
+  streamFlows?: FlowLine[] | null;
+  /** Ask the camera to fly to one stream (id) or to all streams (id null); a new `at` is a new request */
+  streamFocus?: { id: string | null; at: number } | null;
   /** Sentinel-2 live-water KML overlay (Pimpalgaon) */
   kmlLiveWater?: LiveWaterOverlay | null;
   kmlLiveWaterVisible?: boolean;
@@ -315,6 +320,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   tributariesVisible = true,
   kmlTributaries = null,
   kmlTributariesVisible = true,
+  streamFlows = null,
+  streamFocus = null,
   kmlLiveWater = null,
   kmlLiveWaterVisible = true,
   outletsVisible = true,
@@ -360,6 +367,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   const introDoneRef = useRef(hudLayout !== 'pimpalgaon');
   const hydroRef = useRef<HydroNetworkLayer | null>(null);
   const kmlTribRef = useRef<KmlTributaryPipesLayer | null>(null);
+  const streamFlowsRef = useRef(streamFlows);
+  streamFlowsRef.current = streamFlows;
   const kmlLiveWaterRef = useRef<KmlLiveWaterLayer | null>(null);
   const etLayerRef = useRef<EtPolygonLayer | null>(null);
   const bankErosionRef = useRef<BankErosionLayer | null>(null);
@@ -465,6 +474,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     scene.fog = new THREE.FogExp2(0xbfe0f4, home ? (largeBasin ? 0.33 / span : 0.00007) : 0.00011);
     sceneRef.current = scene;
     const airFog = scene.fog;
+    const airDensity = (airFog as THREE.FogExp2).density;
     const airBackground = scene.background;
     const waterFog = new THREE.FogExp2(WATER_MURK.getHex(), 0.001);
 
@@ -815,6 +825,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         basinExaggeration: basinEx,
         visible: kmlTributariesVisible
       });
+      kmlTrib.setFlows(streamFlowsRef.current, waterLevel);
       scene.add(kmlTrib.group);
       kmlTribRef.current = kmlTrib;
     }
@@ -908,6 +919,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         camera.position.z
       );
       const under = lakeY != null && camera.position.y < lakeY;
+      // A day's streams are looked at from far off: thin the haze with distance so the ground under them stays visible
+      (airFog as THREE.FogExp2).density = streamFlowsRef.current
+        ? airDensity * Math.min(1, (span * 0.8) / Math.max(1, camera.position.distanceTo(controls.target)))
+        : airDensity;
       scene.fog = under ? waterFog : airFog;
       if (under) waterFog.color.copy(WATER_MURK);
       scene.background = under ? WATER_MURK : airBackground;
@@ -1217,6 +1232,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   useEffect(() => {
     kmlTribRef.current?.setVisible(kmlTributariesVisible);
   }, [kmlTributariesVisible]);
+
+  useEffect(() => {
+    kmlTribRef.current?.setFlows(streamFlows, waterLevel);
+  }, [streamFlows, waterLevel]);
 
   useEffect(() => {
     kmlLiveWaterRef.current?.setVisible(kmlLiveWaterVisible);
@@ -1585,6 +1604,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   }, [waterDepthData]);
 
   // Click Raycaster: Point Inspection & Interactive Transect Drawing
+  const flyToStreamRef = useRef<(id: string | null) => boolean>(() => false);
   const handleCanvasClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!containerRef.current || !cameraRef.current || !sceneRef.current) return;
     // A click that ends a camera drag is not a pick: skip the raycast (and the inspector) for it
@@ -1598,6 +1618,15 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
 
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(mouse, cameraRef.current);
+
+    // With a day's streams on show, a click on one flies to it, as clicking it on the map does
+    if (streamFlowsRef.current) {
+      const stream = kmlTribRef.current?.pick(raycaster);
+      if (stream) {
+        flyToStreamRef.current(stream.id);
+        return;
+      }
+    }
 
     if (etVisible && etLayerRef.current) {
       const etCell = etLayerRef.current.pick(raycaster);
@@ -1843,7 +1872,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         x: clientX - rect.left,
         y: clientY - rect.top,
         color: '#38bdf8',
-        text: `${stream.id} · order ${stream.order} · ${(stream.lengthM / 1000).toFixed(2)} km · ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E`
+        text: stream.info ?? `${stream.id} · order ${stream.order} · ${(stream.lengthM / 1000).toFixed(2)} km · ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E`
       });
       return;
     }
@@ -1930,6 +1959,41 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
       targetLookAt
     };
   }, []);
+
+  /** Glide to a stream (or all of them), seen from the south so north stays up as on the map */
+  const flyToStream = useCallback((id: string | null) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    const box = kmlTribRef.current?.focus(id);
+    if (!camera || !controls || !box) return false;
+    controls.autoRotate = false;
+    camera.up.set(0, 1, 0);
+    const centre = box.getCenter(new THREE.Vector3());
+    const radius = box.getSize(new THREE.Vector3()).length() / 2;
+    // The whole network sits a little high, clear of the stream and layer bars at the bottom
+    if (!id) centre.z += radius * 0.14;
+    const fit = radius / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect);
+    const distance = Math.min(controls.maxDistance * 0.95, Math.max(450, fit * (id ? 1.05 : 0.95)));
+    const from = new THREE.Vector3(0, id ? 0.8 : 0.93, id ? 0.6 : 0.37).normalize().multiplyScalar(distance);
+    smoothTransitionTo(centre.clone().add(from), centre, 1800);
+    window.setTimeout(() => {
+      viewCamLockRef.current = false;
+    }, 1900);
+    return true;
+  }, [smoothTransitionTo]);
+
+  flyToStreamRef.current = flyToStream;
+
+  // Fly to the asked stream as soon as the day's streams are drawn
+  const flownFor = useRef(0);
+  useEffect(() => {
+    if (!streamFocus) {
+      kmlTribRef.current?.focus(null);
+      return;
+    }
+    if (flownFor.current === streamFocus.at || !streamFlows) return;
+    if (flyToStream(streamFocus.id)) flownFor.current = streamFocus.at;
+  }, [streamFocus, streamFlows, flyToStream]);
 
   useEffect(() => {
     if (!etVisible || !etSelectedId || !etFocusAt) return;
@@ -2404,6 +2468,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     >
       {hudLayout === 'pimpalgaon' && !(etVisible && window.innerWidth <= 900) && (
         <KmlRadar
+          className="kml-radar-host"
           // Narrow screens stack the layer button and the toggle bar higher
           // The ET point table stands on the right: the radar sits beside it
           style={{ position: 'absolute', right: etVisible ? 'calc(min(292px, 28vw) + 68px)' : navRight + 44, bottom: window.innerWidth > 900 ? 128 : 164, width: 236, zIndex: 15 }}

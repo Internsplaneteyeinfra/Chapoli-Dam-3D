@@ -385,14 +385,14 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
           </h2>
         </div>
         <div className="at-seg" role="tablist">
+          <button type="button" className={tab === 'hourly' ? 'on' : ''} onClick={() => setTab('hourly')}>
+            Hourly
+          </button>
           <button type="button" className={tab === 'daily' ? 'on' : ''} onClick={() => setTab('daily')}>
             Daily
           </button>
           <button type="button" className={tab === 'monthly' ? 'on' : ''} onClick={() => setTab('monthly')}>
             Monthly
-          </button>
-          <button type="button" className={tab === 'hourly' ? 'on' : ''} onClick={() => setTab('hourly')}>
-            Hourly
           </button>
         </div>
         <span className="grow" />
@@ -468,7 +468,32 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
             series={series}
             startAt={startAt}
             unit={tab === 'daily' ? 'mm/day' : 'mm'}
-            xKind={tab === 'daily' ? 'day' : 'hour'}
+            readout={(i) => {
+              const a = series[i];
+              const unit = tab === 'daily' ? 'mm/day' : 'mm';
+              const average = series.length ? series.reduce((sum, p) => sum + p.y, 0) / series.length : 0;
+              return (
+                <>
+                  <p className="at-readout-k">
+                    {tab === 'daily' ? 'This day' : 'This hour'}
+                    {a?.ahead ? ' · forecast' : ''}
+                  </p>
+                  <h3 key={a?.full}>{a?.full ?? '—'}</h3>
+                  <div className="at-read-val wet">
+                    <span>WET0</span>
+                    <b key={`wet-${i}`}>
+                      {a ? a.y.toFixed(2) : '—'} <small>{unit}</small>
+                    </b>
+                  </div>
+                  <div className="at-read-avg">
+                    Average on this chart
+                    <div>
+                      <span>WET0 {average.toFixed(2)}</span>
+                    </div>
+                  </div>
+                </>
+              );
+            }}
           />
         )}
         <div className="at-explain" style={{ gridTemplateColumns: '1fr' }}>
@@ -485,80 +510,48 @@ export const EtExcelStage: React.FC<EtExcelStageProps> = ({ payload, selectedId,
   );
 };
 
-/** Water lost from the reservoir by evaporation, month by month */
+/** Water lost from the reservoir by evaporation, month by month, on the same line graph */
 function MonthlyLoss({ months, thisMonth }: { months: ReturnType<typeof monthlySeries>; thisMonth: string }) {
-  // Opens on the month that holds today
-  const now = new Date(`${thisMonth}T00:00:00Z`);
-  const nowAt = months.findIndex(
-    (m) => m.month.startsWith(now.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })) && m.month.includes(thisMonth.slice(0, 4))
-  );
-  const [picked, setPicked] = useState<number | null>(null);
-  const at = picked ?? (nowAt >= 0 ? nowAt : months.length - 1);
-  const month = months[at];
-  const most = Math.max(0.001, ...months.map((m) => m.waterLossMcm ?? 0));
   const known = months.filter((m) => m.waterLossMcm != null);
+  // Opens on the month that holds today
+  const now = new Date(`${thisMonth}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  const nowAt = known.findIndex((m) => m.month.startsWith(now) && m.month.includes(thisMonth.slice(0, 4)));
   const total = known.reduce((sum, m) => sum + (m.waterLossMcm ?? 0), 0);
-  const show = (v: number | undefined, unit: string) => (v == null ? '—' : `${v.toFixed(2)} ${unit}`);
 
-  if (!month) return <div className="at-chart-card"><div className="at-chart-main" style={{ padding: 18 }}>No monthly figures yet.</div></div>;
+  if (!known.length) return <div className="at-chart-card"><div className="at-chart-main" style={{ padding: 18 }}>No monthly figures yet.</div></div>;
   return (
-    <div className="at-chart-card">
-      <div className="at-chart-main" style={{ padding: 18, gap: 12 }}>
-        <div className="at-chart-legend">
-          <span className="lg et">Evaporation loss from the reservoir (MCM)</span>
-          <span className="hint">Select a month</span>
-        </div>
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'stretch', gap: 8, overflowX: 'auto' }}>
-          {months.map((m, i) => (
-            <button
-              key={m.month}
-              type="button"
-              onClick={() => setPicked(i)}
-              aria-pressed={i === at}
-              style={{
-                flex: '1 1 0', minWidth: 46, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5,
-                background: i === at ? 'rgba(94,234,212,0.08)' : 'transparent', border: 0, borderRadius: 10,
-                padding: '6px 2px', cursor: 'pointer', color: i === at ? '#fde68a' : '#cbd5e1', font: 'inherit'
-              }}
-            >
-              <b style={{ fontSize: 12 }}>{m.waterLossMcm == null ? '—' : m.waterLossMcm.toFixed(2)}</b>
-              <span style={{ flex: 1, width: '100%', minHeight: 0, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
-                <span
-                  style={{
-                    width: '62%', maxWidth: 46, borderRadius: '6px 6px 0 0',
-                    height: `${((m.waterLossMcm ?? 0) / most) * 100}%`,
-                    background: i === at ? '#5eead4' : 'rgba(94,234,212,0.45)'
-                  }}
-                />
-              </span>
-              <span style={{ fontSize: 11 }}>{m.short}</span>
-              <small style={{ fontSize: 9, color: '#64748b' }}>{m.days != null ? `${m.days} days` : ''}</small>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <aside className="at-readout">
-        <p className="at-readout-k">{at === nowAt ? 'This month' : 'Month'}</p>
-        <h3>{month.month}</h3>
-        <div className="at-read-val et">
-          <span>Loss</span>
-          <b>{month.waterLossMcm == null ? '—' : month.waterLossMcm.toFixed(2)} <small>MCM</small></b>
-        </div>
-        <div className="at-read-val wet">
-          <span>WET0</span>
-          <b>{month.wet0.toFixed(2)} <small>mm</small></b>
-        </div>
-        <div className="at-read-avg">
-          Lake area used
-          <div><span>{show(month.waterAreaKm2, 'km²')}</span></div>
-        </div>
-        <div className="at-read-avg">
-          Total of {known.length} months shown
-          <div><span>{known.length ? `${total.toFixed(2)} MCM` : '—'}</span></div>
-        </div>
-      </aside>
-    </div>
+    <LineChart
+      series={known.map((m) => ({ x: m.short, y: m.waterLossMcm!, full: m.month, ahead: false }))}
+      startAt={nowAt}
+      unit="MCM"
+      legend="Evaporation loss from the reservoir"
+      readout={(i) => {
+        const month = known[i];
+        if (!month) return null;
+        return (
+          <>
+            <p className="at-readout-k">{i === nowAt ? 'This month' : 'Month'}</p>
+            <h3>{month.month}</h3>
+            <div className="at-read-val et">
+              <span>Loss</span>
+              <b>{month.waterLossMcm!.toFixed(2)} <small>MCM</small></b>
+            </div>
+            <div className="at-read-val wet">
+              <span>WET0</span>
+              <b>{month.wet0.toFixed(2)} <small>mm</small></b>
+            </div>
+            <div className="at-read-avg">
+              Lake area used{month.days != null ? ` · ${month.days} days` : ''}
+              <div><span>{month.waterAreaKm2 == null ? '—' : `${month.waterAreaKm2.toFixed(2)} km²`}</span></div>
+            </div>
+            <div className="at-read-avg">
+              Total of {known.length} months shown
+              <div><span>{total.toFixed(2)} MCM</span></div>
+            </div>
+          </>
+        );
+      }}
+    />
   );
 }
 
@@ -566,16 +559,19 @@ function LineChart({
   series,
   startAt,
   unit,
-  xKind
+  legend = 'WET0 lake',
+  readout
 }: {
   series: { x: string; y: number; full: string; ahead: boolean }[];
   startAt: number;
   unit: string;
-  xKind: 'day' | 'hour';
+  legend?: string;
+  /** What the side panel shows for the point being read */
+  readout: (index: number) => React.ReactNode;
 }) {
   const w = 920;
   const h = 420;
-  const pad = { l: 58, r: 18, t: 18, b: 42 };
+  const pad = { l: 58, r: 18, t: 30, b: 42 };
   const last = startAt >= 0 ? startAt : Math.max(0, series.length - 1);
   const [hover, setHover] = useState<number | null>(last);
   const ys = series.map((p) => p.y);
@@ -609,13 +605,12 @@ function LineChart({
 
   const i = hover ?? last;
   const a = series[i];
-  const average = series.length ? series.reduce((s, p) => s + p.y, 0) / series.length : 0;
 
   return (
     <div className="at-chart-card">
       <div className="at-chart-main">
         <div className="at-chart-legend">
-          <span className="lg wet">WET0 lake</span>
+          <span className="lg wet">{legend}</span>
           <span className="hint">Hover the line</span>
         </div>
         <svg
@@ -650,7 +645,7 @@ function LineChart({
               </g>
             );
           })}
-          <text x={14} y={16} fill="#64748b" fontSize="11">
+          <text x={14} y={12} fill="#64748b" fontSize="11">
             {unit}
           </text>
           <path className="at-area" d={area(series)} fill="url(#wetFill)" />
@@ -697,25 +692,7 @@ function LineChart({
         </svg>
       </div>
 
-      <aside className="at-readout">
-        <p className="at-readout-k">
-          {xKind === 'hour' ? 'This hour' : 'This day'}
-          {a?.ahead ? ' · forecast' : ''}
-        </p>
-        <h3 key={a?.full}>{a?.full ?? '—'}</h3>
-        <div className="at-read-val wet">
-          <span>WET0</span>
-          <b key={`wet-${i}`}>
-            {a ? a.y.toFixed(2) : '—'} <small>{unit}</small>
-          </b>
-        </div>
-        <div className="at-read-avg">
-          Average on this chart
-          <div>
-            <span>WET0 {average.toFixed(2)}</span>
-          </div>
-        </div>
-      </aside>
+      <aside className="at-readout">{readout(i)}</aside>
     </div>
   );
 }

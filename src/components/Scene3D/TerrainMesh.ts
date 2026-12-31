@@ -673,6 +673,17 @@ export class TerrainMesh {
     return this.sampleElevation(x, z, true);
   }
 
+  /** Elevation at the nearest point of the terrain, for lines that run on beyond its edge */
+  public sampleNearestElevation(x: number, z: number): number | null {
+    const { width: w, height: h } = this.data.dem;
+    const x0 = this.basePositions[0];
+    const z0 = this.basePositions[2];
+    const x1 = x0 + (this.basePositions[3] - x0) * (w - 1.001);
+    const z1 = z0 + (this.basePositions[w * 3 + 2] - z0) * (h - 1.001);
+    const within = (v: number, a: number, b: number) => Math.min(Math.max(a, b), Math.max(Math.min(a, b), v));
+    return this.sampleElevation(within(x, x0, x1), within(z, z0, z1), false);
+  }
+
   private sampleElevation(x: number, z: number, visual: boolean): number | null {
     const w = this.data.dem.width;
     const h = this.data.dem.height;

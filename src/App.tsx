@@ -58,6 +58,9 @@ import type { ChainagePayload } from './types/chainage';
 import { HydroControls } from './components/Dashboard/OutletDischargeControl';
 import { PimpalgaonSceneLoader, PimpalgaonLoadPhase } from './components/Dashboard/PimpalgaonSceneLoader';
 import { PimpalgaonTwinGlassBox, TwinCenterLogo, TwinHudMarks } from './components/Dashboard/PimpalgaonTwinGlass';
+import { StreamFlowBar } from './components/Dashboard/StreamFlowBar';
+import type { StreamDay } from './utils/streamFlow';
+import { dayIST } from './utils/nadiDischarge';
 import { AquaTerraGis, EtExcelStage } from './components/Dashboard/AquaTerraGis';
 import './components/Dashboard/aqua-terra-gis.css';
 import type { EtCell } from './utils/evapotranspiration';
@@ -336,6 +339,11 @@ export const App: React.FC = () => {
   const [osmVisible, setOsmVisible] = useState<boolean>(true); // OpenStreetMap buildings, roads, rivers and labels
   const [tributariesVisible, setTributariesVisible] = useState<boolean>(true); // MERIT Hydro drainage
   const [kmlTributariesVisible, setKmlTributariesVisible] = useState<boolean>(true);
+  const [streamFlowOpen, setStreamFlowOpen] = useState(false);
+  const [streamFlowDate, setStreamFlowDate] = useState<string | null>(null);
+  const [streamDay, setStreamDay] = useState<StreamDay | null>(null);
+  /** Where the 3D camera is asked to fly: one stream, or (id null) all of them */
+  const [streamFocus, setStreamFocus] = useState<{ id: string | null; at: number } | null>(null);
   const [kmlLiveWaterVisible, setKmlLiveWaterVisible] = useState<boolean>(true);
   const [outletsVisible, setOutletsVisible] = useState<boolean>(true); // release outlets and channels
   // Release scenario per outlet (m³/s). No measured discharge exists, so every outlet starts closed.
@@ -979,6 +987,8 @@ export const App: React.FC = () => {
             tributariesVisible={tributariesVisible}
             kmlTributaries={siteId === 'pimpalgaon' ? pimpalgaon?.tributaries ?? null : null}
             kmlTributariesVisible={kmlTributariesVisible}
+            streamFlows={siteId === 'pimpalgaon' && kmlTributariesVisible ? streamDay?.lines ?? null : null}
+            streamFocus={siteId === 'pimpalgaon' ? streamFocus : null}
             kmlLiveWater={siteId === 'pimpalgaon' ? pimpalgaon?.liveWater ?? null : null}
             kmlLiveWaterVisible={kmlLiveWaterVisible}
             outletsVisible={outletsVisible}
@@ -1335,10 +1345,29 @@ export const App: React.FC = () => {
             outletQ={outletDischarge}
             chainageM={chainageM}
             onChainageChange={setChainageM}
-            tributaries={pimpalgaon?.tributaries ?? null}
-            streamNetworkVisible={kmlTributariesVisible}
-            onToggleStreamNetwork={setKmlTributariesVisible}
+            onShowStreamFlow={(day, streamId) => {
+              setStreamFocus({ id: streamId, at: Date.now() });
+              setStreamFlowDate(day >= dayIST(Date.now()) ? null : day);
+              setStreamFlowOpen(true);
+              setKmlTributariesVisible(true);
+              setTwinGlassOpen(false);
+            }}
           />
+
+          {siteId === 'pimpalgaon' && pimpalgaon && kmlTributariesVisible ? (
+            <StreamFlowBar
+              open={streamFlowOpen}
+              onOpen={() => setStreamFlowOpen(true)}
+              hidden={twinGlassOpen || etOpen}
+              date={streamFlowDate}
+              onDate={setStreamFlowDate}
+              onDay={setStreamDay}
+              onClose={() => {
+                setStreamFlowOpen(false);
+                setStreamFocus(null);
+              }}
+            />
+          ) : null}
 
           <div
             className="site-selector"

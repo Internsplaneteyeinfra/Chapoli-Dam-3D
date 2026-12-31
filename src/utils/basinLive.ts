@@ -284,7 +284,7 @@ function numList(v: unknown): number[] {
   return Array.isArray(v) ? v.map(Number).map((n) => (Number.isFinite(n) ? n : 0)) : [];
 }
 
-async function nadiJson(path: string): Promise<unknown | null> {
+export async function nadiJson(path: string): Promise<unknown | null> {
   for (const url of [`/naditwin${path}`, `${NADITWIN_HOST}${path}`]) {
     try {
       const res = await fetch(url, { cache: 'no-store' });

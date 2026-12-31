@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { TributaryNetworkPayload } from '../../types/tributaries';
 import { elevationToSceneY } from '../../utils/coordinates';
+import { WATER, type FlowLine } from '../../utils/streamFlow';
+import { GeoTransform } from '../../utils/coordinates';
 import type { TerrainMesh } from './TerrainMesh';
 
 export interface KmlTributaryPipesOptions {
@@ -29,6 +34,59 @@ function colorForOrder(order: number): [number, number, number] {
   if (order <= 5) return [1, 0.5, 0];
   if (order <= 15) return [1, 0, 1];
   return [1, 0, 0];
+}
+
+/** Line width on screen: water by the discharge level of its cell, dry streams thin */
+function lineWidth(line: FlowLine): number {
+  if (line.speed <= 0) return 3;
+  return line.radius >= 22 ? 11 : line.radius >= 17 ? 9 : 7;
+}
+
+const MAX_ARROWS = 6000;
+
+/** A flat arrow head pointing along +Z, white with a dark blue edge */
+function makeArrowHeads(): THREE.InstancedMesh {
+  const head = (scale: number, y: number) => {
+    const tip = [0, y, 0.62 * scale];
+    const left = [-0.55 * scale, y, -0.48 * scale];
+    const notch = [0, y, -0.14 * scale];
+    const right = [0.55 * scale, y, -0.48 * scale];
+    return [...tip, ...left, ...notch, ...tip, ...notch, ...right];
+  };
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([...head(1.34, 0), ...head(1, 0.02)], 3));
+  const edge = new THREE.Color('#0b3d86');
+  const fill = new THREE.Color('#ffffff');
+  const colours: number[] = [];
+  for (const tint of [edge, fill]) for (let i = 0; i < 6; i++) colours.push(tint.r, tint.g, tint.b);
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  const material = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -8,
+    polygonOffsetUnits: -8
+  });
+  const mesh = new THREE.InstancedMesh(geometry, material, MAX_ARROWS);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.renderOrder = 24;
+  mesh.frustumCulled = false;
+  mesh.raycast = () => {};
+  return mesh;
+}
+
+/** A stream run holding water, measured so arrows can be placed along it */
+interface ArrowRun {
+  id: string;
+  speed: number;
+  pts: THREE.Vector3[];
+  /** Distance from the start to each point */
+  at: number[];
+  mid: THREE.Vector3;
 }
 
 /** One short arrow per tile; most of the tile is empty so they do not smear into dashes. */
@@ -137,11 +195,22 @@ export class KmlTributaryPipesLayer {
   private arrowMesh: THREE.Mesh | null = null;
   private arrowMat: THREE.ShaderMaterial | null = null;
   private arrowTex: THREE.CanvasTexture | null = null;
-  private draped: { id: string; order: number; color: [number, number, number]; pts: THREE.Vector3[]; lengthM: number }[] = [];
-  private pipeRanges: Array<{ start: number; end: number; stream: { id: string; order: number; lengthM: number; color: [number, number, number] } }> = [];
+  private draped: { id: string; order: number; color: [number, number, number]; pts: THREE.Vector3[]; lengthM: number; line?: FlowLine }[] = [];
+  private pipeRanges: Array<{ start: number; end: number; stream: { id: string; order: number; lengthM: number; color: [number, number, number]; info?: string } }> = [];
   private hoveredId: string | null = null;
   private hoverMeshes: THREE.Mesh[] = [];
   private lookDir = new THREE.Vector3();
+  private flows: FlowLine[] | null = null;
+  /** Flow lines are not drawn below this level, so parts inside the reservoir stay on top of the water */
+  private surface = 0;
+  /** The day's streams as flat lines of a fixed screen width, as on the 2D map */
+  private flowLines: LineSegments2[] = [];
+  private focusLines: LineSegments2[] = [];
+  private focusId: string | null = null;
+  private arrows: THREE.InstancedMesh | null = null;
+  private arrowRuns: ArrowRun[] = [];
+  /** Middle of all the day's streams, to judge how far the camera has pulled back */
+  private flowCentre = new THREE.Vector3();
 
   constructor(payload: TributaryNetworkPayload, terrain: TerrainMesh, options: KmlTributaryPipesOptions) {
     this.payload = payload;
@@ -173,6 +242,10 @@ export class KmlTributaryPipesLayer {
 
   private drape() {
     this.draped = [];
+    if (this.flows) {
+      this.drapeFlows(this.flows);
+      return;
+    }
     for (const seg of this.payload.segments) {
       let run: THREE.Vector3[] = [];
       const flush = () => {
@@ -200,6 +273,43 @@ export class KmlTributaryPipesLayer {
     }
   }
 
+  private drapeFlows(lines: FlowLine[]) {
+    const geo = new GeoTransform(this.payload.origin);
+    for (const line of lines) {
+      let run: THREE.Vector3[] = [];
+      let ground: number[] = [];
+      const flush = () => {
+        if (run.length >= 2) {
+          // The moving dashes follow the point order, so make that run downhill
+          if (ground[ground.length - 1] > ground[0] + 1) run.reverse();
+          this.draped.push({ id: line.id, order: 1, color: [0, 0, 0], pts: run, lengthM: line.lengthM, line });
+        }
+        run = [];
+        ground = [];
+      };
+      const local = line.points.map(([lat, lon]) => geo.utmToLocal(...geo.wgs84ToUTM(lon, lat)));
+      for (let i = 0; i < local.length; i++) {
+        const [ax, az] = local[Math.max(0, i - 1)];
+        const [bx, bz] = local[i];
+        // Extra points every 30 m keep the line on the ground between the mapped ones
+        const steps = i ? Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 30)) : 1;
+        for (let k = 1; k <= steps; k++) {
+          const x = ax + ((bx - ax) * k) / steps;
+          const z = az + ((bz - az) * k) / steps;
+          // Beyond the edge of the 3D ground a stream is carried on at the height of that edge
+          const sampled = this.terrain.sampleSurfaceElevation(x, z) ?? this.terrain.sampleNearestElevation(x, z);
+          if (sampled == null || !Number.isFinite(sampled)) {
+            flush();
+            continue;
+          }
+          ground.push(sampled);
+          run.push(new THREE.Vector3(x, this.sceneY(Math.max(sampled, this.surface), x, z) + 6, z));
+        }
+      }
+      flush();
+    }
+  }
+
   private simplify(pts: THREE.Vector3[]) {
     if (pts.length <= 36) return;
     const step = Math.ceil(pts.length / 32);
@@ -210,8 +320,163 @@ export class KmlTributaryPipesLayer {
     pts.push(...kept);
   }
 
+  /** One object for many runs: each segment is a pair of points */
+  private makeLines(
+    runs: { pts: THREE.Vector3[]; colour: THREE.ColorRepresentation }[],
+    width: number,
+    order: number
+  ): LineSegments2 {
+    const positions: number[] = [];
+    const colours: number[] = [];
+    const tint = new THREE.Color();
+    for (const run of runs) {
+      tint.set(run.colour);
+      for (let i = 1; i < run.pts.length; i++) {
+        const a = run.pts[i - 1];
+        const b = run.pts[i];
+        positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        colours.push(tint.r, tint.g, tint.b, tint.r, tint.g, tint.b);
+      }
+    }
+    const geometry = new LineSegmentsGeometry();
+    geometry.setPositions(positions);
+    geometry.setColors(colours);
+    const material = new LineMaterial({
+      vertexColors: true,
+      linewidth: width,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4
+    });
+    material.toneMapped = false;
+    const lines = new LineSegments2(geometry, material);
+    lines.userData.width = width;
+    lines.renderOrder = order;
+    lines.frustumCulled = false;
+    lines.raycast = () => {};
+    this.group.add(lines);
+    return lines;
+  }
+
+  private dropLines(list: LineSegments2[]) {
+    for (const lines of list) {
+      this.group.remove(lines);
+      lines.geometry.dispose();
+      lines.material.dispose();
+    }
+    list.length = 0;
+  }
+
+  private drawFlowLines() {
+    if (!this.draped.length) return;
+    const byWidth = new Map<number, typeof this.draped>();
+    for (const seg of this.draped) {
+      const width = lineWidth(seg.line!);
+      let list = byWidth.get(width);
+      if (!list) byWidth.set(width, (list = []));
+      list.push(seg);
+    }
+    // Thin (dry) first, so water lies on top where they cross
+    [...byWidth.keys()]
+      .sort((a, b) => a - b)
+      .forEach((width, k) => {
+        this.flowLines.push(this.makeLines(byWidth.get(width)!.map((seg) => ({ pts: seg.pts, colour: seg.line!.colour })), width, 17 + k * 0.2));
+      });
+
+    this.arrowRuns = this.draped
+      .filter((seg) => seg.line!.speed > 0)
+      .map((seg) => {
+        const at = [0];
+        for (let i = 1; i < seg.pts.length; i++) at.push(at[i - 1] + seg.pts[i].distanceTo(seg.pts[i - 1]));
+        return { id: seg.id, speed: seg.line!.speed, pts: seg.pts, at, mid: seg.pts[seg.pts.length >> 1] };
+      });
+    const box = new THREE.Box3();
+    this.draped.forEach((seg) => seg.pts.forEach((p) => box.expandByPoint(p)));
+    box.getCenter(this.flowCentre);
+    this.arrows = makeArrowHeads();
+    this.group.add(this.arrows);
+    this.drawFocus();
+  }
+
+  private drawFocus() {
+    this.dropLines(this.focusLines);
+    const own = this.focusId ? this.draped.filter((seg) => seg.line && seg.id === this.focusId) : [];
+    if (!own.length) return;
+    const width = Math.max(...own.map((seg) => lineWidth(seg.line!)), 7);
+    this.focusLines.push(this.makeLines(own.map((seg) => ({ pts: seg.pts, colour: '#ffffff' })), width + 7, 20));
+    this.focusLines.push(this.makeLines(own.map((seg) => ({ pts: seg.pts, colour: seg.line!.colour })), width + 1, 21));
+  }
+
+  private dropArrows() {
+    this.arrowRuns = [];
+    if (!this.arrows) return;
+    this.group.remove(this.arrows);
+    this.arrows.geometry.dispose();
+    (this.arrows.material as THREE.Material).dispose();
+    this.arrows.dispose();
+    this.arrows = null;
+  }
+
+  /** Arrows slide downstream, faster where the discharge is higher, and keep their size on screen at every zoom */
+  private moveArrows(elapsed: number, camera: THREE.Camera, wide: number) {
+    const mesh = this.arrows;
+    if (!mesh) return;
+    const view = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    );
+    const spot = new THREE.Vector3();
+    const way = new THREE.Vector3();
+    const ahead = new THREE.Vector3(0, 0, 1);
+    const turn = new THREE.Quaternion();
+    const size = new THREE.Vector3();
+    const place = new THREE.Matrix4();
+    let n = 0;
+    for (const run of this.arrowRuns) {
+      const length = run.at[run.at.length - 1];
+      const far = camera.position.distanceTo(run.mid);
+      const focused = run.id === this.focusId;
+      // A stub too short to carry an arrow at this zoom is left plain
+      if (!focused && length < far * (0.012 + 0.07 * wide)) continue;
+      const spacing = Math.min(length, Math.max(40, far * (focused ? 0.075 : 0.075 + 0.2 * wide)));
+      if (spacing <= 0) continue;
+      const phase = (elapsed * (0.3 + run.speed)) % 1;
+      let i = 1;
+      for (let s = phase * spacing; s < length && n < MAX_ARROWS; s += spacing) {
+        while (i < run.at.length - 1 && run.at[i] < s) i++;
+        const a = run.pts[i - 1];
+        const b = run.pts[i];
+        spot.lerpVectors(a, b, (s - run.at[i - 1]) / Math.max(1e-6, run.at[i] - run.at[i - 1]));
+        if (!view.containsPoint(spot)) continue;
+        way.subVectors(b, a).normalize();
+        const reach = Math.min(420, Math.max(5, camera.position.distanceTo(spot) * (focused ? 0.017 - 0.006 * wide : 0.0135 - 0.0075 * wide)));
+        place.compose(spot, turn.setFromUnitVectors(ahead, way), size.setScalar(reach));
+        mesh.setMatrixAt(n++, place);
+      }
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * Marks one stream the way the map does and returns the space it takes up,
+   * or the space of all streams when no id is given. Null while the day's streams are not drawn yet.
+   */
+  public focus(id: string | null): THREE.Box3 | null {
+    this.focusId = id;
+    if (!this.flows) return null;
+    this.drawFocus();
+    const box = new THREE.Box3();
+    for (const seg of this.draped) if (!id || seg.id === id) seg.pts.forEach((p) => box.expandByPoint(p));
+    return box.isEmpty() ? null : box;
+  }
+
   private rebuildMeshes() {
     this.clearHoverMeshes();
+    this.dropLines(this.flowLines);
+    this.dropLines(this.focusLines);
+    this.dropArrows();
     this.hoveredId = null;
     this.pipeRanges = [];
     if (this.pipeMesh) {
@@ -237,20 +502,23 @@ export class KmlTributaryPipesLayer {
 
     for (const seg of this.draped) {
       if (seg.pts.length < 2) continue;
-      const curve = new THREE.CatmullRomCurve3(seg.pts, false, 'catmullrom', 0.15);
+      const look = this.lookOf(seg);
+      // In flow mode the tube is never seen: it is only wide enough to be easy to point at
+      const r = this.flows ? 30 : look.radius;
+      const path = seg.pts;
+      const curve = new THREE.CatmullRomCurve3(path, false, 'catmullrom', 0.15);
       const tubular = Math.max(6, Math.min(48, seg.pts.length * 2));
-      const r = pipeRadius(seg.order);
-      const pipe = new THREE.TubeGeometry(curve, tubular, r, 12, false);
+      const pipe = new THREE.TubeGeometry(curve, tubular, r, this.flows ? 4 : 12, false);
       const triangleCount = (pipe.index?.count ?? 0) / 3;
       this.pipeRanges.push({
         start: triangleOffset,
         end: triangleOffset + triangleCount,
-        stream: { id: seg.id, order: seg.order, lengthM: seg.lengthM, color: seg.color }
+        stream: { id: seg.id, order: seg.order, lengthM: seg.lengthM, color: seg.color, info: seg.line?.info }
       });
       triangleOffset += triangleCount;
       const nVert = pipe.attributes.position.count;
       const col = new Float32Array(nVert * 3);
-      const tint = new THREE.Color().setRGB(seg.color[0], seg.color[1], seg.color[2], THREE.SRGBColorSpace);
+      const tint = look.color;
       for (let i = 0; i < nVert; i++) {
         col[i * 3] = tint.r;
         col[i * 3 + 1] = tint.g;
@@ -259,8 +527,12 @@ export class KmlTributaryPipesLayer {
       pipe.setAttribute('color', new THREE.BufferAttribute(col, 3));
       pipeGeos.push(pipe);
       // Wider ribbon, longer arrow (~half the tile) so heads read from basin height.
-      const ribbon = ribbonAlong(seg.pts, r * 0.95, r * 0.32 + 1.6, 28);
-      if (ribbon) ribbonGeos.push(ribbon);
+      // Dry streams get no arrows: nothing is moving in them
+      const ribbon = this.flows ? null : ribbonAlong(path, r * 0.95, r * 0.32 + 1.6, 28);
+      if (ribbon) {
+        ribbon.setAttribute('aSpeed', new THREE.Float32BufferAttribute(new Array(ribbon.attributes.position.count).fill(look.speed), 1));
+        ribbonGeos.push(ribbon);
+      }
     }
 
     if (!pipeGeos.length) return;
@@ -319,6 +591,11 @@ export class KmlTributaryPipesLayer {
     this.pipeMesh.renderOrder = 18;
     this.group.add(this.pipeMesh);
 
+    if (this.flows) {
+      this.pipeMat.visible = false;
+      this.drawFlowLines();
+      return;
+    }
     if (!ribbonGeos.length) return;
     const ribbonMerged = mergeGeometries(ribbonGeos, false);
     ribbonGeos.forEach((g) => g.dispose());
@@ -330,7 +607,7 @@ export class KmlTributaryPipesLayer {
         uShowAll: { value: 0 },
         uNear: { value: 1400 },
         uFar: { value: 2600 },
-        uMapOffset: { value: new THREE.Vector2(0, 0) }
+        uTime: { value: 0 }
       },
       transparent: true,
       depthWrite: false,
@@ -340,10 +617,14 @@ export class KmlTributaryPipesLayer {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
       vertexShader: `
+        attribute float aSpeed;
+        uniform float uTime;
         varying vec2 vUv;
         varying float vCamDist;
+        varying float vShift;
         void main() {
           vUv = uv;
+          vShift = fract(uTime * aSpeed);
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vCamDist = length(cameraPosition - wp.xyz);
           gl_Position = projectionMatrix * viewMatrix * wp;
@@ -351,10 +632,10 @@ export class KmlTributaryPipesLayer {
       `,
       fragmentShader: `
         uniform sampler2D map;
-        uniform vec2 uMapOffset;
         varying vec2 vUv;
+        varying float vShift;
         void main() {
-          vec4 t = texture2D(map, vUv + uMapOffset);
+          vec4 t = texture2D(map, vec2(vUv.x, vUv.y - vShift));
           if (t.a < 0.2) discard;
           gl_FragColor = vec4(t.rgb, t.a);
         }
@@ -366,12 +647,27 @@ export class KmlTributaryPipesLayer {
     this.group.add(this.arrowMesh);
   }
 
+  /** The streams of one day; null goes back to the plain channel network. */
+  public setFlows(flows: FlowLine[] | null, surface: number) {
+    if (flows === this.flows && surface === this.surface) return;
+    this.flows = flows;
+    this.surface = surface;
+    if (!flows) this.focusId = null;
+    this.drape();
+    this.rebuildMeshes();
+  }
+
+  private lookOf(seg: { order: number; color: [number, number, number]; line?: FlowLine }) {
+    if (seg.line) return { radius: seg.line.radius, speed: seg.line.speed, color: new THREE.Color(seg.line.colour) };
+    return { radius: pipeRadius(seg.order), speed: 0.22, color: new THREE.Color().setRGB(...seg.color, THREE.SRGBColorSpace) };
+  }
+
   public setVisible(visible: boolean) {
     this.group.visible = visible;
     if (!visible) this.setHovered(null);
   }
 
-  public pick(raycaster: THREE.Raycaster): { id: string; order: number; lengthM: number; color: [number, number, number]; point: THREE.Vector3 } | null {
+  public pick(raycaster: THREE.Raycaster): { id: string; order: number; lengthM: number; color: [number, number, number]; info?: string; point: THREE.Vector3 } | null {
     if (!this.group.visible || !this.pipeMesh?.visible) return null;
     const hit = raycaster.intersectObject(this.pipeMesh, false)[0];
     if (!hit || hit.faceIndex == null) return null;
@@ -386,11 +682,15 @@ export class KmlTributaryPipesLayer {
     this.hoveredId = id;
     if (!id || !this.group.visible) return;
     const streams = this.draped.filter((seg) => seg.id === id);
+    if (this.flows) {
+      if (streams.length) this.hoverMeshes.push(this.makeLines(streams.map((seg) => ({ pts: seg.pts, colour: '#e8fbff' })), lineWidth(streams[0].line!) + 2, 23));
+      return;
+    }
     for (const seg of streams) {
       if (seg.pts.length < 2) continue;
       const curve = new THREE.CatmullRomCurve3(seg.pts, false, 'catmullrom', 0.15);
       const mesh = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, Math.max(6, Math.min(48, seg.pts.length * 2)), pipeRadius(seg.order) + 0.65, 12, false),
+        new THREE.TubeGeometry(curve, Math.max(6, Math.min(48, seg.pts.length * 2)), this.lookOf(seg).radius + 0.65, 12, false),
         new THREE.MeshBasicMaterial({ color: 0xe8fbff, transparent: true, opacity: 0.95, depthWrite: false })
       );
       mesh.renderOrder = 20;
@@ -424,17 +724,27 @@ export class KmlTributaryPipesLayer {
     this.rebuildMeshes();
   }
 
-  public animate(elapsed: number, _camera?: THREE.Camera) {
+  public animate(elapsed: number, camera?: THREE.Camera) {
+    if (camera) {
+      // 0 close to the ground, 1 with the whole network in view: lines and arrows slim down so they do not merge
+      const wide = Math.min(1, Math.max(0, (camera.position.y - this.flowCentre.y - 1500) / 6000));
+      for (const lines of [...this.flowLines, ...this.focusLines, ...this.hoverMeshes]) {
+        const width = lines.userData.width as number | undefined;
+        if (width != null) (lines as LineSegments2).material.linewidth = width * (1 - 0.62 * wide);
+      }
+      this.moveArrows(elapsed, camera, wide);
+    }
     if (this.pipeMat && this.pipeMat.uniforms.uTime) {
       this.pipeMat.uniforms.uTime.value = elapsed;
     }
-    if (this.arrowMat) {
-      this.arrowMat.uniforms.uMapOffset.value.set(0, -(elapsed * 0.22) % 1);
-    }
+    if (this.arrowMat) this.arrowMat.uniforms.uTime.value = elapsed;
   }
 
   public dispose() {
     this.clearHoverMeshes();
+    this.dropLines(this.flowLines);
+    this.dropLines(this.focusLines);
+    this.dropArrows();
     this.pipeMesh?.geometry.dispose();
     this.pipeMat?.dispose();
     this.arrowMesh?.geometry.dispose();

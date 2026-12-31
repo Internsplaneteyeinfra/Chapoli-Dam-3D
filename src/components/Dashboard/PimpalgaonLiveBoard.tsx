@@ -2,7 +2,6 @@
 import type { ChapoliData, LiveTelemetry } from '../../types/reservoir';
 import type { ChainagePayload } from '../../types/chainage';
 import type { ReleaseOutlet } from '../../types/osm';
-import type { TributaryNetworkPayload } from '../../types/tributaries';
 import {
   buildChainageStations,
   decorateReachStation,
@@ -14,19 +13,17 @@ import {
 import {
   fetchBasinClimate,
   fetchBasinClimateHistoric,
-  fetchHydroSeries,
-  fetchNadiHydroSeries,
   fetchNadiTwinReach,
   fmtClock,
   nadiAtIso,
   HYDRO_WINDOWS,
-  PIMPALGAON_RIVER,
   type BasinClimate,
   type GlofasReach,
   type HydroPoint
 } from '../../utils/basinLive';
 import { PimpalgaonChainageCharts } from './PimpalgaonChainageCharts';
 import { PimpalgaonHydrograph } from './PimpalgaonHydrograph';
+import { PimpalgaonRiverStage } from './PimpalgaonRiverStage';
 import { PimpalgaonJoiningStreams } from './PimpalgaonJoiningStreams';
 import { dayIST } from '../../utils/nadiDischarge';
 
@@ -42,9 +39,7 @@ interface Props {
   outletQ: Record<string, number>;
   chainageM: number;
   onChainageChange: (m: number) => void;
-  tributaries?: TributaryNetworkPayload | null;
-  streamNetworkVisible: boolean;
-  onToggleStreamNetwork: (visible: boolean) => void;
+  onShowStreamFlow: (date: string, streamId: string | null) => void;
 }
 
 function n(v: number | null | undefined, d = 2): string {
@@ -95,9 +90,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
   outletQ,
   chainageM,
   onChainageChange,
-  tributaries,
-  streamNetworkVisible,
-  onToggleStreamNetwork
+  onShowStreamFlow
 }) => {
   const [mode, setMode] = useState<'live' | 'historic'>('live');
   const [histDate, setHistDate] = useState(() => dayIST(Date.now()));
@@ -105,19 +98,14 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
   const [histReach, setHistReach] = useState<GlofasReach | null>(null);
   const [liveWx, setLiveWx] = useState<BasinClimate | null>(null);
   const [histWx, setHistWx] = useState<BasinClimate | null>(null);
-  const [liveHydro, setLiveHydro] = useState<HydroPoint[]>([]);
-  const [histHydro, setHistHydro] = useState<HydroPoint[]>([]);
+  const [hydroRange, setHydroRange] = useState<[number, number] | null>(null);
   const [segKm, setSegKm] = useState(-1);
-  const [hydroId, setHydroId] = useState('72h');
+  const [hydroId, setHydroId] = useState('1d');
   const [histTime, setHistTime] = useState('11:00');
-  const [selHydroT, setSelHydroT] = useState<number | null>(null);
   const glofas = mode === 'historic' ? histReach : liveReach;
   const climate = mode === 'historic' ? histWx : liveWx;
-  const hydro = mode === 'historic' ? histHydro : liveHydro;
   const lat = data.origin.lat;
   const lon = data.origin.lon;
-  const riverLat = PIMPALGAON_RIVER.lat;
-  const riverLon = PIMPALGAON_RIVER.lon;
   const step = chainage.step_m || 10;
   const minCh = chainage.points[0]?.chainage_m ?? 0;
   const maxCh = chainage.points[chainage.points.length - 1]?.chainage_m ?? 0;
@@ -247,84 +235,6 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
     return best;
   }, [stations, chainageM]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const q0 = Math.max(0, glofas?.qNow ?? 0);
-    const liveStages = stations.map((s) => s.stage_m).filter((v): v is number => v != null);
-    const liveDepths = stations.map((s) => s.depth_m).filter((v): v is number => v != null);
-    const meanStage = liveStages.length
-      ? liveStages.reduce((a, b) => a + b, 0) / liveStages.length
-      : waterLevel;
-    const meanDepth = liveDepths.length
-      ? liveDepths.reduce((a, b) => a + b, 0) / liveDepths.length
-      : 8;
-    const chs = glofas?.chainageM ?? [];
-    const idxAt = (m: number) => {
-      if (!chs.length) return 0;
-      let best = 0;
-      let bd = Infinity;
-      for (let i = 0; i < chs.length; i++) {
-        const d = Math.abs(chs[i] - m);
-        if (d < bd) {
-          bd = d;
-          best = i;
-        }
-      }
-      return best;
-    };
-    const band0 = (segKm >= 0 ? segKm : Math.floor(chainageM / 1000)) * 1000;
-    const band1 = band0 + 999;
-    const i0 = chs.length ? idxAt(band0) : 0;
-    const i1 = chs.length ? idxAt(Math.min(band1, maxCh)) : Math.max(0, (chs.length || stations.length) - 1);
-    void (async () => {
-      const nadiRows = await fetchNadiHydroSeries({
-        window: hydroWin,
-        at: twinAt,
-        i0,
-        i1: Math.max(i0, i1)
-      });
-      const rows =
-        nadiRows.length > 0
-          ? nadiRows
-          : mode === 'historic'
-            ? []
-            : await fetchHydroSeries({
-              lat: riverLat,
-              lon: riverLon,
-              waterLevel: meanStage,
-              qNow: q0,
-              window: hydroWin,
-              asOf: undefined,
-              bed: meanStage - meanDepth,
-              width: here?.width_m
-            });
-      if (cancelled || rows.length === 0) return;
-      if (mode === 'historic') setHistHydro(rows);
-      else setLiveHydro(rows);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    riverLat,
-    riverLon,
-    waterLevel,
-    totalQ,
-    glofas?.qNow,
-    hydroWin,
-    mode,
-    histDate,
-    here?.width_m,
-    glofas?.stageAlong,
-    glofas?.depthAlong,
-    twinAt,
-    glofas?.chainageM?.length,
-    stations.length,
-    segKm,
-    chainageM,
-    maxCh
-  ]);
-
   const wrdAt = liveTelemetry?.lastObservation;
   const wrdFetch = liveTelemetry?.fetchTimestamp;
 
@@ -377,15 +287,6 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
   };
 
   const kmOptions = Math.ceil(maxCh / 1000);
-  // The hydrograph covers one kilometre, so its alert levels come from that kilometre too
-  const bandKm = segKm >= 0 ? segKm : Math.floor(chainageM / 1000);
-  const bandLevel = (key: 'watch_m' | 'warn_m' | 'danger_m', fallback: number) => {
-    const levels = stations
-      .filter((s) => Math.floor(s.chainage_m / 1000) === bandKm)
-      .map((s) => s[key])
-      .filter((v): v is number => v != null);
-    return levels.length ? levels.reduce((a, b) => a + b, 0) / levels.length : fallback;
-  };
   const [panel, setPanel] = useState<'charts' | 'streams' | 'margin'>('charts');
   const marginBands = useMemo(() => marginKmBands(stations), [stations]);
   const twinDate = mode === 'historic' ? histDate : dayIST(Date.now());
@@ -475,7 +376,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
         · <b>WRD reading:</b> {mode === 'historic' ? `${histDate} ${hourAmpm(histTime)}` : wrdAt ?? '—'} ·{' '}
         <b>Last successful fetch:</b> {wrdFetch ? istStamp(wrdFetch) : '—'} · <b>River feed:</b>{' '}
         {glofas ? `updates every minute, last ${istStamp(glofas.fetchedAt)}` : 'loading…'} · <b>Live / hist window:</b>{' '}
-        {hydro.length ? `${istStamp(new Date(hydro[0].t).toISOString())} → ${istStamp(new Date(hydro[hydro.length - 1].t).toISOString())}` : 'loading…'} ·{' '}
+        {hydroRange ? `${istStamp(new Date(hydroRange[0]).toISOString())} → ${istStamp(new Date(hydroRange[1]).toISOString())}` : 'loading…'} ·{' '}
         <b>Forecast horizon:</b> 72 h · <b>Browser clock:</b> <Clock />{' '}
         <b className="nt-live-word">{mode === 'live' ? 'LIVE' : 'HISTORIC'}</b>
       </p>
@@ -488,7 +389,7 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
       </> : null}
 
       {panel === 'streams' ? (
-        tributaries ? <div className="nt-plots"><PimpalgaonJoiningStreams network={tributaries} networkVisible={streamNetworkVisible} onToggleNetwork={onToggleStreamNetwork} /></div> : <p className="nt-empty">Joining stream geometry is still loading.</p>
+        <div className="nt-plots"><PimpalgaonJoiningStreams onShowIn3D={onShowStreamFlow} /></div>
       ) : null}
 
       {panel === 'margin' ? (
@@ -542,8 +443,6 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
         {stations.length > 2 ? (
           <PimpalgaonChainageCharts
             stations={chartStations}
-            waterLevel={glofas?.stageAlong?.[0] ?? waterLevel}
-            totalQ={riverQ}
             rainNowMmH={climate?.rainNowMmH ?? 0}
             loading={loading}
             cursorM={chainageM}
@@ -553,21 +452,14 @@ export const PimpalgaonLiveBoard: React.FC<Props> = ({
         ) : (
           <p className="nt-empty">{loading ? 'Reading the 10 m chainage onto the DEM…' : 'Chainage is not loaded yet.'}</p>
         )}
+        <PimpalgaonRiverStage segment={segKm} at={twinAt} cursorM={chainageM} onCursor={onChainageChange} />
         <PimpalgaonHydrograph
-          series={hydro}
-          chainageM={chainageM}
-          minCh={(segKm >= 0 ? segKm : Math.floor(chainageM / 1000)) * 1000}
-          maxCh={(segKm >= 0 ? segKm : Math.floor(chainageM / 1000)) * 1000 + 1000}
-          nStations={100}
-          watch_m={bandLevel('watch_m', waterLevel + 2)}
-          warning_m={bandLevel('warn_m', waterLevel + 3)}
-          danger_m={bandLevel('danger_m', waterLevel + 4)}
+          segment={segKm}
+          at={twinAt}
           window={hydroWin}
           windows={HYDRO_WINDOWS}
           onWindow={setHydroId}
-          selectedT={selHydroT}
-          onSelectT={setSelHydroT}
-          asOfT={mode === 'historic' && twinAt ? Date.parse(twinAt) : undefined}
+          onRange={setHydroRange}
         />
       </div>
       )}
