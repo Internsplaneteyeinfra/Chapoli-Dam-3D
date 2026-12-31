@@ -229,6 +229,7 @@ export class WaterSurface {
   }
 
   public updateExaggeration(exaggeration: number) {
+    if (this.options.verticalExaggeration === exaggeration) return;
     this.options.verticalExaggeration = exaggeration;
     this.rebuildWaterMesh();
   }

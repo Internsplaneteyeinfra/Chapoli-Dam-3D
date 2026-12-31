@@ -58,9 +58,12 @@ interface Props {
   onDate: (date: string | null) => void;
   onDay: (day: StreamDay | null) => void;
   onClose: () => void;
+  /** The stream chosen on the map or in 3D, if any */
+  selectedId: string | null;
+  onClearSelected: () => void;
 }
 
-export const StreamFlowBar: React.FC<Props> = ({ open, onOpen, hidden, date, onDate, onDay, onClose }) => {
+export const StreamFlowBar: React.FC<Props> = ({ open, onOpen, hidden, date, onDate, onDay, onClose, selectedId, onClearSelected }) => {
   const [today, setToday] = useState(() => dayIST(Date.now()));
   const [tick, setTick] = useState(0);
   const [day, setDay] = useState<StreamDay | null>(null);
@@ -120,6 +123,8 @@ export const StreamFlowBar: React.FC<Props> = ({ open, onOpen, hidden, date, onD
 
   const current = day?.date === shown ? day : null;
 
+  const stream = selectedId ? current?.streams[selectedId] : undefined;
+
   if (hidden) return null;
   if (!open) {
     return (
@@ -143,11 +148,26 @@ export const StreamFlowBar: React.FC<Props> = ({ open, onOpen, hidden, date, onD
         </span>
         <button type="button" className="stream-bar-x" onClick={onClose} aria-label="Close stream flow"><X size={15} /></button>
       </div>
-      <p className="stream-bar-status" role="status">
-        {error || (current
-          ? `${shown}: ${current.water} streams with water (${current.inWaterArea} in the water area), ${current.total - current.water - current.noData} without, ${current.noData} no data`
-          : 'Reading the flow…')}
-      </p>
+      {stream ? (
+        <div className="stream-bar-picked" role="status">
+          <div>
+            <strong>{stream.name}</strong>
+            <button type="button" onClick={onClearSelected}>All streams</button>
+          </div>
+          <dl>
+            <div><dt>Date</dt><dd>{shown}</dd></div>
+            <div><dt>Rain</dt><dd>{stream.rain == null ? '–' : `${stream.rain.toFixed(1)} mm`}</dd></div>
+            <div><dt>Discharge</dt><dd>{stream.discharge == null ? '–' : `${stream.discharge.toFixed(2)} m³/s`}</dd></div>
+            <div><dt>Status</dt><dd><i style={{ background: stream.colour }} />{stream.status}</dd></div>
+          </dl>
+        </div>
+      ) : (
+        <p className="stream-bar-status" role="status">
+          {error || (current
+            ? `${shown}: ${current.water} streams with water (${current.inWaterArea} in the water area), ${current.total - current.water - current.noData} without, ${current.noData} no data`
+            : 'Reading the flow…')}
+        </p>
+      )}
       <ul className="stream-bar-legend">
         <li><i style={{ background: WATER }} />water</li>
         <li><i style={{ background: NO_WATER }} />no water</li>

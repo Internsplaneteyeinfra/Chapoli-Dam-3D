@@ -695,9 +695,18 @@ export class PermanentWaterLayer {
     waterRefLevel?: number | null;
     basinExaggeration?: number | null;
   }) {
-    if (opts.verticalExaggeration != null) this.options.verticalExaggeration = opts.verticalExaggeration;
-    if (opts.waterRefLevel !== undefined) this.options.waterRefLevel = opts.waterRefLevel;
-    if (opts.basinExaggeration !== undefined) this.options.basinExaggeration = opts.basinExaggeration;
+    const next = {
+      verticalExaggeration: opts.verticalExaggeration ?? this.options.verticalExaggeration,
+      waterRefLevel: opts.waterRefLevel !== undefined ? opts.waterRefLevel : this.options.waterRefLevel,
+      basinExaggeration: opts.basinExaggeration !== undefined ? opts.basinExaggeration : this.options.basinExaggeration
+    };
+    // Rebuilding the water is slow, so only when something really changed
+    if (
+      next.verticalExaggeration === this.options.verticalExaggeration &&
+      next.waterRefLevel === this.options.waterRefLevel &&
+      next.basinExaggeration === this.options.basinExaggeration
+    ) return;
+    Object.assign(this.options, next);
     this.rebuild();
   }
 

@@ -130,6 +130,8 @@ export interface ReservoirCanvasProps {
   streamFlows?: FlowLine[] | null;
   /** Ask the camera to fly to one stream (id) or to all streams (id null); a new `at` is a new request */
   streamFocus?: { id: string | null; at: number } | null;
+  /** A stream was clicked in 3D */
+  onStreamPick?: (id: string) => void;
   /** Sentinel-2 live-water KML overlay (Pimpalgaon) */
   kmlLiveWater?: LiveWaterOverlay | null;
   kmlLiveWaterVisible?: boolean;
@@ -322,6 +324,7 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   kmlTributariesVisible = true,
   streamFlows = null,
   streamFocus = null,
+  onStreamPick,
   kmlLiveWater = null,
   kmlLiveWaterVisible = true,
   outletsVisible = true,
@@ -865,7 +868,23 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     // 7. Animation Loop
     const clock = new THREE.Clock();
     let animId: number;
-    let sceneReadySent = false;
+    let framesDrawn = 0;
+    // Shaders are compiled in the background first, so the first frame does not freeze the page
+    let shaders: { materials: Set<THREE.Material>; since: number } | 'waiting' | 'ready' = 'waiting';
+    // Done when every program has linked. A material replaced meanwhile has none and counts as done,
+    // which three's own compileAsync cannot cope with. Never waits more than 6 s.
+    const shadersReady = () => {
+      if (shaders === 'ready') return true;
+      if (shaders === 'waiting') {
+        shaders = { materials: renderer.compile(scene, camera), since: performance.now() };
+        return false;
+      }
+      const linked = [...shaders.materials].every(
+        (material) => (renderer.properties.get(material) as { currentProgram?: { isReady(): boolean } }).currentProgram?.isReady() ?? true
+      );
+      if (linked || performance.now() - shaders.since > 6000) shaders = 'ready';
+      return shaders === 'ready';
+    };
     let hudAt = 0;
     let shadowAt = -Infinity;
     let occludersAt = -Infinity;
@@ -1048,11 +1067,10 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
         shadowAt = scanNow;
         renderer.shadowMap.needsUpdate = true;
       }
+      if (!shadersReady()) return;
       renderer.render(scene, camera);
-      if (!sceneReadySent) {
-        sceneReadySent = true;
-        onSceneReadyRef.current?.();
-      }
+      // A few frames in, the layers have settled and the loader can go
+      if (framesDrawn < 3 && ++framesDrawn === 3) onSceneReadyRef.current?.();
     };
     animate();
 
@@ -1604,7 +1622,6 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
   }, [waterDepthData]);
 
   // Click Raycaster: Point Inspection & Interactive Transect Drawing
-  const flyToStreamRef = useRef<(id: string | null) => boolean>(() => false);
   const handleCanvasClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!containerRef.current || !cameraRef.current || !sceneRef.current) return;
     // A click that ends a camera drag is not a pick: skip the raycast (and the inspector) for it
@@ -1623,7 +1640,8 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     if (streamFlowsRef.current) {
       const stream = kmlTribRef.current?.pick(raycaster);
       if (stream) {
-        flyToStreamRef.current(stream.id);
+        // The choice goes to the app, which shows its figures and sends it back here to fly to
+        onStreamPick?.(stream.id);
         return;
       }
     }
@@ -1982,7 +2000,6 @@ export const ReservoirCanvas: React.FC<ReservoirCanvasProps> = ({
     return true;
   }, [smoothTransitionTo]);
 
-  flyToStreamRef.current = flyToStream;
 
   // Fly to the asked stream as soon as the day's streams are drawn
   const flownFor = useRef(0);

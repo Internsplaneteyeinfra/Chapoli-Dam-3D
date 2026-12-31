@@ -906,7 +906,7 @@ export const App: React.FC = () => {
         {/* Three.js Interactive 3D Canvas */}
         <div className="scene-shell" style={{ flex: 1, height: '100%', position: 'relative', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
           {/* On first load, skip the placeholder site's scene: building it would freeze the video */}
-          {!(siteLoading && bootPimpalgaon && siteId === 'chapoli' && !pimpalgaon) && (
+          {!(siteLoading && bootPimpalgaon && siteId === 'chapoli') && (
           <ReservoirCanvas
             key={siteId}
             data={data}
@@ -989,6 +989,10 @@ export const App: React.FC = () => {
             kmlTributariesVisible={kmlTributariesVisible}
             streamFlows={siteId === 'pimpalgaon' && kmlTributariesVisible ? streamDay?.lines ?? null : null}
             streamFocus={siteId === 'pimpalgaon' ? streamFocus : null}
+            onStreamPick={(id) => {
+              setStreamFocus({ id, at: Date.now() });
+              setStreamFlowOpen(true);
+            }}
             kmlLiveWater={siteId === 'pimpalgaon' ? pimpalgaon?.liveWater ?? null : null}
             kmlLiveWaterVisible={kmlLiveWaterVisible}
             outletsVisible={outletsVisible}
@@ -1361,6 +1365,8 @@ export const App: React.FC = () => {
               hidden={twinGlassOpen || etOpen}
               date={streamFlowDate}
               onDate={setStreamFlowDate}
+              selectedId={streamFocus?.id ?? null}
+              onClearSelected={() => setStreamFocus({ id: null, at: Date.now() })}
               onDay={setStreamDay}
               onClose={() => {
                 setStreamFlowOpen(false);

@@ -46,8 +46,18 @@ export interface FlowLine {
   info: string;
 }
 
+/** The few things shown about one stream on one day */
+export interface StreamSummary {
+  name: string;
+  rain: number | null;
+  discharge: number | null;
+  status: string;
+  colour: string;
+}
+
 export interface StreamDay {
   date: string;
+  streams: Record<string, StreamSummary>;
   lines: FlowLine[];
   total: number;
   water: number;
@@ -239,12 +249,26 @@ export function loadYear(net: NadiNetwork, year: string, today: string, force = 
   return job;
 }
 
+/** Stream number and name, without the stream order */
+export const streamName = (s: NadiStream) => `${s.id} ${s.name.replace(/\(order \d+\)/i, '')}`.trim();
+
+export const statusLabel = (colour: string) => (colour === WATER ? 'Water' : colour === NO_WATER ? 'No water' : 'No data');
+
+/** Hover text: name, date, rain, discharge and water or no water */
+export const hoverParts = (s: NadiStream, date: string, rain: number | null | undefined, discharge: number | null | undefined, colour: string) => [
+  streamName(s),
+  date,
+  `Rain ${rain == null ? '–' : `${rain.toFixed(1)} mm`}`,
+  `Discharge ${discharge == null ? '–' : `${discharge.toFixed(2)} m³/s`}`,
+  statusLabel(colour)
+];
+
 export async function fetchStreamDay(date: string, signal: AbortSignal): Promise<StreamDay> {
   const net = await loadNetwork();
   const { cells: series } = await fetchRange(net, date, date, signal);
   const cells = series.map((c) => ({ r: c.r[date] ?? null, q: c.q[date] ?? null, rule: runoff(net, c, date) }));
 
-  const day: StreamDay = { date, lines: [], total: net.streams.length, water: 0, noData: 0, inWaterArea: 0 };
+  const day: StreamDay = { date, streams: {}, lines: [], total: net.streams.length, water: 0, noData: 0, inWaterArea: 0 };
   const inWater: FlowLine[] = [];
   for (const s of net.streams) {
     const c = cells[s.cell];
@@ -255,16 +279,24 @@ export async function fetchStreamDay(date: string, signal: AbortSignal): Promise
     if (state === NO_DATA) day.noData++;
     if (s.wm > 0) day.inWaterArea++;
 
-    const status = statusText(net, s, c.rule);
-    const info = `${s.id} ${s.name} · ${date} · rain ${c.r == null ? '–' : c.r.toFixed(1)} mm · discharge ${c.q == null ? '–' : c.q.toFixed(2)} m³/s · cell C${s.cell + 1} · ${status}`;
-
     // Water lines are thicker and their arrows faster when the cell's river discharge is higher
     const level = (c.q ?? 0) >= 5 ? 2 : (c.q ?? 0) >= 0.5 ? 1 : 0;
     const flowing = { colour: WATER, radius: [13, 17, 22][level], speed: [0.12, 0.45, 1.1][level] };
     const colour = lineColour(net, s, c.rule);
     const look = colour === WATER ? flowing : { colour, radius: 9, speed: 0 };
-    for (const points of s.g) day.lines.push({ id: s.id, points, lengthM: s.len, info, ...look });
-    for (const points of s.w) inWater.push({ id: s.id, points, lengthM: s.len, info, ...flowing });
+    // Each line's hover says what that line is drawn as
+    const text = (drawn: string) => hoverParts(s, date, c.r, c.q, drawn).join(' · ');
+    for (const points of s.g) day.lines.push({ id: s.id, points, lengthM: s.len, info: text(colour), ...look });
+    for (const points of s.w) inWater.push({ id: s.id, points, lengthM: s.len, info: text(WATER), ...flowing });
+    // A stream with only its dam-water part wet says so
+    const partly = state === WATER && colour !== WATER;
+    day.streams[s.id] = {
+      name: streamName(s),
+      rain: c.r,
+      discharge: c.q,
+      status: partly ? 'Water in the dam part only' : statusLabel(state),
+      colour: state
+    };
   }
   day.lines.push(...inWater);
   return day;

@@ -5,9 +5,8 @@ import { AppErrorBoundary } from './components/AppErrorBoundary';
 import './index.css';
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  <React.StrictMode>
-    <AppErrorBoundary>
-      <App />
-    </AppErrorBoundary>
-  </React.StrictMode>
+  // No StrictMode: in development it mounts everything twice, which built the whole 3D scene twice on every load
+  <AppErrorBoundary>
+    <App />
+  </AppErrorBoundary>
 );

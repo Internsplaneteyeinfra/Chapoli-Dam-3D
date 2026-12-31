@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   lineColour,
+  hoverParts,
   loadNetwork,
   loadYear,
   NO_DATA,
@@ -361,7 +362,8 @@ export const PimpalgaonJoiningStreams: React.FC<{ onShowIn3D: (date: string, str
 
   const tip = (s: NadiStream) => {
     const c = ready?.cells[s.cell];
-    return `<b>${s.id}</b> ${s.name}<br>${date}<br>Rain ${fmt(c?.r[date], 1)} mm<br>Discharge ${fmt(c?.q[date], 2)} m³/s<br>Cell C${s.cell + 1}<br>${statusText(net, s, rules[s.cell])}`;
+    const [name, ...rest] = hoverParts(s, date, c?.r[date], c?.q[date], lineColour(net, s, rules[s.cell]));
+    return [`<b>${name}</b>`, ...rest].join('<br>');
   };
 
   let points: ChartPoint[] = [];

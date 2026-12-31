@@ -3198,6 +3198,12 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .stream-bar-date { display: inline-flex; gap: 3px; }
 .stream-bar .stream-bar-x { padding: 4px; display: inline-flex; }
 .stream-bar-status { margin: 7px 0 5px; font-weight: 600; }
+.stream-bar-picked { margin: 7px 0 5px; }
+.stream-bar-picked > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.stream-bar-picked dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; margin: 6px 0 0; }
+.stream-bar-picked dt { font-size: 10.5px; opacity: 0.65; }
+.stream-bar-picked dd { margin: 0; font-weight: 600; }
+.stream-bar-picked dd i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
 .stream-bar-legend { display: flex; gap: 12px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
 .stream-bar-legend i { display: inline-block; width: 14px; height: 5px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
 .stream-bar-note { margin: 5px 0 0; font-size: 10.5px; opacity: 0.65; }

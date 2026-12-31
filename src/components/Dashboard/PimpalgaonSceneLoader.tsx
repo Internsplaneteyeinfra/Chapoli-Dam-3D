@@ -28,18 +28,12 @@ export const PimpalgaonSceneLoader: React.FC<PimpalgaonSceneLoaderProps> = ({
 
   useEffect(() => {
     if (doneRef.current || phase !== 'scene') return;
-    // Do not let autoplay policy or a late WebGL ready event hold the whole app
-    // behind the intro. The scene keeps rendering underneath the short fade.
+    // Stay up until the 3D view has really drawn, or the page shows an empty dark screen.
+    // The app removes the loader after 90 s whatever happens.
     if (sceneReady) {
       doneRef.current = true;
       onDoneRef.current?.();
-      return;
     }
-    const revealTimer = window.setTimeout(() => {
-      doneRef.current = true;
-      onDoneRef.current?.();
-    }, 5000);
-    return () => window.clearTimeout(revealTimer);
   }, [phase, sceneReady]);
 
   useEffect(() => {

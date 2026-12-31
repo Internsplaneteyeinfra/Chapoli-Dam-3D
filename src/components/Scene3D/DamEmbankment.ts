@@ -318,11 +318,16 @@ export class DamEmbankment {
     );
   }
 
+  /** The textures never change, and painting them takes seconds: paint each once */
+  private static textures = new Map<string, { map: THREE.CanvasTexture; bump: THREE.CanvasTexture }>();
+
   /** Procedural PBR albedo (+ optional bump) for earth / grass / riprap / concrete. */
   private makeDamTexture(
     kind: 'earth' | 'grass' | 'riprap' | 'concrete' | 'asphalt',
     size = 256
   ): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+    const made = DamEmbankment.textures.get(`${kind}_${size}`);
+    if (made) return made;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d')!;
@@ -413,6 +418,7 @@ export class DamEmbankment {
     bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
     bump.anisotropy = 4;
     bump.needsUpdate = true;
+    DamEmbankment.textures.set(`${kind}_${size}`, { map, bump });
     return { map, bump };
   }
 
@@ -1214,6 +1220,7 @@ export class DamEmbankment {
   }
 
   public updateExaggeration(exaggeration: number) {
+    if (this.options.verticalExaggeration === exaggeration) return;
     this.options.verticalExaggeration = exaggeration;
     this.buildDam();
   }
