@@ -230,10 +230,18 @@ export async function serveWrdApi(req, res) {
     if (stale) res.setHeader('X-WRD-Stale', '1');
     res.end(body);
   } catch (err) {
+    // Say why the bulletin could not be read, in the server log and in the reply
+    const reason = [err?.code, err instanceof Error ? err.message : String(err)]
+      .filter(Boolean)
+      .join(' ')
+      .replace(/[^\x20-\x7e]+/g, ' ')
+      .slice(0, 200);
+    console.warn(`[wrd] could not read the daily report: ${reason}`);
     if (res.headersSent) {
       res.end();
       return;
     }
+    res.setHeader('X-WRD-Error', reason);
     if (cache?.body) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

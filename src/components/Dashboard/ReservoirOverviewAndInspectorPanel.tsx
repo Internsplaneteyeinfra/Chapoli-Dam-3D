@@ -6,6 +6,8 @@ import { SiltMonthRecord, SiltSeriesPayload, SiltVisualMode } from '../../types/
 import { GeoTransform } from '../../utils/coordinates';
 import { isTodaysBulletin } from '../../utils/wrdDailyReport';
 
+import type { NadiDepth } from '../../utils/nadiDepth';
+
 interface ReservoirOverviewAndInspectorPanelProps {
   inspection: InspectionResult | null;
   onClearInspection: () => void;
@@ -13,6 +15,8 @@ interface ReservoirOverviewAndInspectorPanelProps {
   waterLevel: number;
   submergedAreaHa: number;
   submergedVolumeMCM: number;
+  /** Pimpalgaon: depth as the NadiTwin digital twin has it */
+  nadiDepth?: NadiDepth | null;
   liveTelemetry?: LiveTelemetry;
   /** No bulletin has been read at all: show no water figures rather than the view's own */
   noBulletin?: boolean;
@@ -149,6 +153,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
   submergedAreaHa,
   submergedVolumeMCM,
   liveTelemetry,
+  nadiDepth,
   noBulletin,
   onOpenDamProfile,
   onOpenCrossSection,
@@ -487,7 +492,7 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                 />
                 {liveTelemetry && (
                   <GlanceRow
-                    label={!liveTelemetry.levelNote && !compact ? 'Live height' : isTodaysBulletin(liveTelemetry.lastObservation) ? 'Today’s level (calculated)' : `Level (calculated) ${liveTelemetry.lastObservation.slice(0, 10)}`}
+                    label={!liveTelemetry.levelNote && !compact ? 'Live height' : isTodaysBulletin(liveTelemetry.lastObservation) ? 'Today’s level (estimated)' : `Level (estimated) ${liveTelemetry.lastObservation.slice(0, 10)}`}
                     value={liveTelemetry.reportedLevel_m.toFixed(2)}
                     unit="m"
                     sub={`${toFeet(liveTelemetry.reportedLevel_m).toFixed(1)} ft${liveTelemetry.livePercent !== undefined ? ` · ${liveTelemetry.livePercent.toFixed(1)}% full` : ''}`}
@@ -515,14 +520,25 @@ export const ReservoirOverviewAndInspectorPanel: React.FC<ReservoirOverviewAndIn
                     tone="cyan"
                   />
                 )}
-                <GlanceRow
-                  label="Deepest water"
-                  value={maxWaterDepth.toFixed(2)}
-                  unit="m"
-                  sub={`${toFeet(maxWaterDepth).toFixed(1)} ft`}
-                  title={`${toFeet(maxWaterDepth).toFixed(1)} ft at the deepest bed point`}
-                  tone="blue"
-                />
+                {compact ? (
+                  <GlanceRow
+                    label="Water depth"
+                    value={nadiDepth ? nadiDepth.depth_m.toFixed(2) : '—'}
+                    unit="m"
+                    sub={nadiDepth ? `NadiTwin at 0+000 · ${nadiDepth.at.slice(0, 10)}` : 'Waiting for NadiTwin'}
+                    title={nadiDepth ? `${toFeet(nadiDepth.depth_m).toFixed(1)} ft · NadiTwin level ${nadiDepth.level_m.toFixed(2)} m less its bed ${nadiDepth.bed_m.toFixed(2)} m, read ${nadiDepth.at} IST` : 'Waiting for NadiTwin'}
+                    tone="blue"
+                  />
+                ) : (
+                  <GlanceRow
+                    label="Deepest water"
+                    value={maxWaterDepth.toFixed(2)}
+                    unit="m"
+                    sub={`${toFeet(maxWaterDepth).toFixed(1)} ft`}
+                    title={`${toFeet(maxWaterDepth).toFixed(1)} ft at the deepest bed point`}
+                    tone="blue"
+                  />
+                )}
                 <GlanceRow
                   label="Lake area"
                   value={submergedAreaHa.toFixed(2)}

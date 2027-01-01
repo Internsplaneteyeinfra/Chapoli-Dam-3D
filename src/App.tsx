@@ -18,15 +18,9 @@ import {
   wrdPollIntervalMs,
   wrdRowToTelemetry,
   shouldApplyWrdRow,
-  writeStoredWrdLive,
-  wrdTodayIso
+  writeStoredWrdLive
 } from './utils/wrdDailyReport';
 import {
-  WATER_DEPTH_POLL_MS,
-  apiDepthIsAccurate,
-  fetchLiveWaterDepth,
-  readCachedWaterDepth,
-  type LiveWaterDepth
 } from './utils/liveWaterDepth';
 import { SiltSeriesPayload, SiltVisualMode } from './types/silt';
 import { SedimentAnalysisEngine } from './utils/sedimentAnalysis';
@@ -81,6 +75,7 @@ import { formatSiltK } from './utils/siltMonthDelta';
 import { cachedBankErosion, loadBankErosion, type BankErosionPayload } from './utils/bankErosion';
 import { BankErosionPanel } from './components/Dashboard/BankErosionPanel';
 import { fetchNadiTwinReach, qAtChainage, type GlofasReach } from './utils/basinLive';
+import { fetchNadiDepth, readStoredNadiDepth, type NadiDepth } from './utils/nadiDepth';
 
 const chapoliSiltData = (rawSiltData as unknown) as SiltSeriesPayload;
 const varthurSiltData = (rawVarthurSiltData as unknown) as SiltSeriesPayload;
@@ -163,7 +158,7 @@ export const App: React.FC = () => {
   const data = siteDataFor(siteId);
   // Pimpalgaon water figures come only from the live WRD bulletin, never the packed older report.
   const liveTelemetry = siteId === 'pimpalgaon' ? wrdLive : data.live_telemetry;
-  const [satDepth, setSatDepth] = useState<LiveWaterDepth | null>(() => readCachedWaterDepth());
+  const [nadiDepth, setNadiDepth] = useState<NadiDepth | null>(readStoredNadiDepth);
   const siltData = siltDataFor(siteId);
   const chapoliWaterDepthData = (rawWaterDepthData as unknown) as WaterDepthPayload;
   const waterDepthData: WaterDepthPayload | undefined =
@@ -269,33 +264,24 @@ export const App: React.FC = () => {
     if (siteId === 'pimpalgaon' && pimpalgaon && wrdLive) setWaterLevel(wrdLive.reportedLevel_m);
   }, [siteId, pimpalgaon, wrdLive?.reportedLevel_m]);
 
-  // Satellite depth: send today's WRD depth as the scale, then keep the API result only if it
-  // measures depth on its own and agrees with the bulletin. Otherwise the WRD depth stays on screen.
+  // Water depth as the NadiTwin digital twin has it, read again every five minutes
   useEffect(() => {
-    const bed = pimpalgaon?.data.baseline_specs.deepestBedLevel_m;
-    const wrdDepth =
-      wrdLive?.maxDepth_m ??
-      (wrdLive && bed != null ? Math.max(0, wrdLive.reportedLevel_m - bed) : null);
-    if (siteId !== 'pimpalgaon' || wrdDepth == null) return;
+    if (siteId !== 'pimpalgaon') return;
     let cancelled = false;
-    const minM = 0.5;
-    const maxM = Math.max(minM + 0.5, wrdDepth);
     const pull = () => {
-      void fetchLiveWaterDepth(minM, maxM)
+      void fetchNadiDepth()
         .then((depth) => {
-          if (!cancelled) setSatDepth(depth);
+          if (!cancelled) setNadiDepth(depth);
         })
-        .catch((err) => {
-          console.warn('[depth] JalNetra water-depth unavailable', err);
-        });
+        .catch((err) => console.warn('[depth] NadiTwin unavailable', err));
     };
     pull();
-    const timer = window.setInterval(pull, WATER_DEPTH_POLL_MS);
+    const timer = window.setInterval(pull, 5 * 60_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [siteId, pimpalgaon, wrdLive?.maxDepth_m, wrdLive?.reportedLevel_m, wrdLive?.lastObservation]);
+  }, [siteId]);
 
   // Operational Simulation State
   const [waterLevel, setWaterLevel] = useState<number>(38.25); // Default to FRL (38.25m)
@@ -964,22 +950,8 @@ export const App: React.FC = () => {
                 : null
             }
             liveFillPercent={siteId === 'pimpalgaon' ? wrdLive?.livePercent ?? null : null}
-            liveDepthM={
-              siteId === 'pimpalgaon'
-                ? apiDepthIsAccurate(satDepth, wrdLive?.maxDepth_m ?? 0, wrdTodayIso())
-                  ? satDepth?.maxDepthM ?? null
-                  : wrdLive?.maxDepth_m ?? null
-                : null
-            }
-            liveDepthSource={
-              siteId === 'pimpalgaon'
-                ? apiDepthIsAccurate(satDepth, wrdLive?.maxDepth_m ?? 0, wrdTodayIso())
-                  ? `API ${satDepth?.imageDate ?? ''}`
-                  : wrdLive
-                    ? isTodaysBulletin(wrdLive.lastObservation) ? 'WRD today' : `WRD ${wrdLive.lastObservation.slice(0, 10)}`
-                    : ''
-                : ''
-            }
+            liveDepthM={siteId === 'pimpalgaon' ? nadiDepth?.depth_m ?? null : null}
+            liveDepthSource={siteId === 'pimpalgaon' && nadiDepth ? 'NadiTwin' : ''}
             liveObservedAt={siteId === 'pimpalgaon' ? wrdLive?.lastObservation ?? '' : ''}
             liveMddlM={siteId === 'pimpalgaon' ? wrdLive?.deadLevel_m ?? data.baseline_specs.mddl_m : null}
             liveFrlM={siteId === 'pimpalgaon' ? wrdLive?.fullLevel_m ?? data.baseline_specs.frl_m : null}
@@ -1132,38 +1104,18 @@ export const App: React.FC = () => {
                     <span className="pj-q-now-unit">Mcum</span>
                   </span>
                 </div>
-                {(() => {
-                  const bedNow = data.baseline_specs.deepestBedLevel_m;
-                  const wrdDepth =
-                    wrdLive?.maxDepth_m ??
-                    (wrdLive && bedNow != null ? Math.max(0, wrdLive.reportedLevel_m - bedNow) : undefined);
-                  const apiOk = apiDepthIsAccurate(satDepth, wrdDepth ?? 0, wrdTodayIso());
-                  const liveDepthM = apiOk && satDepth ? satDepth.maxDepthM : wrdDepth;
-                  const bed = data.baseline_specs.deepestBedLevel_m;
-                  const fullEl = wrdLive?.fullLevel_m ?? data.baseline_specs.frl_m;
-                  const fullDepthM =
-                    bed != null && fullEl != null ? Math.max(0, fullEl - bed) : null;
-                  const source = apiOk
-                    ? `JalNetra depth ${satDepth?.imageDate}`
-                    : wrdLive?.lastObservation
-                      ? `WRD fill ${wrdLive.lastObservation}`
-                      : 'Waiting for the WRD bulletin';
-                  return (
-                    <div
-                      className="pj-q-row"
-                      title={`${source}${fullDepthM != null ? ` · full depth ${fullDepthM.toFixed(2)} m` : ''}`}
-                    >
-                      <span className="pj-q-now-lab">Reservoir depth · WRD</span>
-                      <span className="pj-q-val">
-                        <b>{liveDepthM != null && Number.isFinite(liveDepthM) ? liveDepthM.toFixed(2) : '—'}</b>
-                        {fullDepthM != null ? (
-                          <span className="pj-q-full">/ {fullDepthM.toFixed(2)}</span>
-                        ) : null}
-                        <span className="pj-q-now-unit">m</span>
-                      </span>
-                    </div>
-                  );
-                })()}
+                <div
+                  className="pj-q-row"
+                  title={nadiDepth
+                    ? `NadiTwin at chainage 0+000: level ${nadiDepth.level_m.toFixed(2)} m less bed ${nadiDepth.bed_m.toFixed(2)} m, read ${nadiDepth.at} IST`
+                    : 'Waiting for NadiTwin'}
+                >
+                  <span className="pj-q-now-lab">Water depth · NadiTwin</span>
+                  <span className="pj-q-val">
+                    <b>{nadiDepth ? nadiDepth.depth_m.toFixed(2) : '—'}</b>
+                    <span className="pj-q-now-unit">m</span>
+                  </span>
+                </div>
                 <div className="pj-q-row" title="How much usable water the dam can hold">
                   <span className="pj-q-now-lab">Capacity</span>
                   <span className="pj-q-val">
@@ -1517,6 +1469,7 @@ export const App: React.FC = () => {
             submergedAreaHa={liveGlance.areaHa}
             submergedVolumeMCM={liveGlance.volumeMCM}
             liveTelemetry={liveTelemetry ?? undefined}
+            nadiDepth={nadiDepth}
             onOpenDamProfile={() => setIsDamProfileOpen(true)}
             onOpenCrossSection={() => setIsCrossSectionOpen(true)}
             siltVisible={siltVisible}

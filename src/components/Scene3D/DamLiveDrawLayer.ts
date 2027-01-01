@@ -394,7 +394,7 @@ export class DamLiveDrawLayer {
     const topMark = Math.max(0, Math.ceil(damGeometry.topOfDam_m - bed));
     const stations = [0.24, 0.5, 0.7].map((t) => this.stationAt(cl, t));
     const stamp = this.captionStamp();
-    const waterText = `Water covers ${liveDepth.toFixed(2)} m`;
+    const waterText = `${this.options.depthSource === 'NadiTwin' ? 'NadiTwin' : 'Estimated'} water depth ${liveDepth.toFixed(2)} m`;
 
     stations.forEach((st, index) => {
       const tx = -st.uz;
